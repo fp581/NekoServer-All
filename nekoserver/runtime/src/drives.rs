@@ -1,4 +1,4 @@
-//! The Drives page's list of disks (/api/status "disks", 1.0.1 contract §6): every disk
+//! The Drives page's list of disks (/api/status "disks"): every disk
 //! this PC has, and what it is to NekoServer, from lsblk and /dev/disk/by-id. It says what
 //! a disk is; whether one may be used or erased is the root tool's one refusal list
 //! (storage_jobs.py, look.json), never decided here.
@@ -11,6 +11,9 @@ const COLUMNS: &str =
     "NAME,KNAME,TYPE,SIZE,MODEL,SERIAL,TRAN,ROTA,FSTYPE,LABEL,UUID,MOUNTPOINT,FSUSED,FSAVAIL";
 /// Mount points that make a disk the system's.
 const SYSTEM: [&str; 5] = ["/", "/boot", "/boot/efi", "/usr", "[SWAP]"];
+/// The small partitions a computer starts from: no app or person stores files there, so their room
+/// is not counted as the disk's, as Server health does not (collect.rs usage).
+const BOOT: [&str; 3] = ["/boot", "/boot/efi", "/efi"];
 
 fn words(role: &str) -> &'static str {
     SHARED["storage_jobs"]["role_words"][role]
@@ -38,9 +41,9 @@ pub fn extra(key: &str) -> bool {
 }
 
 /// Whether a block device lsblk calls a disk is a drive at all. Memory used as swap
-/// (zram0, on CachyOS, Fedora and others) is a "disk" to lsblk, mounted as [SWAP]: the
-/// Drives page showed it as a "System drive" of 8 GB (1.1.0, seen on a laptop). The same
-/// names setup's own drive list leaves out (drive_table.py, NOT_A_DRIVE).
+/// (zram0, on CachyOS, Fedora and others) is a "disk" to lsblk, mounted as [SWAP], and
+/// must not be shown as a "System drive". The same names setup's own drive list leaves
+/// out (drive_table.py, NOT_A_DRIVE).
 pub fn a_drive(kname: &str) -> bool {
     let name = kname.trim_end_matches(|c: char| c.is_ascii_digit());
     !(kname.len() > name.len() && ["zram", "ram", "nbd", "loop", "sr", "fd"].contains(&name))
@@ -95,12 +98,13 @@ pub const BY_ID_KINDS: [&str; 8] = [
     "mmc-",
     "ieee1394-",
 ];
-fn rank(name: &str) -> u8 {
-    match name.split('-').next().unwrap_or("") {
-        "ata" | "nvme" | "scsi" | "usb" if !name.starts_with("nvme-eui") => 0,
-        "wwn" => 1,
-        _ => 2,
-    }
+/// The order storage_jobs.py preferred() takes, so the page and the root tool name a disk
+/// alike (the page matches the two by this name); an NVMe's EUI comes last.
+fn rank(name: &str) -> usize {
+    const ORDER: [&str; 7] = ["nvme-", "ata-", "usb-", "scsi-", "mmc-", "virtio-", "wwn-"];
+    let kind = ORDER.iter().position(|p| name.starts_with(p));
+    kind.filter(|_| !name.starts_with("nvme-eui"))
+        .unwrap_or(ORDER.len())
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -206,7 +210,7 @@ pub fn from_lsblk(tree: &Value, ids: &BTreeMap<String, String>, cfg: &Value) -> 
         let sum = |key: &str| -> Option<u64> {
             let found: Vec<u64> = nodes
                 .iter()
-                .filter(|n| text(&n["mountpoint"]).is_some())
+                .filter(|n| text(&n["mountpoint"]).is_some_and(|at| !BOOT.contains(&at.as_str())))
                 .filter_map(|n| number(&n[key]))
                 .collect();
             (!found.is_empty()).then(|| found.iter().sum())
@@ -224,7 +228,6 @@ pub fn from_lsblk(tree: &Value, ids: &BTreeMap<String, String>, cfg: &Value) -> 
             "drive_words": drive.as_deref().and_then(drive_words),
             "drive": drive,
             "array": array,
-            "mounted_at": mounts.iter().find(|m| m.starts_with('/')),
             "fstype": shown.and_then(|n| text(&n["fstype"])),
             "label": shown.and_then(|n| text(&n["label"])),
             "used_bytes": sum("fsused"),
@@ -265,7 +268,7 @@ mod tests {
     }
 
     /// Memory used as swap is a "disk" to lsblk, mounted as [SWAP] (zram0 on CachyOS and
-    /// Fedora): it is no drive, and was shown as a "System drive" (1.1.0).
+    /// Fedora): it is no drive, so it is not shown as a "System drive".
     #[test]
     fn memory_used_as_swap_is_not_a_drive() {
         let tree = json!({"blockdevices": [
@@ -325,6 +328,21 @@ mod tests {
         assert_eq!(all[5]["used_bytes"], Value::Null);
     }
 
+    /// The room of a system drive is that of its files, the same as Server health shows: the
+    /// free part of /boot is no room for anybody.
+    #[test]
+    fn the_partitions_a_computer_starts_from_are_not_counted_as_room() {
+        let tree = json!({"blockdevices": [disk("sda", vec![
+            part("sda1", "vfat", "e", Some("/boot/efi")),
+            part("sda2", "ext4", "b", Some("/boot")),
+            part("sda3", "ext4", "r", Some("/")),
+        ])]});
+        let all = from_lsblk(&tree, &BTreeMap::new(), &cfg());
+        assert_eq!(all[0]["role"], "system");
+        assert_eq!(all[0]["used_bytes"], 100);
+        assert_eq!(all[0]["free_bytes"], 900);
+    }
+
     /// An mdadm or multi-disk Btrfs mirror's disks are its members, with the array's id
     /// as /api/status "arrays" names it; the drive it holds is said too.
     #[test]
@@ -357,7 +375,7 @@ mod tests {
     /// Disks are named by their stable name, never by sdX alone: bus and serial first.
     #[test]
     fn the_stable_name_prefers_bus_and_serial() {
-        let dir = std::env::temp_dir().join(format!("neko-by-id-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-by-id-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         for (name, to) in [
@@ -378,11 +396,13 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The rank decides, not the alphabet: a world-wide number before an other bus's
-    /// name, and an NVMe's model and serial before its EUI, whichever is read first.
+    /// The rank decides, not the alphabet, in storage_jobs.py's order: a USB disk's own
+    /// name before its SCSI one, a card's before its world-wide number, and an NVMe's model
+    /// and serial before its EUI, whichever is read first.
     #[test]
     fn the_rank_decides_before_the_alphabet() {
-        let dir = std::env::temp_dir().join(format!("neko-by-id-rank-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-by-id-rank-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         for (name, to) in [
@@ -396,12 +416,15 @@ mod tests {
             ("ata-Kingston_S4", "../../sde"),
             ("wwn-0x5000c500a3", "../../sde"),
             ("virtio-vd1", "../../vda"),
+            ("scsi-SWD_Elements_S5", "../../sdf"),
+            ("usb-WD_Elements_S5", "../../sdf"),
         ] {
             std::os::unix::fs::symlink(to, dir.join(name)).unwrap();
         }
         let ids = by_id(&dir);
         assert_eq!(ids["sdc"], "wwn-0x5000c500a1");
-        assert_eq!(ids["sdd"], "wwn-0x5000c500a2");
+        assert_eq!(ids["sdd"], "mmc-SD32G_0x1");
+        assert_eq!(ids["sdf"], "usb-WD_Elements_S5");
         assert_eq!(ids["nvme1n1"], "nvme-foo_980_S3");
         assert_eq!(
             ids["sde"], "ata-Kingston_S4",
@@ -420,14 +443,8 @@ mod tests {
     fn each_drive_has_its_words() {
         assert_eq!(drive_words("ssd").as_deref(), Some("Apps drive"));
         assert_eq!(drive_words("data_ssd").as_deref(), Some("Apps drive"));
-        assert_eq!(
-            drive_words("media").as_deref(),
-            Some("Media and backups drive")
-        );
-        assert_eq!(
-            drive_words("media_hdd").as_deref(),
-            Some("Media and backups drive")
-        );
+        assert_eq!(drive_words("media").as_deref(), Some("Media drive"));
+        assert_eq!(drive_words("media_hdd").as_deref(), Some("Media drive"));
         assert_eq!(drive_words("d42").as_deref(), Some("Extra drive d42"));
         for key in ["d2", "d03", "d100", "photos", ""] {
             assert_eq!(drive_words(key), None, "{key}");

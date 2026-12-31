@@ -1,6 +1,5 @@
 //! Archive format 1: identity.json, the intent, the verified intent and the record,
-//! written and read with the bounds of sections 1, 3, 4 and 5 of the format document.
-//! A reader refuses a missing field, a wrong type and a value out of bounds; unknown
+//! written and read within fixed bounds. A reader refuses a missing field, a wrong type and a value out of bounds; unknown
 //! fields are ignored.
 use super::error::{CardError, Kind, Res};
 use serde_json::{json, Map, Value};
@@ -14,6 +13,14 @@ pub const RECORDS: &str = "records";
 pub const INVENTORY: &str = "inventory";
 pub const IDENTITY: &str = "identity.json";
 pub const README: &str = "README.txt";
+/// The most bytes (UTF-8, not characters) of a set's or a source's name on a card: every
+/// reader of archive format 1 refuses a longer one (neko_restore.py too), so no writer
+/// may put one there (`name_fits`).
+pub const NAME_MOST: usize = 64;
+/// Whether `name` is one a card may carry as a set's or a source's name (NAME_MOST).
+pub fn name_fits(name: &str) -> bool {
+    name.len() <= NAME_MOST && !name.contains('\0')
+}
 /// identity.json, an intent, a verified intent and a record are at most this large.
 pub const SMALL_FILE: u64 = 16_384;
 const SMALL_DEPTH: usize = 4;
@@ -131,27 +138,31 @@ pub fn parse_small(bytes: &[u8]) -> Res<Map<String, Value>> {
 /// Parse one metadata object of at most `limit` bytes and `max_depth` levels.
 pub fn parse_bounded(bytes: &[u8], limit: u64, max_depth: usize) -> Res<Map<String, Value>> {
     if bytes.len() as u64 > limit {
-        return Err(CardError::new(Kind::Invalid, "metadata file too large"));
+        return Err(CardError::new(
+            Kind::Invalid,
+            "A file of the card's own records is too large",
+        ));
     }
     if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
         return Err(CardError::new(
             Kind::Invalid,
-            "metadata file has a byte-order mark",
+            "A file of the card's own records is not in the format NekoServer writes",
         ));
     }
-    let value: Value = serde_json::from_slice(bytes)
-        .map_err(|_| CardError::new(Kind::Invalid, "metadata file is not JSON"))?;
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| {
+        CardError::new(Kind::Invalid, "A file of the card's own records is damaged")
+    })?;
     if depth(&value) > max_depth {
         return Err(CardError::new(
             Kind::Invalid,
-            "metadata file nested too deep",
+            "A file of the card's own records is not in the format NekoServer writes",
         ));
     }
     match value {
         Value::Object(map) => Ok(map),
         _ => Err(CardError::new(
             Kind::Invalid,
-            "metadata file is not an object",
+            "A file of the card's own records is not in the format NekoServer writes",
         )),
     }
 }
@@ -317,7 +328,7 @@ impl Identity {
             backup_set_id: f.uuid("backup_set_id")?,
             volume_id: f.uuid("volume_id")?,
             sequence_number: f.int("sequence_number", 1, 9999)?,
-            set_display_name: f.text("set_display_name", 64)?,
+            set_display_name: f.text("set_display_name", NAME_MOST)?,
             created_at: f.time("created_at")?,
             filesystem_type: fs_type.to_string(),
             filesystem_uuid: f.text("filesystem_uuid", 64)?,
@@ -518,7 +529,7 @@ impl CopyMeta {
         f.exact("checksum_algorithm", "sha256")?;
         let meta = CopyMeta {
             txn: Txn::read(f)?,
-            source_display_name: f.text("source_display_name", 64)?,
+            source_display_name: f.text("source_display_name", NAME_MOST)?,
             byte_size: f.bytes("byte_size")?,
             checksum: f.checked("checksum", is_sha256)?,
             source_observed_at: f.time("source_observed_at")?,

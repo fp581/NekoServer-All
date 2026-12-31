@@ -1,7 +1,8 @@
-"""Media a person already has, used where it is (existing_media.py; wizard page P03,
-checks T12 to T14). Everything here runs on folders of its own with stand-ins for
+"""Media a person already has, used where it is (existing_media.py, and the setup page that
+asks for it). Everything here runs on folders of its own with stand-ins for
 findmnt, the apps' account, mount and the apps' APIs: no Docker, no network."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import os
 import sys
@@ -138,7 +139,7 @@ class CheckTests(unittest.TestCase):
         del self.pc.mounts[str(self.pc.nas)]  # the NAS is off: its folder is on the system disk
         refused = self.refusal()
         self.assertEqual(refused.code, 'not_mounted')
-        self.assertIn(f'Nothing is mounted at {self.pc.nas} now', str(refused))
+        self.assertIn(f'No drive or share is open at {self.pc.nas} now', str(refused))
         self.assertIn('not your films', str(refused))
         # A share mounted on first use that did not connect.
         self.pc.mounts[str(self.pc.nas)] = ('systemd-1', 'autofs')
@@ -164,19 +165,19 @@ class CheckTests(unittest.TestCase):
         self.assertIn('only until the next restart', str(refused))
 
     def test_films_on_the_drive_chosen_as_the_media_hdd_are_not_sent_to_fstab(self):
-        # The HDD just chosen as the media and backups drive, opened by the desktop (udisks) at
-        # /media/<account>/media with the films on it: not in /etc/fstab. The advice to
-        # make that mount permanent led to a line for the drive, which then stopped the
-        # storage step ("/etc/fstab already has a line for this drive"): a circle.
+        # The HDD just chosen as the media drive, opened by the desktop (udisks) at
+        # /media/<account>/media with the films on it: not in /etc/fstab. No advice to make
+        # that mount permanent: a line for the drive would then stop the storage step
+        # ("/etc/fstab already has a line for this drive").
         desktop = self.pc.top / 'desktop-media'
         films = desktop / 'Movies'
         (films / 'Alien (1979)').mkdir(parents=True)
         self.pc.mounts[str(desktop)] = ('/dev/sdb1', 'ext4')
-        self.pc.uuids[str(desktop)] = 'hdd-uuid'  # the media and backups drive's, as the storage page saved it
+        self.pc.uuids[str(desktop)] = 'hdd-uuid'  # the media drive's, as the storage page saved it
         refused = self.refusal(folder=films)
         self.assertEqual(refused.code, 'nekoserver_drive')
         said = str(refused)
-        self.assertIn('the drive you chose as the media and backups drive', said)
+        self.assertIn('the drive you chose as the media drive', said)
         self.assertNotIn('Mount at system startup', said)
         self.assertIn('Press Enter here for now', said)
         media = self.pc.media
@@ -235,10 +236,10 @@ class CheckTests(unittest.TestCase):
         self.assertIn('belongs to 65534:65534', found['new_files']['reason'])
 
     def test_a_drive_from_windows_is_told_to_set_its_owner_when_mounted(self):
-        # Deep check 816, for real with an exFAT drive through FUSE (NTFS through ntfs-3g
-        # mounts the same way, as fuseblk): every file belongs to root, whoever wrote it.
-        # It was told "the NAS maps every account", and NTFS through the kernel's driver
-        # (files root's, 755) to add the account to the folder's group: neither can work.
+        # An exFAT drive through FUSE (NTFS through ntfs-3g mounts the same way, as fuseblk):
+        # every file belongs to root, whoever wrote it. Neither "the NAS maps every account"
+        # nor, for NTFS through the kernel's driver (files root's, 755), "add the account to
+        # the folder's group" can work: the owner is set when it is mounted.
         self.pc.fstab.write_text(f'UUID=1 / ext4 defaults 0 1\nUUID=AB12 {self.pc.nas} ntfs nofail 0 0\n')
         for fstype in ('fuseblk', 'ntfs3', 'exfat', 'vfat'):
             self.pc.mounts[str(self.pc.nas)] = ('/dev/sdd1', fstype)
@@ -258,7 +259,7 @@ class CheckTests(unittest.TestCase):
         found, _ = self.pc.check(new_files=True, said={'write': 'write Permission denied'})
         self.assertIn("add it to the folder's group", found['new_files']['reason'])
         # A closed folder of the person's on a drive of this PC (an Extra drive taken over
-        # with its own modes, say) is the person's to open: their words (T5, T1-15).
+        # with its own modes, say) is the person's to open, and the words say how.
         refused = self.refusal(said={'read': 'read Permission denied'})
         self.assertIn(existing_media.FIX_LOCAL.format(uid=1000, gid=1000), str(refused))
 
@@ -282,8 +283,8 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.refusal(folder=self.pc.top / 'to-etc').code, 'unsafe')
 
     def test_a_drive_top_with_its_lost_and_found_folder_is_readable(self):
-        # Deep check 187, for real: a music drive's top holds root's lost+found (mode 700),
-        # listed before "music"; the whole folder was refused as "read Permission denied".
+        # A music drive's top holds root's lost+found (mode 700), listed before "music": the
+        # whole folder is still readable, not "read Permission denied".
         with tempfile.TemporaryDirectory() as d:
             top = Path(d)
             (top / 'lost+found').mkdir(mode=0o700)
@@ -368,7 +369,7 @@ class SettingsTests(unittest.TestCase):
         (self.pc.nas / 'more-films').mkdir()
         found, _ = self.pc.check(folder=self.pc.nas / 'more-films')
         again = existing_media.with_choice(both, existing_media.entry_for('movies', found))
-        # 0.51 took the first films' place ("take one away first" on the page): now both stay.
+        # A second films folder does not take the first one's place: both stay.
         self.assertEqual(
             [(e['holds'], Path(e['path']).name, e['slot']) for e in existing_media.extras(again)],
             [('movies', 'films', 'movies'), ('tv', 'shows', 'tv'), ('movies', 'more-films', 'movies-2')],
@@ -427,11 +428,11 @@ class SettingsTests(unittest.TestCase):
             [existing_media.library_name(e) for e in existing_media.extras(config)],
             ['Movies (your folder)', 'Movies (new, your folder)'],
         )
-        # A third folder (refused by 0.51.3) gets a slot of its own; the two keep theirs.
+        # A third folder gets a slot of its own; the two keep theirs.
         more = existing_media.with_choice(config, existing_media.entry_for('movies', self.folder('old-films')))
         self.assertEqual([e['slot'] for e in existing_media.extras(more)], ['movies', 'movies-new', 'movies-2'])
         self.assertEqual(existing_media.library_name(existing_media.extras(more)[2]), 'Movies (your folder 2)')
-        # A folder NekoServer made on an Extra drive (1.1.0) is not "your folder".
+        # A folder NekoServer made on an Extra drive is not "your folder".
         made = {**existing_media.extras(more)[2], 'made': 'd4'}
         self.assertEqual(existing_media.library_name(made), 'Movies (Extra drive d4)')
         self.assertEqual(
@@ -623,9 +624,10 @@ class MountTests(unittest.TestCase):
         self.assertEqual(self.pc.fstab.read_text(), earlier)
 
     def test_a_changed_folder_replaces_the_one_connected_before(self):
-        """Review of 0.51.2 (P1): with the folder changed, setup only remounted the mount
-        point with new options, so the folder chosen before stayed in the library while the
-        settings and the checks named the new one: new imports could reach the wrong one."""
+        """With the folder changed, setup disconnects the old folder and connects the new one,
+        not just remounts the mount point with new options: otherwise the folder chosen before
+        stays in the library while the settings and the checks name the new one, and imports
+        reach the wrong one."""
         config = self.pc.chosen()
         self.use(config)
         point = str(self.pc.media / 'library' / 'existing' / 'movies')
@@ -650,12 +652,12 @@ class MountTests(unittest.TestCase):
         (row,) = self.use(config)
         self.assertEqual(self.ran, [['umount', point], ['mount', '-o', 'remount,bind,ro', point]])
         self.assertFalse(row['mounted'])
-        self.assertIn('Restart the PC, then run setup again', row['reason'])
+        self.assertIn('Restart the server, then run setup again', row['reason'])
 
     def test_a_folder_that_stays_connected_is_closed_to_new_files(self):
-        """Deep check 391, run with real mounts: a folder that took new files, replaced
-        or taken back while an app held it open, stayed connected read-write. Setup said
-        "nothing new is written there", and the apps went on saving into it."""
+        """A folder that took new files, replaced or taken back while an app holds it open,
+        stays connected but is remounted read-only, so the apps cannot keep saving into it.
+        "Nothing new is written there" is said only when the mount really is read-only."""
         point = str(self.pc.media / 'library' / 'existing' / 'movies')
         said = []
 
@@ -671,13 +673,14 @@ class MountTests(unittest.TestCase):
         (row,) = use(self.pc.chosen())
         self.assertEqual(self.ran[-2:], [['umount', point], closed])
         self.assertIn(
-            'is still connected to the library (an app has it open). Nothing new is written there.', row['reason']
+            'is still connected to the library, because an app has a file in it open. Nothing new is written there.',
+            row['reason'],
         )
         # Taken back instead: the same.
         self.ran.clear()
         use(self.pc.config)
         self.assertEqual(self.ran[-2:], [['umount', point], closed])
-        self.assertIn('so it was left. Nothing new is written there. Restart the PC', said[-1])
+        self.assertIn('has a file in it open. Nothing new is written there. Restart the server', said[-1])
         # An app is writing a file there this moment: said as it is, never promised.
         use(self.pc.chosen(new_files=True))
         self.written.add(point)
@@ -705,7 +708,7 @@ class MountTests(unittest.TestCase):
         broken = '\n'.join(['UUID=1 / ext4 defaults 0 1', existing_media.BEGIN, 'old line', mine]) + '\n'
         self.pc.fstab.write_text(broken)
         chosen = self.pc.chosen()
-        with self.assertRaisesRegex(RuntimeError, 'Nothing was changed'):
+        with self.assertRaisesRegex(RuntimeError, 'did not change the file'):
             self.use(chosen)
         self.assertEqual(self.pc.fstab.read_text(), broken, "the person's own mount is still there")
         self.assertEqual(self.ran, [])
@@ -738,6 +741,16 @@ class MountTests(unittest.TestCase):
         with self.assertRaises(Away):
             existing_media.guard(config, 'movies', **how)
         existing_media.guard(config, 'tv', **self.pc.how())  # no existing folder for shows
+
+    def test_a_local_drive_given_another_device_name_is_still_there(self):
+        # /etc/fstab mounts it by UUID; the next start may call /dev/sdd1 /dev/sde1.
+        self.pc.fstab.write_text(f'UUID=1 / ext4 defaults 0 1\nUUID=2 {self.pc.nas} ext4 nofail 0 0\n')
+        self.pc.mounts[str(self.pc.nas)] = ('/dev/sdd1', 'ext4')
+        config = self.pc.chosen()
+        self.pc.mounts[str(self.pc.nas)] = ('/dev/sde1', 'ext4')
+        self.assertIs(self.use(config)[0]['mounted'], True)
+        (state,) = existing_media.available(config, **self.pc.how())
+        self.assertTrue(state['ready'], state.get('reason'))
 
     def test_a_share_that_does_not_answer_is_away_and_never_looked_at_here(self):
         config = self.pc.chosen()
@@ -831,6 +844,9 @@ class MountTests(unittest.TestCase):
         existing_media.guard(config, 'movies', **self.pc.how())
 
 
+SCAN_ALL = '/Library/Refresh'
+
+
 class Jellyfin:
     """Jellyfin's library API, as far as it is used."""
 
@@ -841,6 +857,8 @@ class Jellyfin:
         self.calls.append((method, endpoint))
         if method == 'GET':
             return self.libraries
+        if endpoint == SCAN_ALL:
+            return {}
         query = {name: values[0] for name, values in urllib.parse.parse_qs(endpoint.split('?')[1]).items()}
         made = {'Name': query['name'], 'Locations': [query['paths']], 'ItemId': '9'}
         self.libraries.append({**made, 'CollectionType': query['collectionType']})
@@ -860,7 +878,10 @@ class LibraryTests(unittest.TestCase):
         ours = {'Name': 'Movies', 'Locations': ['/data/movies'], 'CollectionType': 'movies', 'ItemId': '1'}
         client = Jellyfin([ours])
         self.assertEqual(self.libraries(client), [{'check': 'jellyfin:existing:movies', 'status': 'pass'}])
-        (posted,) = [endpoint for method, endpoint in client.calls if method == 'POST']
+        # Added without a scan, which would hold up the next one; scanned after.
+        posted, scan = [endpoint for method, endpoint in client.calls if method == 'POST']
+        self.assertIn('refreshLibrary=false', posted)
+        self.assertEqual(scan, SCAN_ALL)
         self.assertIn('paths=%2Fdata%2Fexisting%2Fmovies', posted)
         self.assertIn('collectionType=movies', posted)
         self.assertIn('name=Movies+%28your+folder%29', posted)
@@ -871,8 +892,29 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.libraries(client)[0]['status'], 'pass')
         self.assertEqual({method for method, _ in client.calls}, {'GET'})
 
+    def test_a_library_jellyfin_adds_slowly_is_waited_for(self):
+        class Slow(Jellyfin):
+            def call(self, endpoint, method='GET', payload=None):
+                super().call(endpoint, method, payload)
+                if method == 'POST' and endpoint != SCAN_ALL:
+                    raise media_libraries.AppUnavailable('jellyfin')  # it goes on adding it
+                return self.libraries
+
+        self.assertEqual(self.libraries(Slow()), [{'check': 'jellyfin:existing:movies', 'status': 'pass'}])
+
+    def test_a_library_jellyfin_does_not_keep_is_not_passed(self):
+        class Forgets(Jellyfin):
+            def call(self, endpoint, method='GET', payload=None):
+                return [] if endpoint == '/Library/VirtualFolders' else None
+
+        (row,) = self.libraries(Forgets())
+        self.assertEqual((row['status'], row['reason']), ('fail', existing_media.API_FAILED))
+        (row,) = self.libraries(Forgets(), apply=False)
+        self.assertEqual((row['status'], row['reason']), ('needs_setup', media_libraries.LIBRARY_NOT_MADE))
+
     def test_the_folder_in_a_library_of_another_kind_is_not_passed(self):
-        """Review of 0.51.2: the folder of films in a music library passed, on its path."""
+        """A library of the wrong kind (the films folder in a music library) does not pass on
+        its path alone."""
         for kind, said in (('music', 'which is for music, not for films'), (None, 'which is for mixed content')):
             mine = {'Name': 'Mine', 'Locations': ['/data/existing/movies/'], 'CollectionType': kind, 'ItemId': '4'}
             client = Jellyfin([mine])
@@ -886,9 +928,9 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.libraries(client), [{'check': 'jellyfin:existing:movies', 'status': 'pass'}])
 
     def test_a_library_left_from_a_folder_taken_back_is_said(self):
-        """Deep check 391: the folder taken back (or copied into the library instead)
-        after Jellyfin got its library. Setup disconnects the folder; Jellyfin went on
-        listing its films, none of which played, and nothing said so."""
+        """The folder taken back (or copied into the library instead) after Jellyfin got its
+        library: setup disconnects the folder, and says that Jellyfin still lists its films,
+        none of which play."""
         client = Jellyfin()
         self.assertEqual(self.libraries(client), [{'check': 'jellyfin:existing:movies', 'status': 'pass'}])
         taken_back = existing_media.without_choice(self.config, 'movies')
@@ -904,9 +946,9 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.libraries(client, config=taken_back), [])
 
     def test_an_empty_library_nekoserver_made_is_removed_and_one_with_films_is_kept(self):
-        """1.1.0, a real server: a folder made on an Extra drive and taken away a minute
-        later left its empty library in Jellyfin, with a step for the person in Jellyfin's
-        settings. A library that lists nothing holds nothing watched: it is removed."""
+        """A folder made on an Extra drive and taken away again leaves no empty library in
+        Jellyfin for the person to remove: a library that lists nothing holds nothing watched,
+        so setup removes it."""
 
         class Counting(Jellyfin):
             listed = 0
@@ -1022,7 +1064,7 @@ class CopyTests(unittest.TestCase):
     def setUp(self):
         self.pc = Server(self)
 
-    def preview(self, free=10**9):
+    def preview(self, free=10**10):
         return existing_media.copy_preview(
             self.pc.config,
             'movies',
@@ -1030,7 +1072,7 @@ class CopyTests(unittest.TestCase):
             find=self.pc.find,
             kind=self.pc.kind,
             fstab=self.pc.fstab,
-            usage=lambda root: SimpleNamespace(free=free),
+            usage=lambda root: SimpleNamespace(free=free, total=0),
         )
 
     def test_the_preview_says_size_room_and_conflicts_and_copies_nothing(self):
@@ -1042,10 +1084,13 @@ class CopyTests(unittest.TestCase):
         self.assertEqual((shown['files'], shown['bytes']), (1, 400))
         self.assertEqual(shown['conflicts'], ['Brazil (1985)/Brazil.mkv'])
         self.assertEqual((shown['source'], shown['destination']), (str(self.pc.films), str(library)))
-        self.assertEqual((shown['free'], shown['fits'], shown['source_kept']), (10**9, True, True))
+        self.assertEqual((shown['free'], shown['fits'], shown['source_kept']), (10**10, True, True))
         self.assertEqual((tree(self.pc.films), tree(library)), (before, had), 'a preview writes nothing')
         # Too little room is said in the preview, not found out half-way.
         self.assertFalse(self.preview(free=399)['fits'])
+        # The drive keeps 5 GB (or 5% of it) free for downloads, imports and streaming.
+        self.assertFalse(self.preview(free=5 * 1024**3 + 399)['fits'])
+        self.assertTrue(self.preview(free=5 * 1024**3 + 400)['fits'])
         # What goes into the source list for source_import (which keeps the source).
         self.assertEqual(
             shown['entry'],
@@ -1064,10 +1109,9 @@ class ImportReadbackTests(unittest.TestCase):
     """The import's check of its copy reads the drive, not Linux's memory."""
 
     def test_the_copy_is_read_back_from_the_drive(self):
-        """The review of 0.51.0: the import read its copy back from Linux's memory of what
-        it had just written ("the copy on disk holds the same bytes"), so a drive that did
-        not keep them passed, and the originals could then be deleted. The copy is dropped
-        from memory first, as neko_common.copy_checked_into does."""
+        """The copy is dropped from Linux's memory before it is read back, as
+        neko_common.copy_checked_into does: read from memory, a drive that did not keep the
+        bytes would pass, and the originals could then be deleted."""
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = Path(tmp) / 'film.mkv', Path(tmp) / 'copy.mkv'
             src.write_bytes(b'a film' * 1000)
@@ -1122,8 +1166,8 @@ class NewFilesTests(unittest.TestCase):
     def test_there_is_one_place_for_new_files(self):
         config = self.both()
         # The films' folder made writable after all: it takes the new files. The folder
-        # that took only the new ones stays connected, used where it is and read-only
-        # (0.51 disconnected it: the films in it left the library), under its own slot.
+        # that took only the new ones stays connected, used where it is and read-only, under
+        # its own slot, so the films in it stay in the library.
         self.assertEqual(existing_media.download_only(config, 'movies')['path'], str(self.new))
         again = self.pc.chosen(new_files=True)['placement']['movies']['extra'][0]
         one = existing_media.with_choice(config, again)
@@ -1210,7 +1254,7 @@ class NewFilesTests(unittest.TestCase):
         )
 
     def test_the_download_and_import_apps_see_the_same_path(self):
-        for app, drive in (('sonarr', 'MEDIA'), ('radarr', 'MEDIA'), ('lidarr', 'MUSIC'), ('qbittorrent', 'MEDIA')):
+        for app, drive in (('sonarr', 'MEDIA'), ('radarr', 'MEDIA'), ('lidarr', 'MUSIC')):
             text = (ROOT / 'compose' / f'{app}.yaml').read_text()
             block = text[text.index('      - type: bind') :]
             self.assertIn(f'        source: "${{NEKO_{drive}}}/library/existing"\n', block, app)
@@ -1307,8 +1351,8 @@ class RootFolderTests(unittest.TestCase):
         self.assertEqual([path for _, path, _ in self.posted], ['/data/tv', '/data/movies', '/data/music'])
 
     def test_a_folder_taken_away_leaves_the_apps_list_unless_the_app_keeps_things_there(self):
-        """1.1.0, a real server: a folder for shows taken away on the Media folders page
-        stayed in Sonarr as a place to save new shows in."""
+        """A folder for shows taken away on the Media folders page does not stay in Sonarr as
+        a place to save new shows in."""
         deleted = []
         kept = {'sonarr': [], 'radarr': [{'path': '/data/existing/movies-2/A Film (2020)'}]}
         self.folders['sonarr'] = [
@@ -1428,10 +1472,21 @@ class MusicTests(unittest.TestCase):
         navidrome.may_play = {'b': [1], 'c': [1]}
         return navidrome
 
+    def test_a_library_navidrome_does_not_keep_is_not_passed(self):
+        class Forgets(Navidrome):
+            def open(self, asked, timeout=None):
+                answer = super().open(asked, timeout)
+                self.have = self.have[:1]
+                return answer
+
+        call = existing_media.navidrome_api('neko', 'right', opener=Forgets())
+        (row,) = existing_media.navidrome_library(call, self.config, True, **self.pc.how())
+        self.assertEqual((row['status'], row['reason']), ('fail', existing_media.API_FAILED))
+
     def test_the_listener_may_play_a_folder_added_after_it_was_made(self):
-        """Review of 0.51.2: Navidrome shows a user who is not an administrator only the
-        libraries given to them, and setup gave them once, when it made the listener: the
-        music check (and a phone signed in as the listener) never saw the folder."""
+        """Navidrome shows a user who is not an administrator only the libraries given to
+        them, so a new music folder is given to the listener too: otherwise the music check
+        (and a phone signed in as the listener) never sees it."""
         navidrome = self.with_users()
         admin, listener = {'username': 'neko', 'password': 'right'}, {'username': 'listener', 'password': 'x'}
         rows, _ = self.libraries(navidrome, admin, listener=listener)
@@ -1484,9 +1539,9 @@ class MusicTests(unittest.TestCase):
 
     def test_what_is_in_the_way_is_a_step_left_with_its_reason(self):
         for navidrome, saved, said in (
-            (Navidrome(), None, 'administrator login is not set up yet'),
-            (Navidrome(), {'username': 'neko', 'password': 'wrong'}, 'did not accept its administrator login'),
-            (Navidrome(admin=False), {'username': 'neko', 'password': 'right'}, 'not an administrator'),
+            (Navidrome(), None, 'no saved administrator login yet'),
+            (Navidrome(), {'username': 'neko', 'password': 'wrong'}, 'did not accept its saved administrator login'),
+            (Navidrome(admin=False), {'username': 'neko', 'password': 'right'}, "is not an administrator's"),
             (Navidrome(libraries=False), {'username': 'neko', 'password': 'right'}, 'version 0.58'),
         ):
             (row,), _ = self.libraries(navidrome, saved)
@@ -1527,7 +1582,7 @@ class CopyNowTests(unittest.TestCase):
         (report / 'source-import.json').write_text(json.dumps({'apply': apply, 'sources': [row]}))
         return 0
 
-    def copy(self, free=10**9):
+    def copy(self, free=10**10):
         verified = []
         result = existing_media.copy_now(
             self.pc.config,
@@ -1538,7 +1593,7 @@ class CopyNowTests(unittest.TestCase):
             find=self.pc.find,
             kind=self.pc.kind,
             fstab=self.pc.fstab,
-            usage=lambda root: SimpleNamespace(free=free),
+            usage=lambda root: SimpleNamespace(free=free, total=0),
         )
         return result, verified
 
@@ -1560,7 +1615,7 @@ class CopyNowTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             self.copy(free=599)
         self.assertIn('needs 600 bytes', str(caught.exception))
-        self.assertIn('has 599 bytes free, so nothing was copied', str(caught.exception))
+        self.assertIn('has 599 bytes free, of which 5 GB or 5% of the drive stays free', str(caught.exception))
         self.assertEqual(self.runs, [])
         self.assertFalse((self.pc.ssd / 'config').exists())
         self.assertEqual(existing_media.size_words(1_500_000_000), '1.5 GB')

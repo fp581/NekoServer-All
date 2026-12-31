@@ -1,7 +1,8 @@
 """Pure checks for selected modules, before any installer module can mutate OS state."""
 
 import re
-from neko_common import DASHBOARD_DEFAULT_PORT, host_timezone, whole_number
+from neko_common import DASHBOARD_DEFAULT_PORT, host_timezone, valid_time, whole_number
+from translatable import filled, technical
 from modules import (
     app_backup,
     dashboard,
@@ -69,15 +70,28 @@ def check_locations(config):
     storage = config.get('storage') if isinstance(config.get('storage'), dict) else {}
     for key, value in places.items() if isinstance(places, dict) else ():
         if key in LOCATIONS and value not in drives and isinstance(storage.get(value), dict):
-            raise RuntimeError(f'locations.{key}: ' + not_a_drive(config, value))
-    # "backups" (1.0.1): moved to the media drive or an extra drive from the dashboard.
+            raise RuntimeError(
+                filled(
+                    '"{key}" under "locations" in my-config.json: {why}',
+                    key=technical(key),
+                    why=not_a_drive(config, value),
+                )
+            )
+    # "backups": moved to the media drive or an extra drive from the dashboard.
     if not isinstance(places, dict) or any(
         k not in (*LOCATIONS, 'backups') or v not in drives or (k, v) == ('backups', 'ssd') for k, v in places.items()
     ):
         raise RuntimeError(
-            'locations must name photos, music, cloud, movies or backups, each "ssd", "media" or a drive under '
-            '"storage" (the backups never "ssd")'
+            '"locations" in my-config.json may name only photos, music, cloud, movies or backups, each set to "ssd", '
+            '"media" or a drive under "storage" (the backups never on "ssd"). Setup stops until it is fixed.'
         )
+
+
+# A settings group or switch of the wrong kind.
+MUST_BE_GROUP = (
+    '"{group}" in my-config.json must be a group of settings in braces ({ ... }). Setup stops until it is fixed.'
+)
+MUST_BE_BOOLEAN = '"{key}" under "{group}" in my-config.json must be true or false. Setup stops until it is fixed.'
 
 
 def check_groups(config):
@@ -85,15 +99,15 @@ def check_groups(config):
     for group in ('tv', 'onboarding', 'docker', 'photos', 'networking', 'guided_setup'):
         values = config.get(group, {})
         if not isinstance(values, dict):
-            raise RuntimeError(group + ' must be an object')
+            raise RuntimeError(filled(MUST_BE_GROUP, group=technical(group)))
     if type(config.get('guided_setup', {}).get('enabled', True)) is not bool:
-        raise RuntimeError('guided_setup.enabled must be a boolean')
+        raise RuntimeError(filled(MUST_BE_BOOLEAN, key=technical('enabled'), group=technical('guided_setup')))
 
 
 def check_switches(config, plan):
     """The on/off settings of this run's steps are true or false."""
     switches = {
-        'tv': ('desktop_shortcuts', 'bluetooth', 'keep_awake'),
+        'tv': ('desktop_shortcuts', 'bluetooth', 'keep_awake', 'big_picture'),
         'onboarding': (
             'enabled',
             'collect_sources',
@@ -106,6 +120,8 @@ def check_switches(config, plan):
         ),
         'docker': ('install_engine', 'enable_service'),
         'photos': ('deploy_immich',),
+        # Downloads through a VPN (download_vpn.py).
+        'media': ('download_vpn',),
         'networking': ('tailnet_only', 'samba_media_write'),
     }
     for name in plan:
@@ -113,7 +129,7 @@ def check_switches(config, plan):
         for key in switches.get(group, ()):
             values = config.get(group, {})
             if key in values and type(values[key]) is not bool:
-                raise RuntimeError(group + '.' + key + ' must be a boolean')
+                raise RuntimeError(filled(MUST_BE_BOOLEAN, key=technical(key), group=technical(group)))
 
 
 def check_media(config):
@@ -122,14 +138,55 @@ def check_media(config):
     for key in ('uid', 'gid'):
         value = values.get(key, 1000)
         if type(value) is not int or not 1 <= value <= 2**32 - 2:
-            raise RuntimeError('Media uid/gid must be positive numeric account IDs')
+            raise RuntimeError(
+                filled(
+                    '"{key}" under "media" in my-config.json must be an account number from 1 to 4294967294. Setup '
+                    'stops until it is fixed.',
+                    key=technical(key),
+                )
+            )
     from modules import media as media_module
 
     peer = media_module.torrent_port(values)
     if peer is not None and peer == config.get('dashboard', {}).get('port', DASHBOARD_DEFAULT_PORT):
-        raise RuntimeError(f'media.torrent_port {peer} is the dashboard port; choose another port for one of them')
+        raise RuntimeError(
+            filled(
+                '"torrent_port" under "media" in my-config.json is {port}, which is the dashboard\'s port. Choose '
+                'another port for one of them. Setup stops until it is fixed.',
+                port=peer,
+            )
+        )
     if values.get('bind_ip', '127.0.0.1') != '127.0.0.1':
-        raise RuntimeError('Media web interfaces must bind to localhost')
+        raise RuntimeError(
+            '"bind_ip" under "media" in my-config.json must be 127.0.0.1: the media apps\' own pages open only on this '
+            'server. Setup stops until it is fixed.'
+        )
+    check_subtitles(config)
+
+
+# Said when the hidden switch of the automatic subtitles is not true or false.
+SUBTITLES_SWITCH = (
+    'The subtitles switch in the settings file ({setting}) must be true or false, so setup stops here. Take the '
+    'line out to keep automatic subtitles, or set it to false to leave Bazarr out.'
+)
+SUBTITLES_GROUP = (
+    '{group} in the settings file must be a group of settings, such as {example}, so setup stops here. Fix the '
+    'line, or take it out.'
+)
+
+
+def check_subtitles(config):
+    """The automatic subtitles' settings (SUBTITLES.md): the hidden switch and the languages."""
+    section = config.get('subtitles', {})
+    if not isinstance(section, dict):
+        raise RuntimeError(
+            filled(SUBTITLES_GROUP, group=technical('subtitles'), example=technical('{"languages": ["he", "en"]}'))
+        )
+    if 'wanted' in section and type(section['wanted']) is not bool:
+        raise RuntimeError(filled(SUBTITLES_SWITCH, setting=technical('subtitles.wanted')))
+    import subtitles
+
+    subtitles.saved_languages(config)
 
 
 def check_numbers(config, plan):
@@ -153,23 +210,32 @@ def check_photos(config, plan):
     if 'photos' in plan:
         value = opts.get('immich_version', 'auto')
         if value != 'auto' and (not isinstance(value, str) or not re.fullmatch(r'v\d+\.\d+\.\d+', value)):
-            raise RuntimeError('Invalid Immich release version')
+            raise RuntimeError(
+                '"immich_version" under "photos" in my-config.json must be "auto" or an Immich release such as '
+                'v1.135.3. Setup stops until it is fixed.'
+            )
     if 'photo_preservation' in plan:
         for key, default, minimum in (('archive_interval_minutes', 60, 15), ('archive_min_age_seconds', 600, 60)):
             maximum = 10080 if key == 'archive_interval_minutes' else 31536000
             whole_number(opts, 'photos', key, default, minimum, maximum)
-        _time(opts.get('database_backup_time', '02:15'))
+        _time(opts, 'database_backup_time', '02:15')
     if 'photo_backup' in plan:
         check_weekly_copy(opts)
 
 
 def check_weekly_copy(opts):
     """The weekly copy of the photos: its time, its day and the backup drive's filesystem."""
-    _time(opts.get('backup_time', '03:00'))
+    _time(opts, 'backup_time', '03:00')
     if opts.get('backup_weekday', 'Sun') not in ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'):
-        raise RuntimeError('Invalid external backup weekday')
+        raise RuntimeError(
+            '"backup_weekday" under "photos" in my-config.json must be Mon, Tue, Wed, Thu, Fri, Sat or Sun. Setup '
+            'stops until it is fixed.'
+        )
     if opts.get('external_backup_fstype', 'ext4') not in ('ext4', 'xfs', 'btrfs', 'exfat'):
-        raise RuntimeError('Invalid external backup filesystem')
+        raise RuntimeError(
+            '"external_backup_fstype" under "photos" in my-config.json must be ext4, xfs, btrfs or exfat. Setup stops '
+            'until it is fixed.'
+        )
 
 
 # Settings a release reads or writes that the template (config.json) does not show: with
@@ -177,7 +243,8 @@ def check_weekly_copy(opts):
 SETTINGS_BEYOND_TEMPLATE = {
     '': (
         *('locations', 'placement', 'drives', 'media_apps', 'install', 'acceptance_scope'),
-        # setup's own notes: installer.RETENTION_REVIEWED, CHANNEL_REVIEWED, existing_page.ASKED and COPIES
+        # setup's own notes: KNOWN_STEPS, installer.RETENTION_REVIEWED, existing_page.ASKED and
+        # COPIES, and "channel_reviewed", which settings files set up before 1.2.0 still hold
         *(
             'profile_steps_known',
             'retention_reviewed',
@@ -187,7 +254,10 @@ SETTINGS_BEYOND_TEMPLATE = {
         ),
         'existing_media_answered',  # existing_page.ANSWERED
         'cards',  # the backup cards switch (explanations.EXTRAS "backup_cards"), saved once chosen
+        'family_nest',  # the Family Nest switch and its sides (modules/family_nest.py), saved once chosen
+        'subtitles',  # the automatic subtitles' languages and hidden switch (subtitles.py, SUBTITLES.md)
     ),
+    'tv': ('big_picture',),  # asked once by the TV step (modules/tv.big_picture), saved once answered
     'docker': ('persistent_root',),
     'photos': (
         'backup_time',
@@ -200,14 +270,15 @@ SETTINGS_BEYOND_TEMPLATE = {
     'networking': ('allow_tailnet_to_lan', 'lan_cidr', 'lan_ip'),
     'gateway': ('lan_ports',),
     'dashboard': ('remote',),
+    'subtitles': ('languages',),
 }
 # Groups whose keys are names you choose (a step, a profile, a drive): not checked.
 FREE_NAMES = ('modules', 'profiles', 'storage', 'drives', 'placement', 'install', 'locations')
 
 
 def unknown_settings(config, template, where='the settings file'):
-    """A warning for each key no release knows: a mistyped one ("media.servics") was
-    taken silently and its setting left at the default (deep check 292). Inside a group
+    """A warning for each key no release knows, so a mistyped one ("media.servics") is not
+    taken silently with its setting left at the default. Inside a group
     only a key close to a known one is named, since setup itself saves answers
     ("wanted") under any group."""
     import difflib
@@ -231,10 +302,16 @@ def unknown_settings(config, template, where='the settings file'):
 
 def unknown_warning(name, close, where):
     """The warning for one key no release knows, with the known one it is closest to."""
-    hint = f' Did you mean "{close[0]}"?' if close else ''
-    return (
-        f'Warning: "{name}" in {where} is not a setting NekoServer knows, so it does nothing.{hint} Check its spelling.'
-    )
+    if close:
+        return filled(UNKNOWN_CLOSE, name=technical(name), where=where, close=technical(close[0]))
+    return filled(UNKNOWN, name=technical(name), where=where)
+
+
+UNKNOWN = 'Warning: "{name}" in {where} is not a setting NekoServer knows, so it does nothing. Check its spelling.'
+UNKNOWN_CLOSE = (
+    'Warning: "{name}" in {where} is not a setting NekoServer knows, so it does nothing. Did you mean "{close}"? '
+    'Check its spelling.'
+)
 
 
 def unknown_inside(key, value, known, where):
@@ -251,10 +328,18 @@ def unknown_inside(key, value, known, where):
     return said
 
 
-def _time(value):
-    # ASCII: \d alone would also take other scripts' digits, which systemd's times do not.
-    if not isinstance(value, str) or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', value, re.ASCII):
-        raise RuntimeError('Invalid job time; use HH:MM')
+def _time(opts, key, default):
+    """The time `key` under "photos" is a time of day as HH:MM."""
+    value = opts.get(key, default)
+    if not valid_time(value):
+        raise RuntimeError(
+            filled(
+                '"{key}" under "photos" in my-config.json must be a time of day as HH:MM, not {value}. Setup stops '
+                'until it is fixed.',
+                key=technical(key),
+                value=technical(repr(value)),
+            )
+        )
 
 
 # ----- Steps added to the template's profiles after a settings file was made
@@ -262,37 +347,13 @@ def _time(value):
 # Where a settings file records the template's profiles as last merged into it: a step
 # listed there but missing from your own profile was taken out on purpose and stays out.
 KNOWN_STEPS = 'profile_steps_known'
-# Settings files made before that record existed (before 0.39.5): the release each step
-# joined the template's profiles, so a step the file's release already had (and you took
-# out) stays out. Steps added from now on are found through the record instead.
-STEP_ADDED = {
-    'account_credentials': (0, 21, 0),
-    'accounts': (0, 21, 0),
-    'capacity': (0, 22, 0),
-    'tailscale': (0, 22, 0),
-    'gateway_tailnet': (0, 22, 0),
-    'hardware_video': (0, 24, 1),
-    'desktop': (0, 28, 7),
-}
-RELEASE = re.compile(r'v(\d{1,9})\.(\d{1,9})\.(\d{1,9})')
 
 
-def made_with(config):
-    """The release whose template the settings file was made from ("project_name"), or None."""
-    match = RELEASE.search(str(config.get('project_name', '')))
-    return tuple(int(n) for n in match.groups()) if match else None
-
-
-def new_step(step, known, release):
-    """The step is new to this settings file (not one you took out): the file's record says
-    it was not offered yet, or without a record, the file's release came before the step."""
-    if known is not None:
-        return step not in known
-    # Without a record (a file made before 0.39.5): only the steps in STEP_ADDED came later
-    # than the oldest supported template; a step added after this release is in the record.
-    # A file that names no release (written by hand) is taken as it is.
-    added = STEP_ADDED.get(step)
-    return added is not None and release is not None and release < added
+def new_step(step, known):
+    """The step is new to this settings file (not one you took out): the file's record of
+    the template's steps (`known`) does not list it. A file without a record (written by
+    hand) is taken as it is."""
+    return known is not None and step not in known
 
 
 def insert_after_neighbour(mine, template, step):
@@ -302,14 +363,18 @@ def insert_after_neighbour(mine, template, step):
     mine.insert(place, step)
 
 
-def merge_profile(name, own, steps, known, release):
+def merge_profile(name, own, steps, known):
     """One profile: the template's new steps added to your list, in their place."""
     lines = []
     for step in steps:
-        if step not in own and new_step(step, known, release):
+        if step not in own and new_step(step, known):
             insert_after_neighbour(own, steps, step)
             lines.append(
-                f'Settings: the step "{step}" (new since your settings were made) is added to the {name} profile'
+                filled(
+                    'Settings: the step "{step}" (new since your settings were made) is added to the {profile} profile.',
+                    step=technical(step),
+                    profile=technical(name),
+                )
             )
     return lines
 
@@ -325,11 +390,11 @@ def merge_profiles(config, template):
     if not isinstance(mine, dict):
         return [], False
     record = config.get(KNOWN_STEPS) if isinstance(config.get(KNOWN_STEPS), dict) else {}
-    release, lines = made_with(config), []
+    lines = []
     for name, steps in theirs.items():
         if isinstance(steps, list) and isinstance(mine.get(name, []), list):
             known = record.get(name) if isinstance(record.get(name), list) else None
-            lines += merge_profile(name, mine.setdefault(name, []), steps, known, release)
+            lines += merge_profile(name, mine.setdefault(name, []), steps, known)
     updated = {name: list(steps) for name, steps in theirs.items() if isinstance(steps, list)}
     changed = bool(lines) or updated != record
     config[KNOWN_STEPS] = updated
@@ -343,5 +408,5 @@ def expected_steps(config, template):
     record = config.get(KNOWN_STEPS) if isinstance(config.get(KNOWN_STEPS), dict) else {}
     known = record.get('full') if isinstance(record.get('full'), list) else None
     full = template.get('profiles', {}).get('full', []) if isinstance(template.get('profiles'), dict) else []
-    wanted = [s for s in full if s in mine or new_step(s, known, made_with(config))]
+    wanted = [s for s in full if s in mine or new_step(s, known)]
     return wanted + [s for s in mine if s not in wanted]

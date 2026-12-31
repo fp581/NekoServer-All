@@ -21,7 +21,9 @@ import sys
 import time
 
 # Setup's words when Enter is no answer (questions.py, yes_no): "no", but for the
-# questions that go on with what setup found or recommends.
+# questions that go on with what setup found or recommends. Read from setup's terminal, so
+# they follow questions.py's HOW and its question texts: changed there, changed here too
+# (the wording overhaul's phase 1 leaves these words as they are).
 YES_OR_NO = b'Type yes or no'
 GO_ON = (b'Continue with this drive?', b'Add the new recommended download sources to Prowlarr?')
 LEAVE = b'\x04'  # Ctrl+D at the start of a line

@@ -5,12 +5,16 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
 import account_store
 import account_setup
+import backup_secrets
+import native_runtime
+import setup_progress
+from guided_setup import terminal_qr
+from translatable import filled, listed, technical
 from modules.accounts import finish_pending, where_saved
 from types import SimpleNamespace
 from neko_common import (
@@ -22,6 +26,7 @@ from neko_common import (
     default_settings,
     media_services,
     navidrome_login,
+    without_stop,
 )
 from recovery_tools import lock
 
@@ -37,14 +42,14 @@ SHOW_WARNING = (
 # Moves to the top, clears the screen and, in most terminals, the lines scrolled out of view too.
 CLEAR_SCREEN = '\033[H\033[2J\033[3J'
 # A word on Navidrome's two logins, whose names alone do not say which one is yours.
-# A server set up before 0.50.0: the phones play music with the listener.
+# An older server: the phones play music with the listener.
 SHOW_HINT = {
     'navidrome_listener': 'Phones and computers set up so far use this one: it is the account for playing '
     'music (not an administrator). Playlists and favourites belong to the login that made them.',
     'navidrome': 'The administrator, for managing Navidrome. Phones set up so far play music with the other '
     'Navidrome login, the listener.',
 }
-# A server whose Navidrome logins were made by 0.50.0 or later: the administrator is yours.
+# A server whose Navidrome logins were made by the App passwords step: the administrator is yours.
 SHOW_HINT_ADMINISTRATOR = {
     'navidrome': 'Your Navidrome login, on your phone and computer too.',
     'navidrome_listener': "NekoServer's own login for checking the music library (not an administrator). "
@@ -66,10 +71,9 @@ def show_refused(screen):
     they come from is root's alone) and only on a terminal screen: never into a pipe, a
     file or a log, where a password would stay behind."""
     if os.geteuid() != 0:
-        return (
-            'Run it with sudo (only the administrator may see the passwords):  sudo python3 '
-            + str(Path(__file__).resolve())
-            + ' show'
+        return filled(
+            'Run it with sudo (only the administrator may see the passwords):  {command}',
+            command=technical(filled('sudo python3 {tool} show', tool=str(Path(__file__).resolve()))),
         )
     if not screen.isatty():
         return (
@@ -86,23 +90,9 @@ def saved_logins(settings):
     return account_store.load(config)['apps']
 
 
-def terminal_qr(text):
-    """`text` as a QR code drawn in the terminal, or '' without qrencode. The text goes in
-    on qrencode's input, not on its command line, where other accounts could read it."""
-    if not shutil.which('qrencode'):
-        return ''
-    try:
-        result = subprocess.run(
-            ['qrencode', '-t', 'ANSIUTF8', '-m', '2'],
-            input=text,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ''
-    return result.stdout if result.returncode == 0 else ''
+# The login screen's questions, in the setup window's words (where Enter is its Send).
+HIDE_ASKED = 'Press Send to hide it (the screen is cleared).'
+SHOW_ASKED = 'Type a number to show that login'
 
 
 def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
@@ -114,7 +104,7 @@ def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
     if entry['state'] != 'verified':
         output('  (Setup has not confirmed this login yet: it may not work until setup has finished.)')
     output('  Username: ' + entry['username'])
-    # Far apart, for a phone's camera to copy one without the other (1.0.1).
+    # Far apart, for a phone's camera to copy one without the other.
     output('\n' * 4)
     output('  Password: ' + entry['password'])
     code = qr(entry['password'])
@@ -125,7 +115,8 @@ def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
         )
     output('  Capital letters matter: type it exactly as shown.')
     try:
-        prompt('\nPress Enter to hide it (the screen is cleared). ')
+        with setup_progress.asked_as('text', HIDE_ASKED):
+            prompt('\nPress Enter to hide it (the screen is cleared). ')
     except (EOFError, KeyboardInterrupt):
         pass
     finally:
@@ -137,10 +128,12 @@ def show_menu(logins, prompt, output, qr, hints=SHOW_HINT):
     names = [app for app in account_store.APPS if app in logins]
     while True:
         output('Saved logins:')
-        for number, app in enumerate(names, 1):
-            output(f'  {number}. {account_store.APPS[app][0]}')
+        menu = [(str(number), account_store.APPS[app][0]) for number, app in enumerate(names, 1)]
+        for number, name in menu:
+            setup_progress.say_as(setup_progress.CHOICE, output, f'  {number}. {name}')
         try:
-            answer = prompt('Type a number to show that login (press Enter to stop): ').strip()
+            with setup_progress.asked_as('choice', SHOW_ASKED, menu):
+                answer = prompt('Type a number to show that login (press Enter to stop): ').strip()
         except (EOFError, KeyboardInterrupt):
             return
         if not answer:
@@ -162,11 +155,16 @@ def show(settings, app=None, prompt=input, output=print, qr=terminal_qr, screen=
     try:
         logins = saved_logins(settings)
     except RuntimeError as exc:
-        output('The saved logins could not be read: ' + str(exc) + '. Check that the SSD is connected, then try again.')
+        output(
+            filled(
+                "The saved logins couldn't be read: {why}. Check that the apps drive is connected, then try again.",
+                why=without_stop(exc),
+            )
+        )
         return 2
     except (OSError, ValueError, KeyError, TypeError):
         output(
-            'The saved logins could not be read. Check that the SSD is connected and that the settings file '
+            "The saved logins couldn't be read. Check that the apps drive is connected and that the settings file "
             'is the one setup uses (add  --config /path/to/my-config.json), then try again.'
         )
         return 2
@@ -180,11 +178,11 @@ def show(settings, app=None, prompt=input, output=print, qr=terminal_qr, screen=
     key = app.strip().lower().replace('-', '_')
     if key not in logins:
         output(
-            'There is no saved login called "'
-            + app
-            + '". Saved: '
-            + ', '.join(name for name in account_store.APPS if name in logins)
-            + '.'
+            filled(
+                'There is no saved login called "{app}". Saved logins: {saved}.',
+                app=app,
+                saved=listed([name for name in account_store.APPS if name in logins], 'plain'),
+            )
         )
         return 2
     show_entry(key, logins[key], prompt, output, qr, hints)
@@ -192,14 +190,18 @@ def show(settings, app=None, prompt=input, output=print, qr=terminal_qr, screen=
 
 
 # What `signin` answers (the weekly update reads the exit code).
-SIGNED_IN, REFUSED, NO_LOGIN = 0, 1, 3
+SIGNED_IN, REFUSED, NO_LOGIN, NOT_CHECKED, SERVER_ERROR = 0, 1, 3, 4, 5
 
 
 def signin(settings, app, output=print):
     """`account-setup.py signin APP`: whether the app takes its saved login now. The weekly
     update asks before it installs a new version and again after: an update that breaks
     signing in is undone. Nothing is made or changed, and no password is printed. Exit
-    code 0: signed in; 1: refused (the reason is printed); 3: no saved login to try."""
+    code 0: signed in; 1: refused (the reason is printed); 3: no saved login to try;
+    4: the app could not be checked now (it is not running, gave no answer in time,
+    answered "not ready" while it restarts, or is busy), which says nothing about its login; 5: the
+    app runs but answered the sign-in with its own server error (asked again, then taken
+    as a broken update)."""
     if os.geteuid() != 0:
         output('Run it with sudo: only the administrator may use the saved logins')
         return NO_LOGIN
@@ -210,13 +212,19 @@ def signin(settings, app, output=print):
             return NO_LOGIN
         answer = account_setup.signs_in(config, app)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        if account_setup.server_error(exc):
+            output(app + ': it is running, but answers the sign-in with a server error (HTTP 500)')
+            return SERVER_ERROR
+        if not account_setup.answered(exc):
+            output(app + ': its login could not be checked now (' + (str(exc) or type(exc).__name__) + ')')
+            return NOT_CHECKED
         output(app + ': the saved login was not accepted (' + (str(exc) or type(exc).__name__) + ')')
         return REFUSED
     if answer is None:
         output(
             app + ': no saved login could be tried (none is saved, or the app takes no password now: '
             'two-factor sign-in in Nextcloud, password sign-in switched off in Seerr, qBittorrent letting '
-            'this PC in without one)'
+            'this server in without one)'
         )
         return NO_LOGIN
     output(app + ': signed in with its saved login')
@@ -299,11 +307,15 @@ def main():
             file=sys.stderr,
         )
         return 2
+    account_store.collect(config, apps)  # asked without the lock the backups wait for
+    failures = {}
     with lock(config):
-        account_store.collect(config, apps)
-        pending = account_setup.provision(config, apps)
-    pending = finish_pending(SimpleNamespace(config=config, apply=True, log=print), pending)
+        pending = account_setup.provision(config, apps, failures=failures)
+    pending = finish_pending(SimpleNamespace(config=config, apply=True, log=print), pending, failures)
     passed_on = pass_on_qbittorrent(args.config, config, apps, before)
+    # A login changed here is in the backups' list at once, not only after the next night. With
+    # the drives file as setup and the Drives page left it: the settings file may be older.
+    backup_secrets.seal_password_list(config, print, native_runtime.BACKUP_GUARD)
     for line in where_saved(config):
         print(line)
     return 1 if pending or not passed_on else 0
@@ -325,11 +337,20 @@ def pass_on_qbittorrent(settings, config, apps, before, run=subprocess.run):
     managers = [app for app in ('sonarr', 'radarr', 'lidarr') if app in media_services(config)]
     if not managers:
         return True
-    print('qBittorrent: its login changed; passing it on to the download client in ' + ', '.join(managers))
+    print(
+        filled(
+            'qBittorrent: its login changed; passing it on to the download client in {apps}.',
+            apps=listed(managers),
+        )
+    )
     script = Path(__file__).with_name('media-connect.py')
-    if run(
-        [sys.executable, str(script), '--config', str(settings), '--pass-on-login', '--apply'], check=False
-    ).returncode:
+    # It writes to the apps and may restart qBittorrent: never in the middle of a backup,
+    # an app update or a drive job, which hold this lock.
+    with lock(config):
+        passed = run(
+            [sys.executable, str(script), '--config', str(settings), '--pass-on-login', '--apply'], check=False
+        )
+    if passed.returncode:
         print(
             'qBittorrent: the new login is not in every app yet (see above). Enter it in each app '
             '(Settings, Download Clients, Neko-qBittorrent), or run  sudo bash install.sh  again'

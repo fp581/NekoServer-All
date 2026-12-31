@@ -1,7 +1,8 @@
-"""Setup as a first-time user meets it (the 0.40.1 customer, IT and QA tests): a download
+"""Setup as a first-time user meets it: a download
 that fails, the setup window opened again, the drive sizes, the drive question, the
 finishing screen, and the docs that promise these."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import functools
 import io
@@ -35,8 +36,8 @@ PROXY_403 = 'Tunnel connection failed: 403 Forbidden'
 SSD_FOLDER = '/srv/nekoserver'
 HDD_FOLDER = '/mnt/nekoserver-media'
 DRIVE_FOLDERS = {'data_mount': SSD_FOLDER, 'media_mount': HDD_FOLDER}
-STOPPED_ONE = 'Setup stopped: 1 thing needs you'
-WAITS_FOR_DOCKER = 'Waits for Docker to finish first'
+STOPPED_ONE = 'Setup stopped: 1 step needs attention'
+WAITS_FOR_DOCKER = 'Waiting for Docker to finish first. Once it does, this step runs automatically.'
 SETTINGS_NAME = 'my-config.json'
 README = 'README.md'
 PYTHON_LIST = re.compile(r"\[\s*'")  # "['docker', 'photos']" in words meant for people
@@ -54,9 +55,8 @@ def ubuntu(fetch):
 
 
 class DownloadTests(unittest.TestCase):
-    """D1, IT-04: Docker's key download failed at once, with "check that this PC is
-    connected to the internet" right after 28 MB of packages had downloaded, and without
-    naming the site."""
+    """A failed download (such as Docker's key) is tried again as package sources are, and
+    its message names the site and the likely causes, not just "check the internet"."""
 
     def failing(self, *errors):
         calls = []
@@ -77,7 +77,8 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertEqual(family.slept, [host.RETRY_PAUSE] * 2)
         self.assertIn(
-            'download.docker.com did not answer (timed out); trying again in 20 seconds (2 of 3)...', family.said
+            'download.docker.com did not answer. Setup tries again in 20 seconds (attempt 2 of 3)... The error: timed out',
+            family.said,
         )
 
     def test_the_message_names_the_site_and_the_likely_causes(self):
@@ -87,13 +88,15 @@ class DownloadTests(unittest.TestCase):
             family.fetch_key(host.DOCKER, 'ubuntu', 'noble')
         message = str(caught.exception)
         self.assertEqual(len(calls), host.RETRIES)
-        self.assertIn("Could not reach download.docker.com (Docker's site)", message)
+        self.assertIn("Setup could not reach download.docker.com (Docker's site)", message)
         self.assertIn('after 3 tries', message)
-        self.assertIn('A proxy, firewall or filter on your network refused it', message)
+        self.assertIn('A proxy, firewall or filter on your network refused the connection', message)
         self.assertIn('Pi-hole', message)
         self.assertIn('https://download.docker.com opens in a browser', message)
         self.assertIn('sudo bash install.sh', message)
-        self.assertTrue(message.endswith('again.'))  # a sentence, with its full stop
+        # The plain sentences first, each with its full stop; the error itself last.
+        self.assertIn('sudo bash install.sh  again. The error: ', message)
+        self.assertTrue(message.endswith(PROXY_403))
         self.assertNotIn('Check that this PC is connected to the internet', message)
 
     def test_no_connection_names_every_likely_cause_not_the_internet_alone(self):
@@ -102,8 +105,8 @@ class DownloadTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             family.fetch_key(host.TAILSCALE, 'ubuntu', 'noble')
         message = str(caught.exception)
-        self.assertIn("Could not reach pkgs.tailscale.com (Tailscale's site)", message)
-        for cause in ('blocks that site', 'the site is down', 'offline'):
+        self.assertIn("Setup could not reach pkgs.tailscale.com (Tailscale's site)", message)
+        for cause in ('may block that site', 'the site may be down', 'offline'):
             self.assertIn(cause, message)
 
     def test_not_found_and_a_wrong_clock_are_not_asked_again(self):
@@ -123,8 +126,7 @@ class DownloadTests(unittest.TestCase):
         family = ubuntu(fetch)
         with self.assertRaisesRegex(
             RuntimeError,
-            r"download\.docker\.com \(Docker's site\) answered with an error 3 times "
-            r'\(HTTP 503',
+            r"download\.docker\.com \(Docker's site\) answered with an error 3 times, .*The error: HTTP 503",
         ):
             family.fetch_key(host.DOCKER, 'ubuntu', 'noble')
         self.assertEqual(len(calls), 3)
@@ -134,7 +136,7 @@ class DownloadTests(unittest.TestCase):
         family = quiet(host.Fedora(lambda *a, **k: None, {'ID': 'fedora', 'VERSION_ID': '42'}, fetch=fetch))
         with self.assertRaisesRegex(
             RuntimeError,
-            r"Could not reach download\.docker\.com \(Docker's site\) to download the "
+            r"Setup could not reach download\.docker\.com \(Docker's site\) to download the "
             r"list of Docker's packages, after 3 tries",
         ):
             family.check_release(host.DOCKER_RPM)
@@ -164,9 +166,24 @@ class DownloadTests(unittest.TestCase):
         self.assertLess(script.index('trap show_stop_note EXIT'), script.index('python3 "$ROOT/host.py" bootstrap'))
         self.assertLess(script.index('trap - EXIT'), script.index('exec python3 "$ROOT/installer.py"'))
 
+    def test_an_upgrade_or_add_from_the_dashboard_opens_no_window(self):
+        function = re.search(
+            r'^show_stop_note\(\) \{.*?^\}$', (ROOT / 'install.sh').read_text(), re.MULTILINE | re.DOTALL
+        )[0]
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'setup_gui.py').write_text('import pathlib, sys; pathlib.Path(sys.argv[2] + ".shown").touch()\n')
+            note = Path(d) / 'note'
+            for keep, shown in (('', True), ('1', False)):
+                note.write_text('Could not reach x.\n')
+                Path(str(note) + '.shown').unlink(missing_ok=True)
+                env = {**os.environ, 'ROOT': d, 'stop_note': str(note), 'NEKOSERVER_KEEP_SYSTEM': keep}
+                subprocess.run(['bash', '-c', function + '\ntrap show_stop_note EXIT; exit 1'], env=env, check=False)
+                self.assertEqual(Path(str(note) + '.shown').exists(), shown, keep)
+                self.assertFalse(note.exists())
+
 
 class StoppedWindowTests(unittest.TestCase):
-    """D1: setup stopped before the wizard, and no window ever appeared."""
+    """When setup stops before the wizard, the window still opens to say why."""
 
     def test_the_window_opens_to_say_why_setup_stopped(self):
         seen = {}
@@ -197,7 +214,7 @@ class StoppedWindowTests(unittest.TestCase):
         self.assertEqual(out, ['The setup window shows this too.'])
 
     def test_the_reason_once_and_what_to_do_once(self):
-        # QA (0.40.2 check): "run  sudo bash install.sh  again" was said twice.
+        # "run  sudo bash install.sh  again" is said once, not twice.
         said = setup_gui.stop_lines('Could not reach x. Then run  sudo bash install.sh  again.')
         self.assertEqual(' '.join(said).count('install.sh'), 1)
         self.assertEqual(said[-1], setup_gui.NOTHING_TOUCHED)
@@ -250,7 +267,7 @@ def mktemp_note(test):
 
 
 class WindowAgainTests(unittest.TestCase):
-    """D2: "Closed it by mistake? Open the address again" was refused."""
+    """The window opens again, as "Closed it by mistake? Open the address again" promises."""
 
     def test_the_same_account_or_root_opens_it_again_with_a_new_session(self):
         with tempfile.TemporaryDirectory() as d:
@@ -280,7 +297,7 @@ class WindowAgainTests(unittest.TestCase):
 
 
 class WindowPackageTests(unittest.TestCase):
-    """D9: the TV card listed Arch's Intel-only package names on Ubuntu."""
+    """The TV card names this Linux's packages for this PC's graphics chip."""
 
     def test_the_tv_card_names_this_linuxs_packages_for_this_pcs_chip(self):
         debian = host.Debian(lambda *a, **k: None, {'ID': 'ubuntu', 'VERSION_CODENAME': 'noble'})
@@ -300,8 +317,7 @@ class WindowPackageTests(unittest.TestCase):
         self.assertIn('Vulkan', tv['installs'][2]['explanation'] + 'Vulkan')  # with what it is for
 
     def test_the_button_saves_every_switch_so_nothing_is_asked_later(self):
-        """Until the wizard of 0.50.0 a switch left alone was "asked later", by its step.
-        Now the first page is where each is chosen: pressing the button saves every one
+        """The first page is where each switch is chosen: pressing the button saves every one
         as it stands, and a step that finds its answer does not ask."""
         with (
             tempfile.TemporaryDirectory() as d,
@@ -331,6 +347,8 @@ class WindowPackageTests(unittest.TestCase):
                 'notifications': {'wanted': False},
                 'heartbeat': {'wanted': False},
                 'assistant': {'wanted': False},
+                'media': {'download_vpn': False},
+                'family_nest': {'enabled': False},
                 'network_storage': {'wanted': False},
                 'cards': {'enabled': False},
             },
@@ -338,7 +356,7 @@ class WindowPackageTests(unittest.TestCase):
 
 
 class WindowPageTests(unittest.TestCase):
-    """setup.js in Node (skipped without Node): D4, D5, D2 and D9 as the page shows them."""
+    """setup.js in Node (skipped without Node): the setup window's page as a person sees it."""
 
     def page(self, states, action=''):
         node = shutil.which('node')
@@ -375,9 +393,9 @@ class WindowPageTests(unittest.TestCase):
         {
             'steps': [
                 {'id': 'docker', 'title': 'Docker', 'status': 'failed', 'reason': 'Could not reach x'},
-                {'id': 'media', 'title': 'Movie, TV and music apps', 'status': 'blocked', 'reason': WAITS_FOR_DOCKER},
+                {'id': 'media', 'title': 'Media apps', 'status': 'blocked', 'reason': WAITS_FOR_DOCKER},
             ],
-            'finish': ['', '=' * 64, '  Setup stopped: 1 thing needs you', '=' * 64, 'Done: 0 of 2 steps.'],
+            'finish': ['', '=' * 64, '  Setup stopped: 1 step needs attention', '=' * 64, 'Done: 0 of 2 steps.'],
             'title': STOPPED_ONE,
             'done': 0,
             'total': 2,
@@ -388,7 +406,7 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([self.state('finished', **self.FINISHED)])
         self.assertEqual(
             seen['marks'],
-            [['failed', '✕', 'Docker: failed'], ['blocked', '…', 'Movie, TV and music apps: waiting']],
+            [['failed', '✕', 'Docker: Failed'], ['blocked', '…', 'Media apps: Waiting']],
         )
         self.assertEqual(seen['title'], STOPPED_ONE)
         self.assertNotIn('Setup stopped', seen['lines'])  # the title is not said twice
@@ -399,6 +417,7 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([self.state('finished', **self.FINISHED), gone, gone, gone, gone, gone])
         self.assertEqual(seen['shown'], ['finished', 'finish-closed'])
         self.assertEqual(seen['badge'], 'Setup closed')
+        self.assertEqual(seen['badgeState'], 'closed')
         self.assertEqual(seen['title'], STOPPED_ONE)
         # Before the end, a setup that went away still says so.
         seen = self.page([self.state('running'), gone, gone, gone, gone, gone])
@@ -408,11 +427,13 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([self.state('running'), {'fail': 403}])
         self.assertEqual(seen['shown'], ['moved'])
         self.assertEqual(seen['badge'], 'Opened elsewhere')
+        self.assertEqual(seen['badgeState'], 'moved')
 
     def test_a_button_pressed_in_a_window_opened_again_elsewhere_says_so(self):
         seen = self.page([self.state('choose', postFail=403), self.state('choose')], 'start')
         self.assertEqual(seen['shown'], ['moved'])
         self.assertEqual(seen['badge'], 'Opened elsewhere')
+        self.assertEqual(seen['badgeState'], 'moved')
 
     def test_a_state_the_page_cannot_draw_is_not_setup_ending(self):
         # No list of steps: drawing it fails, every time, while setup still answers.
@@ -420,6 +441,7 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([self.state('running'), broken, broken, broken, broken, broken])
         self.assertNotIn('gone', seen['shown'])
         self.assertNotEqual(seen['badge'], 'Setup ended')
+        self.assertEqual(seen['badgeState'], 'working')
 
     def test_setup_stopped_before_it_began_has_no_step_count(self):
         seen = self.page(
@@ -433,12 +455,14 @@ class WindowPageTests(unittest.TestCase):
             ]
         )
         self.assertTrue(seen['progressHidden'])
-        self.assertEqual((seen['label'], seen['badge']), ('STOPPED', 'Stopped'))  # stopped, not "finished"
+        self.assertEqual(seen['badge'], 'Stopped')  # stopped, not "finished"
+        self.assertEqual(seen['badgeState'], 'stopped')
         self.assertEqual(seen['title'], setup_gui.STOPPED_TITLE)
         seen = self.page([self.state('finished', **self.FINISHED)])
-        self.assertEqual(seen['label'], 'NOT FINISHED YET')  # a step failed: never "finished"
+        # A step failed: never "finished". The heading says so; a badge would only repeat it.
+        self.assertEqual((seen['badge'], seen['badgeState']), ('', 'pending'))
         seen = self.page([self.state('finished', **{**self.FINISHED, 'complete': True})])
-        self.assertEqual(seen['label'], 'FINISHED')
+        self.assertEqual((seen['badge'], seen['badgeState']), ('', 'ready'))
 
     def test_every_switch_says_yes_or_no_and_a_press_is_saved_at_once(self):
         extras = [
@@ -446,8 +470,8 @@ class WindowPageTests(unittest.TestCase):
             for i in ('tv', 'nextcloud')
         ]
         seen = self.page([self.state('choose', extras=extras)])
-        # Nothing is "asked later" since the wizard of 0.50.0: every switch is a choice made
-        # here. (A card that is on shows it: a ring inside its border.)
+        # Nothing is "asked later": every switch is a choice made here. (A card that is on
+        # shows it: a ring inside its border.)
         self.assertEqual(seen['cards'], [['extra', 'no', False], ['extra on', 'yes', False]])
         seen = self.page([self.state('choose', extras=extras, press='tv')])
         self.assertEqual(seen['cards'][0], ['extra on', 'yes', False])
@@ -455,8 +479,8 @@ class WindowPageTests(unittest.TestCase):
 
 
 class FinishingScreenTests(unittest.TestCase):
-    """D4, D12: about 25 lines of "Dependencies not successful: ['storage', 'recovery']",
-    each a red ✕; "almost ready" at 1 of 30; three different step counts."""
+    """The finishing screen says the first cause in plain words instead of a Python list
+    per blocked step, is not "almost ready" with few steps done, and has one step count."""
 
     STATES = MappingProxyType(
         {
@@ -465,13 +489,19 @@ class FinishingScreenTests(unittest.TestCase):
             'docker': {'status': 'failed', 'reason': "Could not reach download.docker.com (Docker's site)."},
             'recovery_checkpoint': {'status': 'blocked', 'waiting_for': ['docker'], 'reason': WAITS_FOR_DOCKER},
             'media': {'status': 'blocked', 'waiting_for': ['docker'], 'reason': WAITS_FOR_DOCKER},
-            # A record from 0.40.1: the step names in its reason, the cause two steps up.
+            # An older record: the step names in its reason, the cause two steps up.
             'music': {'status': 'blocked', 'reason': "Dependencies not successful: ['media', 'recovery']"},
             'recovery': {'status': 'success'},
             'tv': {'status': 'unavailable', 'reason': 'No desktop on this PC'},
             'music_backup': {'status': 'success'},
         }
     )
+
+    def outcome(self, states, ran=()):
+        """The run's one outcome (wizard.judge) for these states, as the screen says it."""
+        with tempfile.TemporaryDirectory() as d:
+            config = {'data_mount': d, 'profiles': {'full': [n for n in states if n != 'music_backup']}}
+            return wizard.judge(wizard.step_groups(config, states, ran), None, None)['outcome']
 
     def screen(self, states, ran=()):
         out = []
@@ -486,9 +516,9 @@ class FinishingScreenTests(unittest.TestCase):
         self.assertIsNone(PYTHON_LIST.search(text), text)
         self.assertNotIn('Dependencies not successful', text)
         self.assertNotIn('music_backup', text)
-        needs = text.index('What needs you')
+        needs = text.index(wizard.ACTION_REQUIRED)
         self.assertIn("  - Docker: Could not reach download.docker.com (Docker's site).", text[needs:])
-        self.assertIn('  - After Docker: Recovery checkpoint, Movie, TV and music apps, Music', text)
+        self.assertIn('  - After Docker: Recovery checkpoint, Media apps and Music', text)
         self.assertLess(needs, text.index('After Docker'))
         self.assertIn('Done: 3 of 7 steps.', text)
         self.assertIn(STOPPED_ONE, text)  # fewer than half done
@@ -501,13 +531,14 @@ class FinishingScreenTests(unittest.TestCase):
             'recovery': {'status': 'blocked', 'waiting_for': ['storage']},
         }
         _, text = self.screen(states)
-        self.assertIn('  Setup stopped: 2 things need you', text)
+        self.assertIn('  Setup stopped: 2 steps need attention', text)
 
     def test_the_count_is_the_installers(self):
         # The installer ran music_backup too (the music step needs it): the screen counts it.
         _, text = self.screen(self.STATES, ran=['music_backup', *self.STATES])
         self.assertIn('Done: 4 of 8 steps.', text)
-        self.assertIn('Setup needs attention', text)  # half done, one needed step failed
+        self.assertIn(wizard.SOMETHING_FAILED, text)  # half done, one needed step failed
+        self.assertEqual(self.outcome(self.STATES, ran=['music_backup', *self.STATES]), 'attention')
 
     def test_the_window_gets_the_same_title_and_count(self):
         setup_progress.enable()
@@ -546,9 +577,9 @@ class FinishingScreenTests(unittest.TestCase):
             state = window.state()
         self.assertEqual((state['done'], state['total']), (2, 3))
         self.assertIn('\nDone: 2 of 3 steps.', state['finish'])
-        self.assertEqual(state['title'], 'Setup needs attention')
+        self.assertEqual(state['title'], wizard.SOMETHING_FAILED)
         # The badge and the label say the same outcome as the title.
-        self.assertEqual((state['outcome']['outcome'], state['outcome']['badge']), ('attention', 'Needs fixing'))
+        self.assertEqual((state['outcome']['outcome'], state['outcome']['badge']), ('attention', 'Action required'))
 
 
 class LoginCommandTests(unittest.TestCase):
@@ -572,8 +603,8 @@ class LoginCommandTests(unittest.TestCase):
 
 
 class InstallerLogTests(unittest.TestCase):
-    """D4, IT-03: blocked steps named their dependencies as a Python list, and NEEDS SETUP
-    lines in the terminal and install.log gave no reason."""
+    """Blocked steps say in words what they wait for, and NEEDS SETUP lines in the
+    terminal and install.log give the reason."""
 
     def run_plan(self, results):
         modules = {
@@ -634,17 +665,17 @@ class InstallerLogTests(unittest.TestCase):
         )
         self.assertEqual(states['media'], {'status': 'blocked', 'waiting_for': ['docker'], 'reason': WAITS_FOR_DOCKER})
         self.assertEqual(states['music']['waiting_for'], ['docker'])  # not "media": the cause up its chain
-        self.assertIn('BLOCKED music: Waits for Docker to finish first', log)
+        self.assertIn('BLOCKED music: ' + WAITS_FOR_DOCKER, log)
         self.assertIsNone(PYTHON_LIST.search(log), log)
         self.assertIn('NEEDS SETUP tv: Answer the TV question', log)
-        self.assertIn('Finished: 1 of 5 steps done; 4 failed, waiting or unfinished', log)
+        self.assertIn('Finished: 1 of 5 steps done. Failed, waiting or not finished: 4.', log)
         self.assertEqual(setup_progress.last('plan')['steps'], ['storage', 'docker', 'media', 'music', 'tv'])
 
 
 class DriveSizeTests(unittest.TestCase):
-    """D3: a 16 GB "SSD" was mounted, written to fstab and saved, and only then refused;
-    the sizes were never said; "choose a bigger drive" gave no way to do it. D7: the
-    choice showed neither the label nor the model, under 19 lines of loop devices."""
+    """A drive too small is refused before it is mounted, written to fstab or saved; the
+    sizes needed are said, and there is a way to choose another. The list shows each
+    drive's label and model and leaves out loop devices."""
 
     INVENTORY = MappingProxyType(
         {
@@ -744,9 +775,8 @@ class DriveSizeTests(unittest.TestCase):
         return config, out
 
     def test_a_replacement_drive_keeps_nothing_of_the_old_one(self):
-        # The owner's review of 0.41.5: with only the old "uuid" taken out (as the docs say),
-        # the old Btrfs drive's "subvolume" stayed, so an ext4 replacement failed its check
-        # and a new Btrfs one looked for a subvolume it may not have.
+        # Nothing of the old drive is kept: a leftover Btrfs "subvolume" would fail an ext4
+        # replacement's check, or send a new Btrfs one looking for a subvolume it lacks.
         config = dict(DRIVE_FOLDERS)
         config['storage'] = {'data_ssd': {'uuid': '', 'fstype': 'btrfs', 'subvolume': '/@data'}}
         config, _ = self.resolve(['4', 'sdc1', '5', 'sdd1'], config)
@@ -758,60 +788,62 @@ class DriveSizeTests(unittest.TestCase):
         config, out = self.resolve(['3', '4', 'sdc1', '5', 'sdd1'])
         self.assertEqual(config['storage']['data_ssd']['uuid'], 'ssd-0001')
         self.assertEqual(config['storage']['media_hdd']['uuid'], 'hdd-0001')
-        self.assertEqual(out[0], 'Everything connected to this PC:')  # the list comes first (0.50.0)
+        self.assertEqual(out[0], 'Everything connected to this server:')  # the list comes first
         self.assertIn(
-            'Now choose the drive for your apps, photos and music (the apps drive). It needs at least 20 GB free '
-            '(a drive of 22 GB or more). 100 GB or more is recommended.',
+            'Now choose the drive for your apps, your photos and your music (the apps drive). It needs at least 20 GB free '
+            '(a drive of 23 GB or more). 100 GB or more is recommended.',
             out,
         )
-        too_small = 'it is too small: the apps drive needs a drive of at least 22 GB (20 GB free once formatted)'
-        self.assertIn(f'  3) Cruzer, 16 GB drive, named "SSD"  - not this one: {too_small}', out)
-        self.assertIn('  4) Samsung SSD 870, 466 GB drive, named "Fast"  (recommended)', out)
+        too_small = (
+            'it is too small, because the apps drive needs a drive of at least 23 GB (20 GB free once formatted)'
+        )
+        self.assertIn(f'  3) Cruzer, 17.2 GB drive, named "SSD"  - not this one: {too_small}', out)
+        self.assertIn('  4) Samsung SSD 870, 500 GB drive, named "Fast"  (recommended)', out)
         self.assertIn(
-            '  2) WD SN770, 477 GB NVMe SSD  - not this one: it has too little room: 0 GB free, and the apps drive needs at least 20 GB there',
+            '  2) WD SN770, 512 GB NVMe SSD  - not this one: it has too little room: 0 GB free, and the apps drive needs at least 20 GB there',
             out,
         )
         self.assertIn(
-            f'Drive 3 (Cruzer, 16 GB drive, named "SSD") cannot be the apps drive: {too_small}. '
+            f'Drive 3 (Cruzer, 17.2 GB drive, named "SSD") cannot be the apps drive: {too_small}. '
             'Choose another one from the list.',
             out,
         )
         self.assertIn(
-            'Number of the drive for your apps, photos and music (the apps drive) (Enter for 4, the recommended one): ',
+            'Number of the drive for your apps, your photos and your music (the apps drive) (Enter for 4, the recommended one): ',
             out,
         )
         self.assertIn(
-            'Drive 4 (Samsung SSD 870, 466 GB drive, named "Fast") is the apps drive. '
-            'Nothing on it is changed by choosing it.',
+            'Drive 4 (Samsung SSD 870, 500 GB drive, named "Fast") is the apps drive. '
+            'Choosing it changes nothing on it.',
             out,
         )
-        self.assertTrue(
-            any(line.startswith('Now choose the drive for your movies') and '50 GB' in line for line in out)
-        )
-        # The drive just chosen keeps its number, and may hold the media and backups too (0.50.0).
+        self.assertTrue(any(line.startswith('Now choose the drive for your films') and '50 GB' in line for line in out))
+        # The drive just chosen keeps its number, and may hold the media and backups too.
         row = next(
             line for line in out if line.startswith('  4) Samsung SSD 870') and 'media' not in line.split('(')[0]
         )
         self.assertNotIn('it is already the apps drive', row)
         # The UUID is shown in the drive's details and never has to be typed.
-        self.assertIn('       Details: sdc1 on sdc; ext4, UUID ssd-0001; not open', out)
+        self.assertIn('       Details: sdc1 on sdc, ext4, UUID ssd-0001, not open', out)
         self.assertFalse(any('UUID=' in line or 'mounted=' in line for line in out))
 
     def test_no_drive_big_enough_stops_before_anything_with_the_sizes(self):
         inventory = {'blockdevices': self.INVENTORY['blockdevices'][:5]}
         with self.assertRaises(RuntimeError) as caught:
             self.resolve([], inventory=inventory)
-        self.assertIn('No drive here can be the apps drive (your apps, photos and music).', str(caught.exception))
         self.assertIn(
-            'drive 3 (Cruzer, 16 GB drive, named "SSD"): it is too small: the apps drive needs a drive of at '
-            'least 22 GB (20 GB free once formatted)',
+            'No drive here can be the apps drive (your apps, your photos and your music).', str(caught.exception)
+        )
+        self.assertIn(
+            'drive 3 (Cruzer, 17.2 GB drive, named "SSD"): it is too small, because the apps drive needs a drive of at '
+            'least 23 GB (20 GB free once formatted)',
             str(caught.exception),
         )
         self.assertIn('Nothing was changed', str(caught.exception))
 
     def test_a_drive_of_exactly_the_minimum_is_never_too_small_for_the_minimum(self):
-        # Found in the lab: a 20 GB drive was refused as "too small: it needs at least
-        # 20 GB" (the formatted drive keeps some of it for itself, so it needs 22 GB).
+        # A drive of exactly the minimum is not refused as "too small: it needs at least
+        # 20 GB", although formatting keeps some of it for itself.
         smallest, _ = storage.sizes('data_ssd')
         exactly = {'size': f'{smallest}G'}
         self.assertFalse(storage.big_enough(exactly, smallest))
@@ -833,7 +865,7 @@ class DriveSizeTests(unittest.TestCase):
             mock.patch.object(storage.os, 'geteuid', return_value=0),
             mock.patch.object(storage.shutil, 'which', return_value='/usr/bin/x'),
             mock.patch.object(storage.sys.stdin, 'isatty', return_value=True),
-            # The media apps are asked before the drives (0.50.0): not this test's question.
+            # The media apps are asked before the drives: not this test's question.
             mock.patch.object(storage, 'choose_media_apps'),
             mock.patch.object(
                 storage,
@@ -849,7 +881,7 @@ class DriveSizeTests(unittest.TestCase):
         saved.assert_not_called()
         mounted.assert_not_called()
         fstab.assert_not_called()
-        self.assertNotIn('uuid', config['storage']['data_ssd'])
+        self.assertEqual(config, {**DRIVE_FOLDERS, 'storage': {}})  # as it was: nothing kept from the wrong picks
 
     # A folder of this test's own: a server set up on this PC's /srv/nekoserver (the
     # drive's "docker-engine" folder) would count as the saved drive's, and keep it.
@@ -860,8 +892,8 @@ class DriveSizeTests(unittest.TestCase):
         config, out = self.resolve(['4', 'sdc1', '5', 'sdd1'], config)
         self.assertEqual(config['storage']['data_ssd']['uuid'], 'ssd-0001')
         self.assertIn(
-            'Drive 3 (Cruzer, 16 GB drive, named "SSD"), the drive saved as the apps drive, is too small: it '
-            'needs a drive of at least 22 GB (20 GB free once formatted). Choose the apps drive (your apps, photos and music) again:',
+            'Drive 3 (Cruzer, 17.2 GB drive, named "SSD"), the drive saved as the apps drive, is too small: '
+            'NekoServer needs one of at least 23 GB (20 GB free once formatted). Choose the apps drive (your apps, your photos and your music) again:',
             out,
         )
 
@@ -878,23 +910,23 @@ class DriveSizeTests(unittest.TestCase):
             'it asks for the drive anew',
         ):
             self.assertIn(step, message)
-        # Gate run C10: never "edit my-config.json"; unmounted, the next run asks for the drive.
+        # Never "edit my-config.json"; unmounted, the next run asks for the drive.
         self.assertNotIn('my-config.json', message)
 
     def test_the_drive_lines_leave_out_loop_devices_swap_and_tiny_ones(self):
         line = storage.disk_line(self.INVENTORY)
         self.assertEqual(
             line,
-            'Drives on this PC: nvme0n1 477 GB WD SN770 (Linux runs from it); sdb 16 GB Cruzer; '
-            'sdc 466 GB Samsung SSD 870; sdd 1.8 TB WDC WD20',
+            'Drives on this server: nvme0n1 512 GB WD SN770 (the system drive), sdb 17.2 GB Cruzer, '
+            'sdc 500 GB Samsung SSD 870, sdd 2.0 TB WDC WD20',
         )
-        self.assertEqual(storage.size_words('9.6M'), '10 MB')
+        self.assertEqual(storage.drive_size_words('9.6M'), '10.1 MB')
         self.assertIsNone(storage.size_bytes(None))
 
 
 class UnlistedDeviceTests(unittest.TestCase):
-    """IT-01, D11: a loop device was "not connected, or not formatted"; a drive on one
-    was "Cannot verify the physical parent disk; inspect full lsblk topology first"."""
+    """A saved loop device, or a drive on no known disk, is named with the reason in plain
+    words, not "not connected" or an lsblk jargon message."""
 
     def test_a_saved_loop_device_is_named_with_why(self):
         inventory = {
@@ -920,12 +952,12 @@ class UnlistedDeviceTests(unittest.TestCase):
 
     def test_a_drive_on_no_known_disk_is_said_plainly(self):
         items = [{'uuid': 'u-1', 'name': 'loop5p1', 'physical_disks': []}]
-        with self.assertRaisesRegex(RuntimeError, r'cannot tell which physical drive /dev/loop5p1 is on .*loop device'):
+        with self.assertRaisesRegex(RuntimeError, r'cannot tell which physical drive /dev/loop5p1 is on.*loop device'):
             storage.own_disks('u-1', items, set(), True)
 
 
 class DesktopRowTests(unittest.TestCase):
-    """IT-05: "Desktop: yes" on a server Ubuntu, which starts in graphical mode too."""
+    """Graphical mode without a desktop (as a server Ubuntu starts) is "Desktop: no"."""
 
     def test_graphical_mode_without_a_desktop_is_no_desktop(self):
         self.assertEqual(capabilities.desktop_found('graphical.target', lambda name: None), 'no (no desktop installed)')
@@ -939,7 +971,7 @@ class DesktopRowTests(unittest.TestCase):
 
 
 class RootWarningTests(unittest.TestCase):
-    """QA-09: "stop now (Ctrl+C)" scrolled away at once."""
+    """A terminal gets ten seconds to "stop now (Ctrl+C)" before setup goes on; a script none."""
 
     def test_a_terminal_gets_ten_seconds_to_stop_and_a_script_none(self):
         script = (ROOT / 'install.sh').read_text()
@@ -981,10 +1013,10 @@ class RootWarningTests(unittest.TestCase):
 
 
 class DocsTests(unittest.TestCase):
-    """D3, D6, D17, D18, IT-11, D2: what the READMEs promise is what setup does."""
+    """What the READMEs promise is what setup does."""
 
     def test_both_readmes_say_one_drive_is_enough(self):
-        # 0.50.0 (the user: any number of drives works, one drive included).
+        # Any number of drives works, one drive included.
         for path in (ROOT.parent / README, ROOT / README):
             if not path.exists():
                 continue  # (a copy of the nekoserver folder alone)
@@ -994,7 +1026,7 @@ class DocsTests(unittest.TestCase):
                 self.assertNotIn('three drives besides the disk linux is on', text.lower().replace('*', ''))
         # The install manual has the details (the front page links to it).
         manual = (ROOT / README).read_text()
-        self.assertIn('16 GB', manual)
+        self.assertIn('18 GB', manual)
         self.assertIn('sudo apt install git', manual)
         guide = (ROOT / README).read_text()
         for size in ('20 GB', '100 GB', '50 GB', '500 GB'):
@@ -1005,7 +1037,7 @@ class DocsTests(unittest.TestCase):
         self.assertNotIn('A few seconds after you start', text)
         self.assertNotIn('Before changing anything, setup also lists', text)
         self.assertNotIn('Four drives', text)
-        self.assertIn('Once you start, it first lists what it found on this computer', text)
+        self.assertIn('Once you start, it first lists what it found on the server', text)
         self.assertIn('opens again', text)
         install_start = text.index('## Install\n')
         review_start = text.index('### Choose apps and review the plan\n')
@@ -1021,7 +1053,7 @@ class DocsTests(unittest.TestCase):
         order = [
             steps.index(words)
             for words in (
-                'where to store your apps and files',
+                'where should nekoserver store your apps and files',
                 'dashboard pin',
                 'set up your phone',
                 'uses your home network',

@@ -1,7 +1,7 @@
 """Small, bounded, read-only checks of this server (commands, saved reports, drives,
 apps) used by setup, the gateway and the acceptance checker. The state of the backups,
 the outage monitor and the phone alerts is the runtime's to say (collect.rs, asked with
-`nekoserver-runtime job-states`); this kept a copy of those rules until 0.47.2."""
+`nekoserver-runtime job-states`): those rules are kept there only, never copied here."""
 
 import json
 import math
@@ -16,12 +16,22 @@ from neko_common import APPS, findmnt, immich_wanted, media_services, nextcloud_
 # Only these programs are run, with plain arguments (no shell, no control characters).
 PROGRAMS = {'systemctl', 'docker', 'findmnt', 'tailscale'}
 PLAIN_ARGUMENT = re.compile(r'[A-Za-z0-9 _@%:=,./+{}-]{0,512}')
+# Seconds Docker gets to say how its containers are. A slow or busy PC can need far more
+# than the second or two it usually takes.
+DOCKER_ANSWERS = 60
+# Seconds Docker gets to start: it brings back every app's container first, which takes a
+# slow PC minutes.
+DOCKER_STARTS = 300
+# Seconds systemd and the other read-only commands get, and an app's page on this server:
+# each answers in a moment, but not on a slow PC right after setup's own work.
+SYSTEM_ANSWERS = 30
+PAGE_ANSWERS = 20
 PLAIN_PATH = re.compile(r'/[A-Za-z0-9_.@/-]{1,4095}')
 CONTAINER_STATES = ('running', 'exited', 'restarting', 'paused', 'created', 'dead')
 HEALTH_MARKERS = (('(unhealthy)', 'unhealthy'), ('(health: starting)', 'starting'), ('(healthy)', 'healthy'))
 
 
-def run(args, timeout=8):
+def run(args, timeout=SYSTEM_ANSWERS):
     """(exit code, output) of a read-only command; (None, '') when it can't run."""
     if not args or args[0] not in PROGRAMS:
         return None, ''
@@ -80,7 +90,9 @@ def mount_info(path, expected=None, fstype=None):
 
 def container_records():
     """(exit code, [(labels, state, status)]) for every container."""
-    code, text = run(['docker', '--host', 'unix:///var/run/docker.sock', 'ps', '-a', '--format', '{{json .}}'], 15)
+    # The format prints every field, so without --size=false Docker adds up each container's files.
+    ps = ['docker', '--host', 'unix:///var/run/docker.sock', 'ps', '-a', '--size=false', '--format', '{{json .}}']
+    code, text = run(ps, DOCKER_ANSWERS)
     records = []
     for line in text.splitlines() if code == 0 else []:
         try:

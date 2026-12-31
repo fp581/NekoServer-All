@@ -1,9 +1,9 @@
-"""T1-6 (1.0.1 VM drill): every move from the Drives page ended after 200 s with
-"nekoserver-storage.service is at work (a backup or another job)". The job's own oneshot
-is "activating" while it runs, and a LAN gateway waiting for its address (the T1-R18 state)
-counted as a job at work too. A Drives job never waits for its own units, and only the
-services that write NekoServer's data hold a move up (migrate.QUIET names the others)."""
+"""A Drives job never waits for its own units, and only the services that write
+NekoServer's data hold a move up (migrate.QUIET names the others). The job's own oneshot
+is "activating" while it runs, and a LAN gateway may be waiting for its address: neither
+is "at work", or every move would time out waiting for it."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import sys
 import unittest
@@ -23,8 +23,11 @@ WRITE = {
     'nekoserver-app-resume.service',
     'nekoserver-cards.service',
     'nekoserver-drive-return.service',
+    # The download VPN switched on or off on the dashboard: it sets qBittorrent up again.
+    'nekoserver-download-vpn.service',
     'nekoserver-favourite-shows.service',
     'nekoserver-host-backup.service',
+    'nekoserver-system-update@.service',
     'nekoserver-host-resume.service',
     'nekoserver-immich-db-backup.service',
     'nekoserver-immich-resume.service',
@@ -33,18 +36,22 @@ WRITE = {
     'nekoserver-maintenance-resume.service',
     'nekoserver-maintenance-retry.service',
     'nekoserver-media-folders.service',
-    # Extra room (1.1.0): it changes where new downloads go and tells the apps, as the page's change does.
+    # Extra room: it changes where new downloads go and tells the apps, as the page's change does.
     'nekoserver-media-overflow.service',
     'nekoserver-mirror-start.service',
     'nekoserver-music-backup.service',
+    # Family Nest: its jobs read the chosen folders and keep their state on the app SSD;
+    # the slots' mount service mounts the family's images before Docker.
+    'nekoserver-nest@.service',
+    'nekoserver-nest-mount.service',
     'nekoserver-nextcloud-resume.service',
     'nekoserver-photo-backup.service',
     'nekoserver-photo-preservation.service',
-    # The dashboard's answer to the new recommended download sources (1.2.0): it adds them to Prowlarr.
+    # The dashboard's answer to the new recommended download sources: it adds them to Prowlarr.
     'nekoserver-recommended-sources@.service',
     'nekoserver-storage.service',
     'nekoserver-storage-resume.service',
-    # The TMDB key pasted on the dashboard (1.2.3): it changes Jellyfin's plugin settings.
+    # The TMDB key pasted on the dashboard: it changes Jellyfin's plugin settings.
     'nekoserver-streaming-key.service',
     'nekoserver-update-now@.service',
     'nekoserver-updates.service',
@@ -130,13 +137,13 @@ class AtWorkTests(unittest.TestCase):
     def test_a_backup_at_work_still_holds_the_move_up(self):
         for unit in ('nekoserver-app-backup.service', 'nekoserver-something-new.service'):
             systemd = Systemd(at_work=['nekoserver-storage.service', unit])
-            busy = re.escape(unit) + ' is at work'
+            busy = re.escape(unit) + ' is still running'
             with self.assertRaisesRegex(RuntimeError, busy):
                 self.stop(systemd)
 
     def test_a_whole_drive_move_still_waits_for_a_drives_job(self):
         systemd = Systemd(at_work=['nekoserver-storage.service'])
-        with self.assertRaisesRegex(RuntimeError, 'nekoserver-storage.service is at work'):
+        with self.assertRaisesRegex(RuntimeError, 'nekoserver-storage.service is still running'):
             self.stop(systemd, own=())
 
     def test_every_unit_of_nekoserver_is_either_quiet_or_waited_for(self):

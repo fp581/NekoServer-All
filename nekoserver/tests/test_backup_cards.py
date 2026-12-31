@@ -1,7 +1,8 @@
-"""Backup cards (0.52.0), the setup side: the switch on setup's first page, what it tells
+"""Backup cards, the setup side: the switch on setup's first page, what it tells
 the runtime's jobs and the dashboard, and that a server set up before is left exactly as
 it was until the switch is turned on."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import pwd
@@ -31,8 +32,8 @@ HDD_UUID = '1a2b3c4d-0002-4000-8000-00000000bbbb'
 
 
 def settings_0513():
-    """A settings file as 0.51.3 left it: the shipped one with drives chosen, Immich and
-    Nextcloud on, and no word about backup cards."""
+    """A settings file from before backup cards: the shipped one with drives chosen, Immich
+    and Nextcloud on, and no word about backup cards."""
     cfg = json.loads((ROOT / 'config.json').read_text())
     cfg['storage'] = {
         'data_ssd': {'uuid': SSD_UUID, 'fstype': 'ext4'},
@@ -64,6 +65,8 @@ class SwitchTests(unittest.TestCase):
         with mock.patch.object(neko_common, 'server_exists', return_value=True):
             self.assertIs(neko_common.cards_enabled(cfg), True)
             self.assertIn('Backup cards', [line for _, lines in explanations.review(cfg) for line in lines])
+            # The same by the extra's own title, whatever its words.
+            self.assertIn(extra['title'], [line for _, lines in explanations.review(cfg) for line in lines])
 
     def test_a_saved_switch_is_a_setting_setup_knows(self):
         from config_checks import unknown_settings
@@ -73,7 +76,7 @@ class SwitchTests(unittest.TestCase):
 
 
 class UpgradeTests(unittest.TestCase):
-    """Settings from 0.51.3: nothing NekoServer writes for its jobs or the dashboard
+    """Settings from before backup cards: nothing NekoServer writes for its jobs or the dashboard
     changes until the switch is turned on."""
 
     def written(self, cfg):
@@ -123,7 +126,7 @@ class ScheduleTests(unittest.TestCase):
             'ExecStart=/rt/nekoserver-runtime cards --config /etc/nekoserver-backups/storage.json',
             units['nekoserver-cards.service'],
         )
-        # A settings file from before 0.48.0 (each job its own time): after this PC's settings.
+        # An older settings file where each job has its own time: after this PC's settings.
         old = switched_on(settings_0513())
         del old['backup_times']
         old['host_backup']['time'] = '23:30'
@@ -145,7 +148,7 @@ class ScheduleTests(unittest.TestCase):
 
         template = json.loads((ROOT / 'config.json').read_text())
         old = settings_0513()
-        old['profiles']['full'].remove('backup_cards')  # the profile as 0.51.3 saved it
+        old['profiles']['full'].remove('backup_cards')  # the profile as saved before backup cards
         old['profile_steps_known'] = {'full': list(old['profiles']['full'])}
         lines, _ = merge_profiles(old, template)
         self.assertTrue(any('backup_cards' in line for line in lines), lines)
@@ -208,30 +211,49 @@ class PageTests(unittest.TestCase):
             ('cardsOn', {'cards': {'enabled': True}}),
             ('cardsOn', {}),
         )
-        self.assertEqual(said[0][0], 'Card 2 is in.')
-        self.assertEqual(said[0][1], '1234 files on the cards, 1 file waiting for a card.')
-        self.assertTrue(said[0][2].startswith('Last written '))
-        self.assertEqual(said[1][0], 'No card of the set is in. 1 card in the set.')
-        self.assertEqual(said[1][-1], 'Card 2 is full: put in a new card (it becomes card 3).')
-        self.assertTrue(said[2][0].startswith('No card is set up yet.'))
-        self.assertEqual(said[3], 'Card 1 · not in · 1200 files · full')
+        self.assertEqual(said[0][0], 'Card 2 is plugged in.')
+        self.assertEqual(said[0][1], '1234 files are on the cards.')
+        self.assertEqual(said[0][2], '1 file is waiting for a card.')
+        self.assertTrue(said[0][3].startswith('A card was last written to '))
+        self.assertEqual(said[1][0], 'None of your backup cards is plugged in. You have 1 card.')
+        self.assertEqual(said[1][-1], 'Card 2 is full. Plug in a new card: it becomes card 3.')
+        self.assertTrue(said[2][0].startswith('No backup card is set up yet.'))
+        self.assertEqual(said[3], 'Card 1 · not plugged in · 1200 files · full')
         self.assertEqual(said[4:], [True, False])
+
+    def test_no_drive_ready_is_said_with_why_one_plugged_in_may_not_be_listed(self):
+        # The list holds only drives the server has opened, never its own drives (cards/page.rs
+        # list): the empty list says so, and a drive that is listed but refused says why.
+        refused = {'mount': '/media/x', 'label': 'PHOTOS', 'size': 64e9, 'why': 'This card already holds files.'}
+        none, one = page(
+            ('cardsTakeBack', {'drives': [], 'answer': {'ok': True}}),
+            ('cardsTakeBack', {'drives': [refused], 'answer': {'ok': True}}),
+        )
+        self.assertIn('No SD card or USB stick is ready for backup.', none['before'])
+        self.assertIn('once your server has opened it', none['before'])
+        self.assertIn('such as the USB backup drive, are never listed', none['before'])
+        self.assertIn('This card already holds files.', one['before'])
+        self.assertNotIn('ready for backup', one['before'])
 
     def test_a_task_is_said_in_a_line_while_it_runs_and_after(self):
         said = page(
             ('cardsTaskLine', a_task('check', True, 1, 4)),
             ('cardsTaskLine', a_task('check', True)),
             ('cardsTaskLine', a_task('take_back', True, 10, 52)),
-            ('cardsTaskLine', a_task('check', False, 4, 4, True, 'Card 2 checked: 4 copies fine.')),
+            ('cardsTaskLine', a_task('check', False, 4, 4, True, 'Card 2 is checked. All 4 copies are fine.')),
             ('cardsTaskLine', a_task('take_back', False, 3, 52, False, '')),
             ('cardsTaskLine', None),
             ('cardsTaskLine', {'kind': 'format', 'running': True}),
         )
         self.assertEqual(said[0], {'line': 'Checking card 2: 1 of 4 files…', 'running': True, 'failed': False})
         self.assertEqual(said[1]['line'], 'Checking card 2…')
-        self.assertEqual(said[2]['line'], 'Taking the cards back: 10 of 52 files…')
-        self.assertEqual(said[3], {'line': 'Card 2 checked: 4 copies fine.', 'running': False, 'failed': False})
-        self.assertEqual(said[4], {'line': 'It stopped before the end.', 'running': False, 'failed': True})
+        self.assertEqual(said[2]['line'], 'Reading the cards so your server can use them again: 10 of 52 files…')
+        self.assertEqual(
+            said[3], {'line': 'Card 2 is checked. All 4 copies are fine.', 'running': False, 'failed': False}
+        )
+        self.assertEqual(
+            said[4], {'line': 'Reading the cards stopped before it finished.', 'running': False, 'failed': True}
+        )
         self.assertEqual(said[5:], [None, None])
 
     def test_a_card_of_the_set_can_be_checked_and_one_of_an_older_set_taken_back(self):
@@ -242,7 +264,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(said[1]['older'], 2)
         self.assertIsNone(said[1]['action'])
         self.assertEqual(said[1]['said'], 'This card belongs to another backup set.')  # the server's words
-        self.assertTrue(said[2]['said'].startswith('Card 2 of an earlier backup set (made on '), said[2])
+        self.assertTrue(said[2]['said'].startswith('Card 2 of your earlier backup cards, made on '), said[2])
         self.assertIn('2023', said[2]['said'])  # the set's year: 1700000000 is November 2023
 
     def test_each_drive_is_offered_only_as_the_server_judged_it(self):
@@ -251,11 +273,69 @@ class PageTests(unittest.TestCase):
         ours = {'label': 'C1', 'fstype': 'ext4', 'card': 1}
         said = page(('driveOffer', empty), ('driveOffer', theirs), ('driveOffer', ours))
         # driveOffer(d, next) with next missing: the harness passes one argument.
-        self.assertIn('Use this as card', said[0]['action'])
+        self.assertIn('Use as backup card', said[0]['action'])
+        self.assertIsNotNone(said[0]['action'], 'an empty drive is offered as a card')
         self.assertEqual(
             said[1], {'name': 'OLD · ext4', 'said': 'This card belongs to another backup set.', 'action': None}
         )
-        self.assertEqual(said[2]['said'], 'Card 1 of your set.')
+        self.assertEqual(said[2]['said'], 'This is backup card 1.')
+
+    def test_a_card_s_state_is_said_in_plain_words(self):
+        def line(state):
+            return {'number': 3, 'plugged': False, 'files': 5, 'state': state}
+
+        said = page(*[('cardLine', line(s)) for s in ('identity_conflict', 'unavailable', 'retired', 'lost')])
+        self.assertNotIn('identity conflict', said[0])
+        self.assertIn('another card has the same name', said[0])
+        self.assertIn('can’t be read right now', said[1])
+        self.assertIn('no longer written to', said[2])
+        self.assertIn('marked as lost', said[3])
+
+    def test_use_these_cards_again_names_the_set_and_the_cards_shown(self):
+        # The server takes back only the set and the cards the page showed (cards/tasks.rs
+        # not_as_shown): the request names them.
+        [answer] = page(('cardsTakeBack', {'drives': OLDER_CARDS, 'answer': {'ok': True, 'message': 'Started.'}}))
+        self.assertIn('Your server made these cards before it was set up again.', answer['before'])
+        self.assertEqual(answer['title'], 'Use these cards again?')
+        self.assertIn('cards 1 and 2', answer['dialog'])
+        self.assertEqual(answer['sent'], [{'set': 'set-from-before', 'numbers': [1, 2]}])
+
+    def test_use_these_cards_again_pressed_twice_sends_once(self):
+        [answer] = page(
+            ('cardsTakeBack', {'drives': OLDER_CARDS, 'answer': {'ok': True, 'message': 'Started.'}, 'twice': True})
+        )
+        self.assertEqual(len(answer['sent']), 1)
+
+    def test_other_cards_plugged_in_since_are_refused_in_the_servers_words_and_looked_at_again(self):
+        refused = (
+            'The cards plugged in now are not the ones this page showed. Look at the list again, '
+            'then press Use these cards again.'
+        )
+        only_one = OLDER_CARDS[:1]
+        [answer] = page(
+            (
+                'cardsTakeBack',
+                {'drives': OLDER_CARDS, 'answer': {'ok': False, 'error': 'E21', 'message': refused}, 'after': only_one},
+            )
+        )
+        self.assertIn(refused, answer['said'])
+        self.assertNotIn('OLD2', answer['after'])  # the list shows what is plugged in now
+
+    def test_cards_of_two_older_sets_are_not_offered_together(self):
+        other = {**OLDER_CARDS[1], 'older_set': {**OLDER_CARDS[1]['older_set'], 'set': 'another-set'}}
+        [answer] = page(('cardsTakeBack', {'drives': [OLDER_CARDS[0], other], 'answer': {'ok': True}}))
+        self.assertFalse(answer['offered'])
+        self.assertIn('two different groups of backup cards', answer['before'])
+
+    def test_an_unlock_that_ran_out_while_a_dialog_was_open_asks_the_pin_and_sends_again(self):
+        # Use this as card N, and a fan dialog: E43 opens Unlock changes, never a bare code.
+        enrol, rename = page(('unlockRanOut', 'enrol'), ('unlockRanOut', 'rename'))
+        self.assertEqual(enrol['asked'], 'Enter your dashboard PIN')
+        self.assertEqual(
+            enrol['sent'][:3], ['/api/control/cards-enrol', '/api/control/unlock', '/api/control/cards-enrol']
+        )
+        self.assertEqual(rename['asked'], 'Enter your dashboard PIN')
+        self.assertEqual(rename['sent'], ['/api/control/fan-name', '/api/control/unlock', '/api/control/fan-name'])
 
 
 RUNTIME = ROOT / 'runtime/bin/nekoserver-runtime'
@@ -281,7 +361,7 @@ OLDER_CARDS = [
         'fstype': 'exfat',
         'usable': False,
         'why': 'This card belongs to another backup set.',
-        'older_set': {'made': 1700000000, 'number': n},
+        'older_set': {'made': 1700000000, 'number': n, 'set': 'set-from-before'},
     }
     for n in (1, 2)
 ]
@@ -310,7 +390,7 @@ class StandInControl(socketserver.StreamRequestHandler):
 
     STARTED = {
         'cards_check': 'Checking card 2. Leave it in until the check has finished.',
-        'cards_take_back': 'Taking the cards back.',
+        'cards_take_back': 'Reading the cards so you can use them again…',
     }
     PLUGGED = [
         {'mount': '/run/media/amy/CARD', 'label': 'CARD', 'size': 64e9, 'fstype': 'exfat', 'usable': True},
@@ -320,7 +400,7 @@ class StandInControl(socketserver.StreamRequestHandler):
             'size': 32e9,
             'fstype': 'ntfs',
             'usable': False,
-            'why': 'This card is formatted ntfs, which backup cards are not: they are ext4 or exFAT.',
+            'why': 'This card is formatted as ntfs. Backup cards must be ext4 or exFAT.',
         },
     ]
 
@@ -434,9 +514,18 @@ class PageInBrowserTests(unittest.TestCase):
         )
         shown = json.loads(done.stdout)[0]
         self.assertIn('Backup cards', shown)
-        self.assertIn('Card 2 is in.', shown)
-        self.assertIn('1234 files on the cards, 1 file waiting for a card.', shown)
+        self.assertIn('Card 2 is plugged in.', shown)
+        self.assertIn('1234 files are on the cards.', shown)
+        self.assertIn('1 file is waiting for a card.', shown)
         self.assertIn('Write to the card now', shown)
+        done = subprocess.run(
+            [NODE, str(BROWSER), self.address, json.dumps([('pageKeys', {'route': 'backups', 'id': 'backups'})])],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=True,
+        )
+        self.assertIn('backup-cards-write', json.loads(done.stdout)[0])
 
     def test_a_card_is_found_and_enrolled_through_the_page(self):
         for width in (1280, 390):
@@ -451,11 +540,12 @@ class PageInBrowserTests(unittest.TestCase):
             seen = json.loads(done.stdout)[0]
             with self.subTest(width=width):
                 self.assertTrue(seen['nav'])
-                self.assertIn('Card 2 is in.', seen['set'])
+                self.assertIn('Card 2 is plugged in.', seen['set'])
                 self.assertIn('Write to the card now', seen['set'])
-                self.assertIn('Empty: it can be card 2 of the set.', seen['drives'][0])
-                self.assertIn('formatted ntfs', seen['drives'][1])
-                self.assertEqual(seen['dialog'], 'Use this card as card 2?')
+                self.assertIn('cards-write', seen['setKeys'])
+                self.assertIn('Empty. It can become backup card 2.', seen['drives'][0])
+                self.assertIn('formatted as ntfs', seen['drives'][1])
+                self.assertEqual(seen['dialog'], 'Use this as backup card 2?')
                 self.assertEqual(seen['toast'], 'Card 2 is ready. Write “2” on it.')
                 enrol = [r for r in StandInControl.asked if r['op'] == 'cards_enrol']
                 self.assertEqual(enrol[0]['mount'], '/run/media/amy/CARD')
@@ -465,14 +555,14 @@ class PageInBrowserTests(unittest.TestCase):
 
 @unittest.skipUnless(playwright_works(), 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
 class CardTasksInBrowserTests(unittest.TestCase):
-    """ "Check this card" and "Take these cards back" in Chromium, in both themes, against
+    """ "Check this card" and "Use these cards again" in Chromium, in both themes, against
     the stand-in: each start, its progress lines, its result, a refusal and the PIN."""
 
     setUpClass = classmethod(PageInBrowserTests.setUpClass.__func__)
     tearDownClass = classmethod(PageInBrowserTests.tearDownClass.__func__)
 
     RUNNING_CHECK = [a_task('check', True, 1, 4), a_task('check', True, 3, 4)]
-    CHECKED = 'Card 2 checked: 3 copies fine, 1 damaged (u1/2024/IMG_1.jpg); the next run copies that file again.'
+    CHECKED = 'Card 2 is checked. 3 copies fine, 1 damaged (u1/2024/IMG_1.jpg).'
 
     def setUp(self):
         StandInControl.asked.clear()
@@ -503,10 +593,13 @@ class CardTasksInBrowserTests(unittest.TestCase):
                     self.setUp()
                     StandInControl.drives = [OUR_CARD]
                     StandInControl.after_start = [*self.RUNNING_CHECK, a_task('check', False, 4, 4, True, self.CHECKED)]
-                    seen = self.run_task(look=look, width=width, start='Check this card', go='Check card 2')
+                    seen = self.run_task(look=look, width=width, start='cards-check:2', go='dialog-go')
                     self.assertIn(['Check this card', True], seen['offered'])
                     self.assertIn(['Write to the card now', True], seen['offered'])
-                    self.assertNotIn('Take these cards back', [b[0] for b in seen['offered']])
+                    self.assertNotIn('Use these cards again', [b[0] for b in seen['offered']])
+                    self.assertIn(['cards-check:2', True], seen['keys'])
+                    self.assertIn(['cards-write', True], seen['keys'])
+                    self.assertNotIn('cards-take-back', [key for key, _ in seen['keys']])
                     self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Check card 2?'])
                     self.assertIn('Nothing on the card is changed or erased.', seen['dialog'][2])
                     self.assertEqual(seen['toast'], 'Checking card 2. Leave it in until the check has finished.')
@@ -523,19 +616,24 @@ class CardTasksInBrowserTests(unittest.TestCase):
             with self.subTest(look=look):
                 self.setUp()
                 StandInControl.drives = OLDER_CARDS
-                taken = 'Cards 1 and 2 taken back: 52 files are known again; the next run writes on.'
+                taken = 'Cards 1 and 2 are in use again. Your server knows the 52 files on them again.'
                 StandInControl.after_start = [
                     a_task('take_back', True, 10, 52),
                     a_task('take_back', False, 52, 52, True, taken),
                 ]
-                seen = self.run_task(look=look, width=390, start='Take these cards back', go='Take the cards back')
-                self.assertIn(['Take these cards back', True], seen['offered'])
+                seen = self.run_task(look=look, width=390, start='cards-take-back', go='dialog-go')
+                self.assertIn(['Use these cards again', True], seen['offered'])
                 self.assertNotIn('Check this card', [b[0] for b in seen['offered']])
-                self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Take these cards back?'])
+                self.assertIn(['cards-take-back', True], seen['keys'])
+                self.assertFalse([key for key, _ in seen['keys'] if key.startswith('cards-check:')])
+                self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Use these cards again?'])
                 self.assertIn('cards 1 and 2', seen['dialog'][2])
                 self.assertIn('Only do this with your own cards', seen['dialog'][3])
-                self.assertEqual(seen['toast'], 'Taking the cards back.')
-                self.assertEqual(seen['lines'][0], ['Taking the cards back: 10 of 52 files…', False, True])
+                self.assertEqual(seen['toast'], 'Reading the cards so you can use them again…')
+                self.assertEqual(
+                    seen['lines'][0],
+                    ['Reading the cards so your server can use them again: 10 of 52 files…', False, True],
+                )
                 self.assertEqual(seen['lines'][-1], [taken, False, False])
                 self.assertEqual([r['op'] for r in StandInControl.asked].count('cards_take_back'), 1)
                 self.assertEqual(seen['errors'], [])
@@ -543,53 +641,60 @@ class CardTasksInBrowserTests(unittest.TestCase):
 
     def test_a_check_that_ends_badly_says_so_as_a_failure(self):
         StandInControl.drives = [OUR_CARD]
-        out = 'Card 2 was taken out during the check: plug it in again and press Check this card again.'
+        out = 'Card 2 was unplugged or stopped answering during the check. Nothing was changed. Plug it in again and press the button again.'
         StandInControl.after_start = [self.RUNNING_CHECK[0], a_task('check', False, 1, 4, False, out)]
-        seen = self.run_task(look='neko', width=1280, start='Check this card', go='Check card 2')
+        seen = self.run_task(look='neko', width=1280, start='cards-check:2', go='dialog-go')
         self.assertEqual(seen['lines'][-1], [out, True, False])
 
     def test_a_look_that_fails_mid_check_is_tried_again(self):
-        # T5's review of ca346e3: one failed look (Wi-Fi gone for a moment) stopped the
-        # page looking, and "Checking card 2: 1 of 4 files…" stayed with every button off.
+        # One failed look (Wi-Fi gone for a moment) must not stop the page looking and leave
+        # "Checking card 2: 1 of 4 files…" with every button off.
         StandInControl.drives, StandInControl.fail_look = [OUR_CARD], 2
         StandInControl.after_start = [*self.RUNNING_CHECK, a_task('check', False, 4, 4, True, self.CHECKED)]
-        seen = self.run_task(look='neko', width=1280, start='Check this card', go='Check card 2')
+        seen = self.run_task(look='neko', width=1280, start='cards-check:2', go='dialog-go')
         self.assertEqual(seen['lines'][-1], [self.CHECKED, False, False])
 
     def test_a_refused_start_says_why_and_shows_no_progress(self):
         StandInControl.drives = [OUR_CARD]
         why = 'The nightly run is still running: try again when it has finished.'
         StandInControl.start = {'ok': False, 'error': 'E42', 'message': why}
-        seen = self.run_task(look='professional', width=1280, start='Check this card', go='Check card 2')
-        self.assertEqual(seen['toast'], 'E42 · ' + why)
+        seen = self.run_task(look='professional', width=1280, start='cards-check:2', go='dialog-go')
+        self.assertEqual(seen['toast'], why + ' (E42)')
         self.assertEqual((seen['asked'], seen['lines']), ([], []))
 
     def test_a_card_taken_out_before_the_press_is_gone_from_the_list_after(self):
-        # Seen end to end on loop cards: the refusal said "look for cards again" while the
-        # page still offered the card that had been taken out.
+        # The refusal says "look for cards again", so the page no longer offers the card that
+        # was taken out.
         StandInControl.drives, StandInControl.gone = [OUR_CARD], True
-        why = "This is not a card of this server's set, or it was taken out: look for cards again."
+        why = "This is not one of your server's backup cards, or it was unplugged. Look for cards again."
         StandInControl.start = {'ok': False, 'error': 'E42', 'message': why}
-        seen = self.run_task(look='neko', width=390, start='Check this card', go='Check card 2')
-        self.assertEqual(seen['toast'], 'E42 · ' + why)
+        seen = self.run_task(look='neko', width=390, start='cards-check:2', go='dialog-go')
+        self.assertEqual(seen['toast'], why + ' (E42)')
         self.assertEqual(len(seen['after']), 2, seen['after'])
         self.assertFalse([a for a in seen['after'] if 'Check this card' in a], seen['after'])
+        self.assertNotIn('cards-check:2', seen['afterKeys'])
 
     def test_the_pin_is_asked_for_when_this_device_is_not_signed_in(self):
         StandInControl.drives = OLDER_CARDS
         StandInControl.start = {'ok': False, 'error': 'E43', 'message': 'Enter your PIN to change this'}
-        seen = self.run_task(look='neko', width=1280, start='Take these cards back', go='Take the cards back')
-        self.assertEqual(seen['asked'], ['BACKUP CARDS', 'Unlock changes'])
+        seen = self.run_task(look='neko', width=1280, start='cards-take-back', go='dialog-go')
+        self.assertEqual(seen['asked'], ['BACKUP CARDS', 'Enter your dashboard PIN'])
         self.assertEqual(seen['lines'], [])
 
     def test_while_a_task_runs_nothing_else_can_be_started(self):
-        for drives, start in (([OUR_CARD], 'Check this card'), (OLDER_CARDS, 'Take these cards back')):
+        for drives, start, key in (
+            ([OUR_CARD], 'Check this card', 'cards-check:2'),
+            (OLDER_CARDS, 'Use these cards again', 'cards-take-back'),
+        ):
             with self.subTest(start=start):
                 StandInControl.drives, StandInControl.plan = drives, [self.RUNNING_CHECK[0]]
                 seen = self.run_task(look='neko', width=1280)
                 self.assertIn([start, False], seen['offered'])
                 self.assertIn(['Write to the card now', False], seen['offered'])
-                self.assertIn(['Look again', True], seen['offered'])
+                self.assertIn(['Refresh card list', True], seen['offered'])
+                self.assertIn([key, False], seen['keys'])
+                self.assertIn(['cards-write', False], seen['keys'])
+                self.assertIn(['cards-look', True], seen['keys'])
 
 
 class RecoveryMenuTests(unittest.TestCase):
@@ -648,9 +753,9 @@ class RecoveryMenuTests(unittest.TestCase):
         self.assertIn(f'Done: the files are in {target}.', text)
 
     def test_the_restored_files_are_handed_to_the_desktop_user(self):
-        """Review of 0.52: the tool runs as root into a folder only root may open, and the
-        card restore never gave it to your account as a photo restore does, so "Done" was
-        said over files the desktop user could not open."""
+        """The tool runs as root into a folder only root may open, so the card restore gives
+        it to your account as a photo restore does; otherwise "Done" is said over files the
+        desktop user cannot open."""
         target = self.tmp / 'restored'
         said, given = [], []
         answers = iter(['', 'yes'])
@@ -670,7 +775,7 @@ class RecoveryMenuTests(unittest.TestCase):
     def test_no_card_plugged_in_says_how_to_connect_one(self):
         said = []
         self.wizard.restore_from_cards(self.config, lambda q='': '', said.append, self.tmp / 'none')
-        self.assertTrue(said[0].startswith('No backup card is plugged in and mounted.'))
+        self.assertTrue(said[0].startswith('No backup card is plugged in and open.'))
         self.assertIn('sudo mount -o ro', said[1])
 
 

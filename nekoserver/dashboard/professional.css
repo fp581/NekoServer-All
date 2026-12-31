@@ -177,13 +177,6 @@
   width: 10px;
   height: 10px;
 }
-:root[data-neko-look='professional'] .hero:is([data-mood='curious'], [data-mood='playful']) .cat-state {
-  color: var(--muted);
-}
-:root[data-neko-look='professional'] .hero:is([data-mood='curious'], [data-mood='playful']) .cat-state::before {
-  background: none;
-  box-shadow: inset 0 0 0 2px currentColor;
-}
 /* Named again here, as the green above would otherwise win over style.css's colours. */
 :root[data-neko-look='professional'] .hero[data-mood='afraid'] .cat-state {
   color: var(--amber);
@@ -267,6 +260,7 @@
     .badge.fail,
     .badge.critical,
     .badge.unhealthy,
+    .badge.unresponsive,
     .badge.missing,
     .badge.exited,
     .badge.docker_down,

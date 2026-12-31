@@ -1,8 +1,8 @@
 """The weekly USB copy follows the apps set up now: Nextcloud added after the USB copy
 was installed is copied from the next week on (and a switched-off Immich is not)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
-import re
 import sys
 import tempfile
 import unittest
@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import installer  # noqa: E402
-from neko_common import VERSION  # noqa: E402
 from modules import photo_backup  # noqa: E402
 
 BIN = '/srv/nekoserver/installer/runtime/v0.39.2/nekoserver-runtime'
@@ -68,7 +67,7 @@ class RefreshTests(unittest.TestCase):
         text = self.unit.read_text()
         self.assertIn('--cloud ' + str(Path(self.config['media_mount']) / 'cloud/files'), text)
         self.assertIn('ExecStart=' + BIN + ' weekly ', text)  # the installed program stays
-        self.assertIn('Nextcloud files', self.logged[-1])
+        self.assertIn("Nextcloud's files", self.logged[-1])
         self.assertFalse(self.refresh())  # nothing changes a second time
 
     def test_immich_switched_off_leaves_only_nextcloud(self):
@@ -78,7 +77,7 @@ class RefreshTests(unittest.TestCase):
         self.assertTrue(self.refresh())
         text = self.unit.read_text()
         self.assertNotIn('--source', text)
-        self.assertNotIn('After=nekoserver-immich-db-backup.service', text)
+        self.assertNotIn('nekoserver-immich-db-backup.service', text)
 
     def test_nextcloud_is_started_again_however_the_weekly_copy_ends(self):
         # The weekly copy pauses Nextcloud for its last files and its database copy: the
@@ -98,39 +97,19 @@ class RefreshTests(unittest.TestCase):
         self.assertTrue(self.refresh())
         self.assertNotIn('cloud-resume', self.unit.read_text())
 
-    def test_every_setup_run_seals_the_password_list(self):
-        # The USB drive gets the app passwords from the first week on: setup makes an
-        # encrypted list on the HDD (seal-passwords) after every run, where passwords change.
+    def test_a_switched_off_timer_is_switched_on_again(self):
+        """With the copy itself unchanged, a refresh switches the timer on again (one
+        switched off by an older release, with neither Immich nor Nextcloud set up)."""
         self.install()
-        self.calls.side_effect = None
-        self.calls.return_value = mock.Mock(returncode=0, stdout='Password list: the one on the HDD is current\n')
-        self.refresh()
-        self.assertIn(
-            [BIN, 'seal-passwords', '--config', '/etc/g.json'], [c.args[0] for c in self.calls.call_args_list]
-        )
-        self.assertIn('Password list: the one on the HDD is current', self.logged)
-        # It failing is said, and setup goes on (the USB copy reports itself incomplete).
-        self.calls.return_value = mock.Mock(returncode=1, stdout='', stderr='Drive check failed')
-        self.refresh()
-        self.assertTrue(any('Password list: not made (Drive check failed)' in line for line in self.logged))
-
-    def test_switched_off_then_an_app_set_up_again_switches_it_on_again(self):
-        """The 0.46.0 review: with the copy itself unchanged, refresh never switched the
-        timer on again after it was switched off for having nothing to copy."""
-        self.install()
-        self.config['photos']['deploy_immich'] = False
-        self.refresh()  # switched off
         self.enabled = False
-        self.config['photos']['deploy_immich'] = True  # Immich set up again: the same copy
-        self.calls.reset_mock()
         self.assertTrue(self.refresh())
         self.assertIn(['systemctl', 'enable', '--now', self.timer.name], [c.args[0] for c in self.calls.call_args_list])
 
     def test_a_new_day_or_time_is_installed(self):
-        """The 0.46.0 review: a schedule changed in the settings left the old day and time."""
+        """A schedule changed in the settings replaces the old day and time."""
         self.install()
         self.assertIn('OnCalendar=Sun *-*-* 03:00:00', self.timer.read_text())
-        self.config['backup_times']['weekly_day'] = 'Wed'  # the weekly day setup asked for (0.48.0)
+        self.config['backup_times']['weekly_day'] = 'Wed'  # the weekly day setup asked for
         day, when = photo_backup.schedule(self.config)
         self.assertTrue(self.refresh())
         self.assertIn(f'OnCalendar={day} *-*-* {when}:00', self.timer.read_text())
@@ -140,33 +119,26 @@ class RefreshTests(unittest.TestCase):
         self.assertFalse(self.refresh())
         self.calls.assert_not_called()
 
-    def test_with_nothing_to_copy_any_more_the_weekly_copy_is_switched_off(self):
+    def test_with_neither_immich_nor_nextcloud_the_password_list_and_app_settings_still_go(self):
+        # The USB drive is their only copy that leaves the house.
         self.install()
-        before = self.unit.read_text()
         self.config['photos']['deploy_immich'] = False  # and Nextcloud is off too
-        self.assertFalse(self.refresh())
+        self.assertTrue(self.refresh())
         commands = [c.args[0] for c in self.calls.call_args_list]
-        self.assertIn(['systemctl', 'disable', '--now', self.timer.name], commands)
-        self.assertIn(['systemctl', 'stop', self.unit.name], commands)
-        # Kept (the dashboard shows it switched off), naming this release's folder since 1.2.3:
-        # left naming an older one, an upgrade's last check put the old release back.
-        self.assertEqual(self.unit.read_text(), re.sub(r'/v\d+\.\d+\.\d+/', f'/v{VERSION}/', before))
-        self.assertIn('switched off', self.logged[-1])
+        self.assertNotIn(['systemctl', 'disable', '--now', self.timer.name], commands)
+        text = self.unit.read_text()
+        self.assertIn('ExecStart=' + BIN + ' weekly ', text)
+        self.assertNotIn('--source', text)
+        self.assertNotIn('--cloud', text)
+        self.assertEqual(self.logged[-1], 'Weekly USB copy: it now takes the password list and the app settings.')
 
-    def test_the_step_itself_switches_it_off_too(self):
-        self.install()
+    def test_the_step_asks_for_a_drive_with_neither_immich_nor_nextcloud(self):
         self.config['photos']['deploy_immich'] = False
         ctx = mock.Mock(config=self.config, apply=True, log=self.logged.append)
-        with (
-            mock.patch.object(photo_backup.os, 'geteuid', return_value=0),
-            mock.patch.object(photo_backup, 'SERVICE_UNIT', self.unit),
-            mock.patch.object(photo_backup, 'TIMER_UNIT', self.timer),
-        ):
-            result = photo_backup.run(ctx)
-        self.assertEqual(result['status'], 'unavailable')
-        self.assertIn(
-            ['systemctl', 'disable', '--now', self.timer.name], [c.args[0] for c in self.calls.call_args_list]
-        )
+        waiting = {'status': 'needs_setup'}
+        with mock.patch.object(photo_backup, 'the_drive', return_value=(None, waiting)) as asked:
+            self.assertIs(photo_backup.run(ctx), waiting)
+        asked.assert_called_once()
 
     def test_the_installer_refreshes_it_after_every_run(self):
         self.assertIn('photo_backup', installer.REFRESHED)

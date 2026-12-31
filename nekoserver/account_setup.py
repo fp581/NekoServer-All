@@ -10,28 +10,37 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - only for the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
 
 import account_store as store
-from neko_common import app_port, local_opener, occ_json, photo_library, safe_path
+from neko_common import SHARED, app_port, local_opener, occ_json, photo_library, safe_path, without_stop
+from qbit_setup import BLOCKED
+from status_checks import DOCKER_ANSWERS
+from translatable import filled
 
 ARR = {
     app: (version, app_port(app))
     for app, version in (('sonarr', 'v3'), ('radarr', 'v3'), ('lidarr', 'v1'), ('prowlarr', 'v1'))
 }
+# What Seerr tells anyone: whether it is set up, and whether password sign-in is on. It is
+# also Seerr's health page: its /api/v1/status first asks GitHub for releases, and hangs
+# while the home internet is down.
+SEERR_PUBLIC = '/api/v1/settings/public'
 HEALTH = {
     'jellyfin': '/System/Info/Public',
     'navidrome': '/ping',
     'qbittorrent': '/api/v2/app/version',
     'immich': '/api/server/ping',
-    'seerr': '/api/v1/status',
+    'seerr': SEERR_PUBLIC,
     'nextcloud': '/status.php',
+    # Bazarr's own "are you there", which needs no sign-in.
+    'bazarr': '/api/system/ping',
 }
 # Navidrome's sign-in, and its list of users (the administrator's).
 NAVIDROME_LOGIN = '/auth/login'
 NAVIDROME_USERS = '/api/user/'
-# What Seerr tells anyone: whether it is set up, and whether password sign-in is on.
-SEERR_PUBLIC = '/api/v1/settings/public'
+# A Docker container's id, in its short or full form.
+CONTAINER_ID = r'[a-f0-9]{12,64}'
 
 
 def arr_endpoint(app, path):
@@ -39,10 +48,19 @@ def arr_endpoint(app, path):
     return '/api/' + ARR.get(app, ('v1', 0))[0] + path
 
 
+# An app's answer to the account step that is not what it asked (HTTPFailure): its error
+# code, or no answer that could be read (no reply, or one that is not what the app sends). The login itself is never in the words.
+APP_ERROR = 'the app answered with an error (HTTP {code}). Setup never writes a login to a log'
+NO_REPLY = 'the app gave no answer setup could read. Setup never writes a login to a log'
+
+
 class HTTPFailure(RuntimeError):
-    def __init__(self, code):
+    """`retry_after`: the answer's Retry-After header, as the app sent it (busy_wait reads it)."""
+
+    def __init__(self, code, retry_after=None):
         self.code = code
-        super().__init__(f'Local account API request failed (HTTP {code}); credentials were not logged')
+        self.retry_after = retry_after
+        super().__init__(filled(APP_ERROR, code=code) if code else NO_REPLY)
 
 
 class Client:
@@ -58,7 +76,7 @@ class Client:
 
     def call(self, endpoint, method='GET', payload=None, form=None, raw=False, headers=None):
         if not endpoint.startswith('/') or endpoint.startswith('//') or '\\' in endpoint:
-            raise ValueError('Only fixed local API paths are permitted')
+            raise ValueError("setup refused to send a request to an address that isn't one of the app's own")
         request_headers = {**self.headers, **(headers or {})}
         if form is not None:
             body = urllib.parse.urlencode(form).encode()
@@ -73,14 +91,14 @@ class Client:
             with self.opener.open(request, timeout=12) as response:
                 data = response.read(1_000_001)
                 if len(data) > 1_000_000:
-                    raise RuntimeError('Local account API response exceeds expected size')
+                    raise RuntimeError("the app's answer was larger than setup expects, so it was not read")
                 if raw:
                     return data
                 return json.loads(data) if data.strip() else {}
         except urllib.error.HTTPError as exc:
-            code = exc.code
+            failure = HTTPFailure(exc.code, exc.headers.get('Retry-After'))
             exc.close()
-            raise HTTPFailure(code) from None
+            raise failure from None
         except (OSError, ValueError):
             raise HTTPFailure(0) from None
 
@@ -98,35 +116,46 @@ class Client:
 ARGUMENT = r"--|[A-Za-z0-9/_.@'][A-Za-z0-9 _.@:/=+,'-]*|--?[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9_./:,-]*)?"
 
 
-def docker(args, input_text=None):
+DOCKER_SLOW = 'Docker did not finish in time, as it can on a busy server. Setup changed nothing in the app'
+
+
+def docker(args, input_text=None, timeout=DOCKER_ANSWERS):
     """Docker's own command line (never a shell). Every argument must be a plain word (a
     name, a path, a label) or an option; anything else is refused before it is passed on."""
     checked = []
     for argument in args:
         if not isinstance(argument, str) or not re.fullmatch(ARGUMENT, argument):
-            raise RuntimeError('Local account setup command refused: an argument is not a plain word or option')
+            raise RuntimeError('setup refused to run an account command: a part of it is not a plain word or option')
         checked.append(argument)
     if not checked:
-        raise RuntimeError('Local account setup command refused: nothing to run')
-    result = subprocess.run(
-        ['docker', '--host', 'unix:///var/run/docker.sock', *checked],
-        input=input_text,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+        raise RuntimeError('setup refused to run an empty account command')
+    try:
+        result = subprocess.run(
+            ['docker', '--host', 'unix:///var/run/docker.sock', *checked],
+            input=input_text,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        # Nothing is known of the app or its login: tried again, never typed again.
+        raise NotRunning(DOCKER_SLOW) from None
     if result.returncode:
-        raise RuntimeError('Local account setup command failed; private output was suppressed')
+        # Docker did not show a container (slow, or one being recreated): no app was asked
+        # anything, so it is said as an app that could not be reached. A command run in an
+        # app (Nextcloud's occ, an unknown user, say) that fails is the app's own answer.
+        failed = RuntimeError if checked[0] == 'compose' else NotRunning
+        raise failed('an account command in Docker failed. Its output is not shown, as it may hold a login')
     return result.stdout + (result.stderr if args and args[0] == 'logs' else '')
 
 
 def allowed(entry):
     if not entry['allow_create']:
         raise RuntimeError(
-            'the app did not accept the saved username and password, and it already has an account, '
-            'so none is made or reset. Run  sudo bash install.sh  again and choose c when it asks about '
-            'this app, to enter the login the app really has'
+            "the app didn't accept the saved username and password, and it already has an account, so setup "
+            "doesn't create or reset one. Run  sudo bash install.sh  again and choose c when it asks about this "
+            'app, to enter the login the app really has'
         )
 
 
@@ -141,13 +170,30 @@ def attempt(action):
 
 def check(condition):
     if not condition:
-        raise RuntimeError('Authenticated account identity/administrator check did not match')
+        raise RuntimeError("setup signed in, but the account isn't the administrator setup expects")
+
+
+def basic_sign_in(entry):
+    """The Authorization header that sends the login of `entry` (HTTP Basic, RFC 7617)."""
+    login = f"{entry['username']}:{entry['password']}"
+    return 'Basic ' + base64.b64encode(login.encode()).decode()
 
 
 class NotRunning(RuntimeError):
-    """The app is not running at all: its step did not start it (a download that failed,
-    a port another program holds). Nothing about its login is known, and nothing in the
-    browser can finish it: it is tried again once its app runs."""
+    """The app is not running at all, or not ready yet: its step did not start it (a
+    download that failed, a port another program holds), Docker could not show it running,
+    or a media manager has not written its API key yet. Nothing about its
+    login is known, and nothing in the browser can finish it: it is tried again once its
+    app runs."""
+
+
+class WaitsForLogin(NotRunning):
+    """The app's step needs another app's administrator login (WAITS_FOR), which is not
+    verified yet: it is tried again once that login is right."""
+
+
+# The apps whose step signs in with another app's administrator login.
+WAITS_FOR = {'navidrome_listener': 'navidrome', 'seerr': 'jellyfin'}
 
 
 class NotAnswering(HTTPFailure):
@@ -173,7 +219,7 @@ def wait(app, client, seconds=60):
         except HTTPFailure as exc:
             if exc.code in (401, 403):
                 return
-            if exc.code not in (0, 502, 503, 500):
+            if exc.code not in NO_ANSWER and exc.code != SERVER_ERROR:
                 raise
             if time.monotonic() >= deadline:
                 raise NotAnswering(exc.code, seconds) from None
@@ -245,11 +291,16 @@ def listener(client, entry, administrator, admin_entry):
     navidrome(administrator, admin_entry)
     body = {'username': entry['username'], 'password': entry['password']}
     value = attempt(lambda: client.call(NAVIDROME_LOGIN, 'POST', body))
-    if not value:
-        allowed(entry)
+    made = not value
+    if made:
         users = administrator.call(NAVIDROME_USERS)
         check(isinstance(users, list))
-        check(not any(user.get('userName') == entry['username'] for user in users))
+        # The listener is NekoServer's own account: made whenever Navidrome lacks it, also
+        # on a Navidrome with data (logins switched on later, or restored without them).
+        taken = any(user.get('userName') == entry['username'] for user in users)
+        if taken:
+            allowed(entry)
+        check(not taken)
         libraries = administrator.call('/api/library/')
         check(isinstance(libraries, list) and libraries)
         administrator.call(
@@ -264,7 +315,9 @@ def listener(client, entry, administrator, admin_entry):
         and value.get('token')
         and value.get('id')
     )
-    if entry['allow_create'] and entry['state'] != 'verified':
+    # Its libraries are given until its login is verified, so a try cut off between
+    # making it and giving them (Navidrome busy with its first scan, say) is made good.
+    if made or entry['state'] != 'verified':
         libraries = administrator.call('/api/library/')
         check(isinstance(libraries, list) and bool(libraries))
         identity = urllib.parse.quote(str(value['id']), safe='')
@@ -279,17 +332,61 @@ def listener(client, entry, administrator, admin_entry):
 # other choice, often picked by hand later, and still asks everyone outside the home
 # network. Radarr 7 and Sonarr 5 add "Disabled for Localhost": only the container's own
 # loopback is let in, and setup comes in through Docker's port mapping, so it is asked
-# to sign in too. The password is proved by the sign-in below either way (the app sets
-# its cookie only for the right one).
+# to sign in too. With "Forms" the password is proved by the sign-in below either way (the
+# app sets its cookie only for the right one); with "Basic" the app may let setup in
+# whatever it sends, which is looked at first (ARR_LET_IN).
 SIGN_IN_REQUIRED = ('enabled', 'disabledforlocaladdresses', 'disabledforlocalhost')
+# What an app's check returns when the saved password could not be tried: never "signed
+# in" (signs_in), whatever the words the setup log says for it (note_words).
+NOT_TRIED_LET_IN = 'not_tried_let_in'  # the app lets this PC in without a password
+NOT_TRIED_PASSWORD_OFF = 'not_tried_password_off'  # password sign-in is switched off (Seerr)
+NOT_TRIED_TWO_FACTOR = 'not_tried_two_factor'  # two-factor sign-in is on (Nextcloud)
+NOT_TRIED = frozenset((NOT_TRIED_LET_IN, NOT_TRIED_PASSWORD_OFF, NOT_TRIED_TWO_FACTOR))
+ARR_LET_IN = (
+    'login details not tested yet. This app lets computers on your home network in without a password (in the '
+    'app: Settings, General, Security, Authentication Required, "Disabled for Local Addresses"), so NekoServer '
+    'could not test the saved password. The saved login stays saved. To let NekoServer test it, choose '
+    '"Enabled" there.'
+)
+
+
+def page_key(client):
+    """The API key on the page the web app loads first: it is there only for a session
+    the app let in, and the page sends out to the sign-in page otherwise."""
+    try:
+        loaded = json.loads(client.call('/initialize.json', raw=True))
+    except ValueError:
+        return None
+    return loaded.get('apiKey') if isinstance(loaded, dict) else None
+
+
+# Seconds an app gets to close by itself before Docker ends it.
+RESTART_GRACE = 30
+# Why restart_container could not, as the reason in NOT_VERIFIED (which adds what to run next).
+NOT_RESTARTED = (
+    '{app} stopped running, so setup could not restart it. Its login page works with the saved login only after a restart. '
+    'Run  sudo docker ps -a  to see its state'
+)
+
+
+def restart_container(app):
+    """Restart the app's container, not the app inside it. Asked through its own API, Sonarr
+    can start a second copy of itself beside the one its container starts: the copy the
+    container starts then finds the port taken, stops and is started again, without end."""
+    ids = running_containers(app, app)
+    if len(ids) != 1:
+        raise NotRunning(filled(NOT_RESTARTED, app=store.CATALOG[app][0]))
+    docker(['restart', '-t', str(RESTART_GRACE), ids[0]], timeout=RESTART_GRACE + DOCKER_ANSWERS)
 
 
 def arr(client, entry, config, app):
+    """The media manager's login, made when it has none. Returns NOT_TRIED_LET_IN when the
+    saved password could not be tried, or None."""
     key_file = safe_path(Path(config['data_mount']) / 'appdata' / app / 'config.xml')
     try:
-        key = ET.parse(key_file).findtext('ApiKey')
+        key = ET.parse(key_file).findtext('ApiKey')  # nosec B314  # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse - the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
     except (OSError, ET.ParseError):
-        raise RuntimeError('Media manager API key is not ready') from None
+        raise NotRunning('Media manager API key is not ready') from None
     check(isinstance(key, str) and bool(key.strip()))
     client.headers['X-Api-Key'] = key
     endpoint = arr_endpoint(app, '/config/host')
@@ -307,59 +404,156 @@ def arr(client, entry, config, app):
         client.call(endpoint, 'PUT', current)
         # The app saves the new sign-in settings at once but applies them only after a
         # restart (its settings page says "restart required"): until then there is no
-        # sign-in page, and the password check below found no session. Restart it and
+        # sign-in page, and the password check below would find no session. Restart it and
         # wait for it to answer again.
-        client.call(arr_endpoint(app, '/system/restart'), 'POST')
-        time.sleep(5)
+        restart_container(app)
         wait(app, client, seconds=180)
     else:
         check(current.get('username') == entry['username'])
     verified = client.call(endpoint)
+    # "Basic (Browser Popup)" is the app's other sign-in, chosen in its own first-run box.
+    method = str(verified.get('authenticationMethod', '')).lower()
     check(
         verified.get('username') == entry['username']
-        and str(verified.get('authenticationMethod', '')).lower() == 'forms'
+        and method in ('forms', 'basic')
         and str(verified.get('authenticationRequired', '')).lower() in SIGN_IN_REQUIRED
     )
+    return arr_password_proved(client, entry, method, key)
+
+
+def arr_password_proved(client, entry, method, key):
+    """The media manager's password tried in a session of its own, signed in the way
+    the app asks for (`method`). Returns NOT_TRIED_LET_IN when the app lets this computer
+    in without a password, or None."""
     # API-key success is not proof of the selected login password. Use a fresh
-    # cookie session without the API key and verify an authenticated page.
+    # session without the API key and verify an authenticated page.
     client.headers.pop('X-Api-Key', None)
     client.jar.clear()
+    if method == 'basic':
+        try:
+            if page_key(client) == key:  # asked with no password at all
+                return NOT_TRIED_LET_IN
+        except HTTPFailure:
+            pass  # 401: the app asks for the password
+        client.headers['Authorization'] = basic_sign_in(entry)
+    else:
+        try:
+            client.call(
+                '/login',
+                'POST',
+                form={'username': entry['username'], 'password': entry['password'], 'rememberMe': 'false'},
+                raw=True,
+            )
+        except HTTPFailure as exc:
+            if exc.code != 302 or not client.jar:
+                raise
+        check(any(cookie.name.endswith('Auth') or 'Auth' in cookie.name for cookie in client.jar))
+    # The API itself wants the key even with a session (401 without it, since Sonarr
+    # v4), so the session is proved on the page the web app loads first.
+    check(page_key(client) == key)
+    return None
+
+
+# Bazarr's sign-in setting ("auth" in its settings): none, the browser's own box ("basic")
+# or its sign-in page ("form"), which setup chooses as it does in Sonarr.
+BAZARR_NO_SIGN_IN = (None, '', 'None')
+BAZARR_SIGN_INS = ('form', 'basic')
+BAZARR_LOGIN = '/api/system/account'
+BAZARR_LET_IN = (
+    'login details not tested yet. Bazarr lets this server in without a password, so NekoServer could not test '
+    'the saved password. The saved login stays saved. To let NekoServer test it, choose Form under '
+    'Authentication in Bazarr (Settings, General, Security).'
+)
+
+
+def bazarr_sign_in(settings):
+    """(how Bazarr asks to sign in, its user name) from its settings, as its API gives them."""
+    auth = settings.get('auth') if isinstance(settings, dict) else None
+    check(isinstance(auth, dict) and 'type' in auth)
+    return auth.get('type'), auth.get('username') or ''
+
+
+def bazarr(client, entry, config):
+    """Bazarr's login, made when it has none: its sign-in page, as in Sonarr. Bazarr keeps
+    only a hash of the password. Returns NOT_TRIED_LET_IN when the saved password could not
+    be tried, or None."""
+    import bazarr_setup
+
     try:
-        client.call(
-            '/login',
-            'POST',
-            form={'username': entry['username'], 'password': entry['password'], 'rememberMe': 'false'},
-            raw=True,
-        )
-    except HTTPFailure as exc:
-        if exc.code != 302 or not client.jar:
-            raise
-    check(any(cookie.name.endswith('Auth') or 'Auth' in cookie.name for cookie in client.jar))
-    # The API itself wants the key even with a session cookie (401 without it, since
-    # Sonarr v4), so the cookie is proved on the page the web app loads first: it
-    # carries the API key only for a signed-in session, and sends out to the sign-in
-    # page otherwise.
-    page = client.call('/initialize.json', raw=True)
+        key = bazarr_setup.bazarr_key(config['data_mount'])
+    except RuntimeError as exc:
+        raise NotRunning(str(exc)) from None
+    client.headers['X-API-KEY'] = key
+    method, username = bazarr_sign_in(client.call(bazarr_setup.SETTINGS_API))
+    if method in BAZARR_NO_SIGN_IN and not username:
+        allowed(entry)
+        form = [
+            ('settings-auth-type', 'form'),
+            ('settings-auth-username', entry['username']),
+            ('settings-auth-password', entry['password']),
+        ]
+        client.call(bazarr_setup.SETTINGS_API, 'POST', form=form, raw=True)
+    else:
+        check(username == entry['username'])
+    method, username = bazarr_sign_in(client.call(bazarr_setup.SETTINGS_API))
+    check(username == entry['username'] and method in BAZARR_SIGN_INS)
+    return bazarr_password_proved(client, entry, method, key)
+
+
+def bazarr_page_key(client):
+    """Whether Bazarr's own page carries its API key: Bazarr puts it there only for a
+    browser it let in (bazarr/app/ui.py). Assumption, checked by the real-apps run."""
     try:
-        loaded = json.loads(page)
-    except ValueError:
-        loaded = None
-    check(isinstance(loaded, dict) and loaded.get('apiKey') == key)
+        page = client.call('/', raw=True)
+    except HTTPFailure:
+        return None  # 401: it asks for the password first
+    found = re.search(rb'"apiKey":\s*"([0-9a-f]{32})"', page)
+    return found.group(1).decode() if found else None
+
+
+def bazarr_password_proved(client, entry, method, key):
+    """Bazarr's password tried in a session of its own, the way Bazarr asks for it.
+    Returns NOT_TRIED_LET_IN when Bazarr lets this server in without one, or None.
+    Assumption, checked by the real-apps run: the sign-in page posts action, username and
+    password to /api/system/account and gets 204 with a session cookie."""
+    client.headers.pop('X-API-KEY', None)
+    client.jar.clear()
+    if bazarr_page_key(client) == key:  # asked with no password at all
+        return NOT_TRIED_LET_IN
+    if method == 'basic':
+        client.headers['Authorization'] = basic_sign_in(entry)
+    else:
+        form = {'action': 'login', 'username': entry['username'], 'password': entry['password']}
+        client.call(BAZARR_LOGIN, 'POST', form=form, raw=True)
+        check(bool(client.jar))
+    check(bazarr_page_key(client) == key)
+    return None
 
 
 QBITTORRENT_LET_IN = (
-    'not tried: qBittorrent lets some computers in without a password (in qBittorrent: Tools, Options, '
-    'Web UI, "Bypass authentication for clients ..."), so the saved password could not be tried; the saved '
-    'login is kept. Untick those for NekoServer to check this login'
+    'login details not tested yet. qBittorrent lets some computers in without a password (in qBittorrent: Tools, '
+    'Options, Web UI, "Bypass authentication for clients ..."), so NekoServer could not test the saved '
+    'password. The saved login stays saved. To let NekoServer test it, untick those boxes.'
 )
 
 
 def qbittorrent(client, entry):
-    """qBittorrent's Web UI login. Returns a note for the setup log, or None."""
+    """qBittorrent's Web UI login. Returns NOT_TRIED_LET_IN when the saved password could
+    not be tried, or None."""
     made = False
 
     def login(username, password):
-        reply = client.call('/api/v2/auth/login', 'POST', form={'username': username, 'password': password}, raw=True)
+        try:
+            reply = client.call(
+                '/api/v2/auth/login', 'POST', form={'username': username, 'password': password}, raw=True
+            )
+        except HTTPFailure as exc:
+            # 403: qBittorrent has blocked this PC for a while after too many wrong
+            # passwords (typed in the browser, which comes in from the same address). It
+            # tried no login, so the saved one keeps its state.
+            if exc.code == 403:
+                raise NotRunning(BLOCKED) from None
+            raise
         # qBittorrent 4 answers a good login with "Ok." and a cookie named SID;
         # qBittorrent 5 with an empty 204 and QBT_SID_<port>. A wrong login is
         # "Fails." (or 401). The session cookie is the proof.
@@ -381,7 +575,7 @@ def qbittorrent(client, entry):
                 'label=com.docker.compose.service=qbittorrent',
             ]
         ).split()
-        check(len(ids) == 1 and re.fullmatch(r'[a-f0-9]{12,64}', ids[0]))
+        check(len(ids) == 1 and re.fullmatch(CONTAINER_ID, ids[0]))
         logs = docker(['logs', '--tail', '200', ids[0]])
         matches = re.findall(r'temporary password is provided for this session:\s*(\S+)', logs)
         check(bool(matches))
@@ -420,7 +614,7 @@ def qbittorrent(client, entry):
     client.call('/api/v2/auth/logout', 'POST', form={}, raw=True)
     if let_in:
         check(not made)
-        return QBITTORRENT_LET_IN
+        return NOT_TRIED_LET_IN
     return None
 
 
@@ -434,15 +628,15 @@ def seerr_signed_in_as(client, result, entry):
 
 
 SEERR_PASSWORD_OFF = (
-    'not tried: password sign-in is switched off in Seerr (Settings, Users, "Enable Local Sign-In"), '
-    'so Seerr takes no password and the saved one could not be tried; the saved login is kept. Switch it '
-    'on again for NekoServer to check this login'
+    'login details not tested yet. Password sign-in is switched off in Seerr (Settings, Users, "Enable Local '
+    'Sign-In"), so Seerr takes no password and NekoServer could not test the saved one. The saved login stays '
+    'saved. To let NekoServer test it, switch that setting on again.'
 )
 
 
 def seerr(client, entry, jellyfin_entry):
-    """Seerr's first user, signed in with the saved email and password. Returns a note
-    for the setup log, or None."""
+    """Seerr's first user, signed in with the saved email and password. Returns
+    NOT_TRIED_PASSWORD_OFF when the saved password could not be tried, or None."""
     login_body = {'email': entry['username'], 'password': entry['password']}
     try:
         result = attempt(lambda: client.call('/api/v1/auth/local', 'POST', login_body))
@@ -454,11 +648,14 @@ def seerr(client, entry, jellyfin_entry):
         if exc.code != 500 or client.call(SEERR_PUBLIC).get('localLogin') is not False:
             raise
         check(not entry['allow_create'])
-        return SEERR_PASSWORD_OFF
+        return NOT_TRIED_PASSWORD_OFF
     if not result:
         allowed(entry)
-        check(client.call(SEERR_PUBLIC).get('initialized') is False)
-        check(jellyfin_entry and jellyfin_entry['state'] == 'verified')
+        # Seerr may be initialized already: its own first-run page, finished by hand, signs
+        # in with Jellyfin and leaves user 1 without a password. The checks below still
+        # prove user 1 has the saved email and no password before one is set.
+        if jellyfin_entry is None:  # Jellyfin slow or refused: Seerr's login is tried again after it
+            raise WaitsForLogin("Seerr's login waits until Jellyfin's administrator login is checked")
         sign_in = {
             'username': jellyfin_entry['username'],
             'password': jellyfin_entry['password'],
@@ -555,9 +752,9 @@ def two_factor_required_of(listed, groups):
 
 
 NEXTCLOUD_TWO_FACTOR = (
-    'verified: the administrator exists; two-factor sign-in is on, so Nextcloud does not accept '
-    'a plain password from NekoServer and the saved password could not be tried (an app '
-    'password from Nextcloud, Settings, Security, can be saved instead with account-setup.py c)'
+    'administrator found, password not tested yet. Two-factor sign-in is on, so Nextcloud takes only an app password '
+    'from a program like NekoServer, not the saved one. The saved login stays saved, and two-factor sign-in can '
+    'stay on.'
 )
 
 
@@ -565,12 +762,12 @@ def nextcloud(client, entry, config):
     """The administrator, from Nextcloud's own user list (occ), then the saved password
     over WebDAV. With two-factor sign-in on, Nextcloud refuses every plain password
     there (HTTP 401) and only takes an app password, so the occ check is the answer and
-    the step is not stuck for ever. Returns a note for the setup log, or None."""
+    the step is not stuck for ever. Returns NOT_TRIED_TWO_FACTOR when the saved password
+    could not be tried, or None."""
     status = client.call('/status.php')
     check(status.get('installed') is True and status.get('maintenance') is False and not status.get('needsDbUpgrade'))
     info = occ_json(nextcloud_occ(config, 'user:info', '--output=json', '--', entry['username']))
     check(isinstance(info, dict) and info.get('enabled') is True and 'admin' in info.get('groups', []))
-    basic = base64.b64encode((entry['username'] + ':' + entry['password']).encode()).decode()
     path = '/remote.php/dav/files/' + urllib.parse.quote(entry['username'], safe='') + '/'
     try:
         client.call(
@@ -578,18 +775,72 @@ def nextcloud(client, entry, config):
             'PROPFIND',
             b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
             raw=True,
-            headers={'Authorization': 'Basic ' + basic, 'Content-Type': 'application/xml', 'Depth': '0'},
+            headers={'Authorization': basic_sign_in(entry), 'Content-Type': 'application/xml', 'Depth': '0'},
         )
     except HTTPFailure as exc:
         if exc.code != 401 or not nextcloud_two_factor(config, entry['username'], info.get('groups', [])):
             raise
-        return NEXTCLOUD_TWO_FACTOR
+        return NOT_TRIED_TWO_FACTOR
     return None
 
 
 # Held back while an update is checked (maintenance.rs `quarantined`): published on a
 # port Docker picks, on this computer only, until the update is committed.
 QUARANTINED = ('immich', 'nextcloud')
+
+
+VPN = SHARED['compose']['vpn']
+
+
+def door(project, value):
+    """The container that publishes the app's page (`value`: `docker inspect` of the app's
+    own). qBittorrent behind the download VPN runs in the VPN container's network
+    ("container:<id>"), which publishes its page: that one, checked to be this project's
+    own VPN container, running."""
+    mode = str(value.get('HostConfig', {}).get('NetworkMode', ''))
+    if project != VPN['app'] or not mode.startswith('container:'):
+        return value
+    vpn = mode.split(':', 1)[1]
+    check(re.fullmatch(CONTAINER_ID, vpn))
+    found = json.loads(docker(['inspect', vpn]))
+    check(isinstance(found, list) and len(found) == 1)
+    if found[0].get('State', {}).get('Running') is not True:
+        # Restarting: qBittorrent cannot be reached now, which says nothing about its login.
+        raise NotRunning('qBittorrent cannot be reached: the download VPN it runs behind is not running')
+    labels = found[0].get('Config', {}).get('Labels', {})
+    check(
+        labels.get('com.docker.compose.project') == 'neko-' + project
+        and labels.get('com.docker.compose.service') == VPN['service']
+    )
+    return found[0]
+
+
+def running_containers(project, service):
+    """The ids of this service's running containers."""
+    return docker(
+        [
+            'ps',
+            '-q',
+            '--filter',
+            'label=com.docker.compose.project=neko-' + project,
+            '--filter',
+            'label=com.docker.compose.service=' + service,
+        ]
+    ).split()
+
+
+def given_port(value, port):
+    """The port Docker picked for a held-back container's page (`value`: its `docker
+    inspect`; `port`: the page's port inside it), checked to be on 127.0.0.1 only."""
+    given = (value.get('NetworkSettings', {}).get('Ports') or {}).get(str(port) + '/tcp')
+    check(
+        isinstance(given, list)
+        and len(given) == 1
+        and given[0].get('HostIp') == '127.0.0.1'
+        and re.fullmatch(r'[1-9]\d{3,4}', str(given[0].get('HostPort', '')))
+        and 1024 <= int(given[0]['HostPort']) <= 65535
+    )
+    return int(given[0]['HostPort'])
 
 
 def verify_project(config, app, quarantined=False):
@@ -605,28 +856,20 @@ def verify_project(config, app, quarantined=False):
     stopped = NotRunning(f'{store.CATALOG[project][0]} is not running: the step that starts it did not finish')
     if not manifest.is_file():
         raise stopped  # its step stopped before it was set up at all (Immich's release not found, say)
-    ids = docker(
-        [
-            'ps',
-            '-q',
-            '--filter',
-            'label=com.docker.compose.project=neko-' + project,
-            '--filter',
-            'label=com.docker.compose.service=' + service,
-        ]
-    ).split()
+    ids = running_containers(project, service)
     if not ids:
-        # Said as what it is: "identity check did not match" sent a beginner to sign in to
-        # an app that never started (then asked to finish it by hand, again and again).
+        # Said as what it is (the app never started), not as "identity check did not
+        # match", which would send a beginner to sign in to an app that is not there.
         raise stopped
-    check(len(ids) == 1 and re.fullmatch(r'[a-f0-9]{12,64}', ids[0]))
+    check(len(ids) == 1 and re.fullmatch(CONTAINER_ID, ids[0]))
     values = json.loads(docker(['inspect', ids[0]]))
     check(isinstance(values, list) and len(values) == 1)
     value = values[0]
+    if value.get('State', {}).get('Running') is not True:
+        raise stopped  # restarting: nothing can be asked of it now
     labels = value.get('Config', {}).get('Labels', {})
     check(
-        value.get('State', {}).get('Running') is True
-        and labels.get('com.docker.compose.project') == 'neko-' + project
+        labels.get('com.docker.compose.project') == 'neko-' + project
         and labels.get('com.docker.compose.service') == service
     )
     expected = (
@@ -635,7 +878,7 @@ def verify_project(config, app, quarantined=False):
         else root / {'nextcloud': 'appdata/nextcloud/html'}.get(project, 'appdata/' + project)
     )
     check(any(m.get('Type') == 'bind' and m.get('Source') == str(expected) for m in value.get('Mounts', [])))
-    bindings = value.get('HostConfig', {}).get('PortBindings', {})
+    bindings = door(project, value).get('HostConfig', {}).get('PortBindings', {})
     port = 80 if project == 'nextcloud' else store.APPS[project][1]
     ports = bindings.get(str(port) + '/tcp')
     check(isinstance(ports, list) and len(ports) == 1 and ports[0].get('HostIp') == '127.0.0.1')
@@ -643,15 +886,7 @@ def verify_project(config, app, quarantined=False):
         return store.APPS[project][1]
     # Held back: asked for any port ("0" or none), and the one Docker gave it.
     check(quarantined and project in QUARANTINED and ports[0].get('HostPort') in ('0', '', None))
-    given = (value.get('NetworkSettings', {}).get('Ports') or {}).get(str(port) + '/tcp')
-    check(
-        isinstance(given, list)
-        and len(given) == 1
-        and given[0].get('HostIp') == '127.0.0.1'
-        and re.fullmatch(r'[1-9]\d{3,4}', str(given[0].get('HostPort', '')))
-        and 1024 <= int(given[0]['HostPort']) <= 65535
-    )
-    return int(given[0]['HostPort'])
+    return given_port(value, port)
 
 
 def signs_in(config, app, client_factory=Client, seconds=60):
@@ -672,54 +907,87 @@ def signs_in(config, app, client_factory=Client, seconds=60):
     try:
         wait(app, client, seconds)
         if app in ARR:
-            arr(client, entry, config, app)
+            note = arr(client, entry, config, app)
+        elif app == 'bazarr':
+            note = bazarr(client, entry, config)
         elif app == 'seerr':
-            # Password sign-in switched off in Seerr: the saved one was not tried.
-            if seerr(client, entry, None) == SEERR_PASSWORD_OFF:
-                return None
+            note = seerr(client, entry, None)
         elif app == 'nextcloud':
-            # Two-factor sign-in on: Nextcloud refuses a plain password, so the saved one
-            # was not tried. That is "not known", never "signed in".
-            if nextcloud(client, entry, config) == NEXTCLOUD_TWO_FACTOR:
-                return None
+            note = nextcloud(client, entry, config)
         else:
-            # Let in without a password (qBittorrent): the saved one was not tried.
-            if {'jellyfin': jellyfin, 'immich': immich, 'navidrome': navidrome, 'qbittorrent': qbittorrent}[app](
+            note = {'jellyfin': jellyfin, 'immich': immich, 'navidrome': navidrome, 'qbittorrent': qbittorrent}[app](
                 client, entry
-            ) == QBITTORRENT_LET_IN:
-                return None
-        return True
+            )
+        # The saved password not tried (let in without one, password sign-in off,
+        # two-factor on): that is "not known", never "signed in".
+        return None if note in NOT_TRIED else True
     finally:
         client.close()
 
 
-def what_to_do(config, app, entry, answered=True):
+def what_to_do(app, entry, answered=True):
     """What to do about an app that did not take its saved login, in plain words. An app
     that did not answer at all (`answered` false) has not refused anything: it is tried
     again, never re-typed."""
     name = store.APPS[app][0]
     if not answered:
-        return f'Run  sudo bash install.sh  again once {name} answers: setup then tries its saved login again.'
-    try:
-        own_account = not entry.get('allow_create') or not store.fresh(config, app)
-    except (RuntimeError, OSError):
-        own_account = True
-    if own_account:
-        return (
-            f'{name} has an account of its own: run  sudo bash install.sh  again, choose c when it asks about '
-            f'{name}, and type the login {name} has now (the list of app passwords in a backup has it: '
-            'sudo bash install.sh --recover, "The list of app passwords").'
-        )
-    return f'Run  sudo bash install.sh  again: setup tries {name} again once it answers.'
+        return filled(ONCE_IT_ANSWERS, app=name)
+    if store.listed_login(app, entry):
+        return filled(IN_RESTORED_LIST, app=name)
+    if store.restored(entry):
+        return filled(OLD_LOGIN, app=name)
+    if not entry.get('allow_create'):
+        return filled(OWN_ACCOUNT, app=name)
+    # Setup was to make the account. Files in the app's folder do not show it has one:
+    # every app writes its own files as soon as it starts once.
+    return filled(MAKE_IT_AGAIN, app=name)
+
+
+# What to do about a saved login an app did not take (what_to_do).
+ONCE_IT_ANSWERS = 'Run  sudo bash install.sh  again once {app} answers: setup then tries its saved login again.'
+# One the list of app passwords restored from a backup has a login for (account_store.listed_login).
+IN_RESTORED_LIST = (
+    'The list of app passwords you restored has a login for {app}, so you do not need to type it: choose c when '
+    'setup asks about {app}, now or when you run  sudo bash install.sh  again. Setup then uses the login from that '
+    'list.'
+)
+# One setup brought back from its backup (account_store.mark_restored).
+OLD_LOGIN = (
+    'It needs the login it had before: run  sudo bash install.sh  again, choose c when it asks about {app}, and type '
+    'that login. The list of app passwords in a backup has it: sudo bash install.sh --recover, "The list of app '
+    'passwords".'
+)
+CAME_BACK = (
+    'setup brought it back from its backup with the accounts it had then, and could not sign in with the saved login. '
+    'Setup changed nothing in those accounts'
+)
+OWN_ACCOUNT = (
+    '{app} has an account of its own: run  sudo bash install.sh  again, choose c when it asks about {app}, and '
+    'type the login {app} has now (the list of app passwords in a backup has it: sudo bash install.sh --recover, '
+    '"The list of app passwords").'
+)
+MAKE_IT_AGAIN = (
+    'Run  sudo bash install.sh  again and press Enter when it asks about {app}: setup tries to create its account '
+    'again. Choose c instead only if {app} already had an account (its settings were kept from before) or you '
+    'created one yourself in its page, and type that login.'
+)
 
 
 ODD_ANSWER = 'the app answered in a form setup does not know'
 # No reply at all (0: nothing came in time, or the connection was refused), or the reply
 # of something in front of an app that is not ready (502, 503).
 NO_ANSWER = (0, 502, 503)
+# The app's own error. While its health page gives it, the app is not ready yet (wait).
+# Once that page answers, a 500 in the step is tried again (the app may only be busy for a
+# moment); a 500 on every try is an app that is broken, not a login that is wrong.
+SERVER_ERROR = 500
 STOPPED_ANSWERING = (
-    'it stopped answering part-way through (it may be starting again, or this PC or its drive is very busy); '
-    'nothing was changed'
+    'it stopped answering half way through (it may be starting again, or this server or its drive is very busy). '
+    'Setup changed nothing'
+)
+SERVER_ERROR_SAID = (
+    'it is running, but answers with a server error (HTTP 500) on every try. Setup changed nothing. The app '
+    'itself may be broken (an update that could not update its database, say): its own log says why'
 )
 
 
@@ -735,59 +1003,192 @@ def running(config, app):
     return True
 
 
-def provision(config, apps, output=print, client_factory=Client):
+def provision(config, apps, output=print, client_factory=Client, failures=None):
+    """The apps whose login is still not verified. `failures`, when given, gets each
+    checked app's error by name (finish_pending reads it)."""
     pending = []
     for app in apps:
         entry = store.get(config, app)
         if not entry:
             pending.append(app)
             continue
-        output(store.APPS[app][0] + ': checking account setup')
-        client = client_factory('navidrome' if app == 'navidrome_listener' else app)
-        opened = []  # other clients the step opens, closed with this one
-        try:
-            verify_project(config, app)
-            wait(
-                'navidrome' if app == 'navidrome_listener' else app,
-                client,
-                config.get('accounts', {}).get('wait_seconds', 180),
-            )
-            store.update(config, app, state='started')
-            note = account_step(config, app, client, entry, client_factory, opened)
-            store.update(config, app, state='verified', allow_create=False)
-            output(store.APPS[app][0] + ': ' + (note or 'verified'))
-        except (
-            RuntimeError,
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-            AttributeError,
-            subprocess.SubprocessError,
-        ) as exc:
-            not_verified(config, app, entry, exc, output, pending)
-        finally:
-            client.close()
-            for other in opened:
-                other.close()
+        output(filled(CHECKING, app=store.APPS[app][0]))
+        exc = check_with_tries(config, app, entry, output, client_factory, pending)
+        if exc is not None and failures is not None:
+            failures[app] = exc
     return pending
 
 
-def account_step(config, app, client, entry, client_factory, opened):
-    """The app's own account step, with its client: what it says when it went well
-    (None: "verified"). A client it opens besides is added to `opened`."""
-    if app in ARR:
-        arr(client, entry, config, app)
+# The setup log's lines while an app's login is checked (provision, check_with_tries).
+CHECKING = '{app}: checking its login'
+SERVER_ERROR_AGAIN = '{app}: it answered with a server error. Waiting for it, then trying again.'
+BUSY_AGAIN = '{app}: the app is busy. Setup waits {seconds} seconds, then tries again.'
+STOPPED_AGAIN = '{app}: it stopped answering half way through. Waiting for it, then trying again.'
+
+
+def check_with_tries(config, app, entry, output, client_factory, pending):
+    """One app's account step, tried up to TRIES times; one that still fails is added to
+    `pending` and said (not_verified), and its error is returned (None once verified)."""
+    server_errors = 0
+    for attempt in range(1, TRIES + 1):
+        exc = one_check(config, app, entry, output, client_factory, restarting=attempt > 1)
+        if exc is None:
+            return
+        server_errors += server_error(exc)
+        if attempt < TRIES and worth_another_try(app, exc, output):
+            continue
+        not_verified(config, app, entry, exc, output, pending, broken=server_errors == TRIES)
+        return exc
+
+
+def worth_another_try(app, exc, output):
+    """Whether an app's step that failed with `exc` is tried once more, which is said. An app
+    that asked for a pause (busy) gets it here first."""
+    name = store.APPS[app][0]
+    if busy(exc):
+        seconds = busy_wait(exc)
+        output(filled(BUSY_AGAIN, app=name, seconds=seconds))
+        time.sleep(seconds)
+        return True
+    if not (stopped_answering(exc) or server_error(exc)):
+        return False
+    # The app answered, then stopped part-way (it restarted: an upgrade or a plugin's
+    # settings can restart it) or gave its own error (it may only be busy). The step
+    # changed nothing, so it is waited for and tried once more.
+    output(filled(SERVER_ERROR_AGAIN if server_error(exc) else STOPPED_AGAIN, app=name))
+    return True
+
+
+# How many times one app's step is tried when the app stops answering part-way through,
+# answers it with its own server error, or is busy. (Navidrome counts the sign-ins of the
+# 20 seconds before too, so one pause may not be enough; two always are.)
+TRIES = 3
+
+# "Too many requests": the app limits how often it is asked, whoever asks. Navidrome takes
+# 5 sign-ins in 20 seconds from one address, and checking its two logins takes 3.
+TOO_MANY_REQUESTS = 429
+# The pause in seconds when the app names none (Navidrome's window), and the longest one.
+BUSY_WAIT = 20
+LONGEST_BUSY_WAIT = 60
+
+
+def busy(exc):
+    """The app took no more requests for now: it did not look at the login."""
+    return isinstance(exc, HTTPFailure) and exc.code == TOO_MANY_REQUESTS
+
+
+def busy_wait(exc):
+    """The seconds a busy app asked to wait (Retry-After, when it is a number), within
+    LONGEST_BUSY_WAIT; else BUSY_WAIT."""
+    asked = str(exc.retry_after or '').strip()
+    if not re.fullmatch(r'\d{1,9}', asked, re.ASCII):
+        return BUSY_WAIT
+    return min(max(int(asked), 1), LONGEST_BUSY_WAIT)
+
+
+def stopped_answering(exc):
+    """The app gave no answer, or its "not ready" (502, 503), in the middle of its step."""
+    return isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
+
+
+def server_error(exc):
+    """The app, its health page answering, gave its own error (500) in the middle of its step."""
+    return isinstance(exc, HTTPFailure) and exc.code == SERVER_ERROR and not isinstance(exc, NotAnswering)
+
+
+# How often a restarting app's container is looked for again.
+RESTART_LOOK = 3
+
+
+def running_again(config, app, seconds):
+    """For a try after the app stopped answering part-way (it restarts): Docker can say for
+    a moment that its container is not running. Waits, at most `seconds`, until
+    verify_project finds it again; still not running then, its NotRunning is raised."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return verify_project(config, app)
+        except NotRunning:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(RESTART_LOOK)
+
+
+def one_check(config, app, entry, output, client_factory, restarting=False):
+    """One try of an app's account step: None when it is verified, else what went wrong.
+    `restarting`: a try after the app stopped answering part-way, or gave a server error,
+    so a container not running is waited for (running_again); on a first try it is said at
+    once."""
+    client = client_factory('navidrome' if app == 'navidrome_listener' else app)
+    opened = []  # other clients the step opens, closed with this one
+    seconds = config.get('accounts', {}).get('wait_seconds', 180)
+    try:
+        if restarting:
+            running_again(config, app, seconds)
+        else:
+            verify_project(config, app)
+        wait('navidrome' if app == 'navidrome_listener' else app, client, seconds)
+        # A login still being made is marked as started; a verified one keeps its state
+        # while it is checked, so a check cut off part-way never unverifies it.
+        if entry['state'] != 'verified':
+            store.update(config, app, state='started')
+        note = account_step(config, app, client, entry, client_factory, opened)
+        store.update(config, app, state='verified', allow_create=False)
+        if store.restored(entry):
+            store.update(config, app, restored=False)
+        output(filled('{app}: {note}', app=store.APPS[app][0], note=note_words(app, note)))
         return None
+    except (
+        RuntimeError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.SubprocessError,
+    ) as exc:
+        return exc
+    finally:
+        client.close()
+        for other in opened:
+            other.close()
+
+
+def note_words(app, note):
+    """What the setup log says after an app's name once its check went well: LOGIN_VERIFIED,
+    or why its saved password could not be tried (`note`, a NOT_TRIED code)."""
+    if note == NOT_TRIED_LET_IN:
+        return {'qbittorrent': QBITTORRENT_LET_IN, 'bazarr': BAZARR_LET_IN}.get(app, ARR_LET_IN)
+    return {NOT_TRIED_PASSWORD_OFF: SEERR_PASSWORD_OFF, NOT_TRIED_TWO_FACTOR: NEXTCLOUD_TWO_FACTOR}.get(
+        note, LOGIN_VERIFIED
+    )
+
+
+LOGIN_VERIFIED = 'login details verified'
+
+
+def account_step(config, app, client, entry, client_factory, opened):
+    """The app's own account step, with its client: a NOT_TRIED code when it went well
+    but its saved password could not be tried, else None ("verified"). A client it opens besides is added to `opened`."""
+    if app in ARR:
+        return arr(client, entry, config, app)
+    if app == 'bazarr':
+        return bazarr(client, entry, config)
     if app == 'navidrome_listener':
         admin = store.get(config, 'navidrome', verified=True)
-        check(admin is not None)
+        if admin is None:  # Navidrome slow or refused: the listener's login is tried again after it
+            raise WaitsForLogin("the music listener's login waits until Navidrome's administrator login is checked")
         extra = client_factory('navidrome')
         opened.append(extra)
         listener(client, entry, extra, admin)
         import music_client
 
-        music_client.save(config, music_client.credential(entry['username'], entry['password']))
+        try:
+            music_client.save(config, music_client.credential(entry['username'], entry['password']))
+        except RuntimeError as exc:
+            # Navidrome has just taken this login (listener): a slow or busy answer to the
+            # music check refused nothing, so it is said and tried again as no answer.
+            raise HTTPFailure(0) from exc
         return None
     if app == 'seerr':
         return seerr(client, entry, store.get(config, 'jellyfin', verified=True))
@@ -797,41 +1198,81 @@ def account_step(config, app, client, entry, client_factory, opened):
     return steps[app](client, entry)
 
 
-def not_verified(config, app, entry, exc, output, pending):
-    """An account step that failed with `exc`: marked to be set up again, added to
-    `pending`, and said with its reason and what to do."""
-    if not isinstance(exc, NotRunning):
-        # (An app that never ran refused nothing: marked so, the next run asked
-        # "couldn't sign in ... with the saved credentials" of each of them.)
-        store.update(config, app, state='needs_setup')
+def answered(exc):
+    """Whether the app answered before `exc`: False when it never ran, gave no answer in
+    time, gave its own server error, was too busy to look, or Docker itself failed or was
+    too slow. Only an answered failure says anything about the login."""
+    return not (
+        stopped_answering(exc)
+        or busy(exc)
+        or server_error(exc)
+        or isinstance(exc, (NotAnswering, NotRunning, OSError, subprocess.SubprocessError))
+    )
+
+
+def not_verified(config, app, entry, exc, output, pending, broken=False):
+    """An account step that failed with `exc`: added to `pending`, and said with its
+    reason and what to do. `broken`: the app gave its own server error (500) on every try;
+    a 500 after tries that got no answer is an app still starting, said as that."""
+    silent = stopped_answering(exc) or server_error(exc)
+    login_refused = answered(exc)
+    # Only a login the app answered and refused needs setting up again. An app that never
+    # ran, or did not answer in time, refused nothing: its login keeps the state it had, so
+    # a slow PC never turns a good login into one the next run asks to be typed again.
+    store.update(config, app, state='needs_setup' if login_refused else entry['state'])
     pending.append(app)
     # The reason, never the password: the checks' own messages name no values.
     # (A reply of another shape, a list where a record was expected, reaches here
     # as AttributeError: said in words.)
     reason = ODD_ANSWER if isinstance(exc, AttributeError) else str(exc) or type(exc).__name__
-    # An app that stopped answering part-way through its step (no reply in time, or its
+    # An app that stopped answering half way through its step (no reply in time, or its
     # own "not ready" while it restarts) refused nothing either: said as that, and tried
-    # again, never "has an account of its own" (1.1.0: seen on a slow drive, where every
-    # app's step timed out and each was told to re-type a login that was right).
-    silent = isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
+    # again, never "has an account of its own": on a slow drive every app's step can time
+    # out, and the person must not be told to re-type a login that is right.
     if silent:
         # (The answer's number stays in the line, for whoever reads the log.)
-        reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
-    advice = what_to_do(config, app, entry, answered=not (silent or isinstance(exc, (NotAnswering, NotRunning))))
+        reason = filled(STOPPED_WITH_CODE, code=exc.code) if exc.code else STOPPED_ANSWERING
+    if store.restored(entry) and login_refused:
+        reason = CAME_BACK
+    advice = what_to_do(app, entry, answered=login_refused)
+    if broken:
+        reason = SERVER_ERROR_SAID
+        advice = 'Run  sudo bash install.sh  again once the app works in its own page.'
+    if busy(exc):
+        reason, advice = BUSY_SAID
+    if isinstance(exc, WaitsForLogin):
+        admin = store.APPS[WAITS_FOR[app]][0]
+        advice = filled(ADMIN_FIRST, admin=admin)
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST
-    output(f'{store.APPS[app][0]}: not verified ({reason}); the saved login is kept. {advice}')
+    output(filled(NOT_VERIFIED, app=store.APPS[app][0], reason=without_stop(reason), advice=advice))
 
 
-# T1-R10: after a new HDD, Immich restarts over and over until its photos are back, so
+STOPPED_WITH_CODE = (
+    'it stopped answering half way through (HTTP {code}: it may be starting again, or this server or its drive is very '
+    'busy). Setup changed nothing'
+)
+# An app still busy after every pause: the reason, and what to do.
+BUSY_SAID = (
+    'the app is busy. It got too many sign-ins in a short time (HTTP 429), so it did not check this login',
+    'You do not need to type it again. Run  sudo bash install.sh  again in a few minutes: setup then tries it again.',
+)
+ADMIN_FIRST = 'Do what the line of {admin} says first: once that login is right, this one is tried again with it.'
+# An app whose login check failed (not_verified): the reason, then what to do.
+NOT_VERIFIED = '{app}: login details not verified: {reason}. The saved login stays saved. {advice}'
+
+
+# After a new HDD, Immich restarts over and over until its photos are back, so
 # waiting for it never helps.
 PHOTOS_FIRST = (
-    'Immich cannot start yet: its photos are not on this drive (a new or emptied HDD), and it restarts '
+    'Immich cannot start yet: its photos are not on this drive (a new or emptied drive), and it restarts '
     'over and over until they are back',
     'Restore the photos first: sudo bash install.sh --recover, "Restore something from a backup", '
     '"Photos and videos (Immich)", and copy them back as it says. Immich starts once you run  '
     'sudo bash install.sh  again after that.',
 )
+# The same as whole sentences, for the accounts step's own reason (modules/accounts.py).
+PHOTOS_FIRST_SAID = '. '.join(PHOTOS_FIRST)
 
 
 def immich_waits_for_its_photos(config):

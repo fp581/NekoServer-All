@@ -1,13 +1,13 @@
 """Install combined weekly photo preservation, retiring old frequent archive timers."""
 
 import native_runtime
-import os, subprocess
-from neko_common import RESUME_TIMEOUT, VERSION, SYSTEMD_UNITS
+import subprocess
+from neko_common import PHOTO_SCHEDULE_DEFAULT, RESUME_TIMEOUT, SYSTEMD_UNITS, not_ours
 from pathlib import Path
 from neko_common import safe_path, relative_path, atomic_write, host_timezone, forget_last_run, immich_wanted, job_times
 
 DEPENDENCIES = ['photos']
-DESCRIPTION = 'Weekly additive archival of SSD Immich originals and database backup'
+DESCRIPTION = 'Copy your photos and the Immich database to the media drive every week'
 
 
 def command_line(binary, guard, data, media, age, archive, keep):
@@ -67,8 +67,9 @@ def calendars(cfg, schedule, interval):
 
 def service_text(name, cmd, data, media, binary, guard):
     """A job's unit. The one that makes the database copy pauses Immich: whenever it ends
-    (finished, failed, stopped or cut off), its ExecStopPost starts Immich again."""
-    text = f'[Unit]\nDescription={name}\nRequiresMountsFor={data} {media}\n[Service]\nType=oneshot\nExecStart={cmd}\n'
+    (finished, failed, stopped or cut off), its ExecStopPost starts Immich again. A run
+    caught up at boot waits for Docker, which pausing Immich needs."""
+    text = f'[Unit]\nDescription={name}\nRequiresMountsFor={data} {media}\nAfter=docker.service\nWants=docker.service\n[Service]\nType=oneshot\nExecStart={cmd}\n'
     if cmd.endswith(DB_BACKUP):
         text += f'ExecStopPost={resume_command(binary, guard)}\nTimeoutStopSec={RESUME_TIMEOUT}\n'
     return text
@@ -78,7 +79,7 @@ def install_resume(binary, guard, data):
     resume = SYSTEMD_UNITS / (RESUME + SERVICE)
     text = resume_unit(binary, guard, data)
     if resume.exists() and f'Description={RESUME}' not in resume.read_text():
-        raise RuntimeError(f'Unmanaged existing unit: {resume}')
+        raise RuntimeError(not_ours(resume))
     safe_path(resume)
     atomic_write(resume, text, 0o644)
 
@@ -112,8 +113,9 @@ def switch_off(ctx, units=None, run=subprocess.run):
 
     removed = remove([Path(units or SYSTEMD_UNITS) / name for name in UNITS], run, ctx.log)
     ctx.log(
-        'Photo backup to the HDD: Immich is switched off, so there is nothing to keep'
-        + ('; its schedules were removed' if removed else '')
+        'Photo copy to the media drive: off now, because Immich is switched off. The copies made so far stay.'
+        if removed
+        else 'Photo copy to the media drive: off, because Immich is switched off.'
     )
 
 
@@ -123,7 +125,10 @@ def archive_timing(opts):
     interval = opts.get('archive_interval_minutes', 360)
     age = opts.get('archive_min_age_seconds', 600)
     if not isinstance(interval, int) or interval < 15 or not isinstance(age, int) or age < 60:
-        raise RuntimeError('Invalid archive interval/age')
+        raise RuntimeError(
+            '"archive_interval_minutes" (15 or more) and "archive_min_age_seconds" (60 or more) under "photos" in '
+            'my-config.json must be whole numbers. Setup stops until they are fixed.'
+        )
     return interval, age
 
 
@@ -134,18 +139,26 @@ def write_managed_unit(name, target, content):
         previous = target.read_text()
         # Require this unit's exact managed description before updating it.
         if f'Description={name}' not in previous:
-            raise RuntimeError(f'Unmanaged existing unit: {target}')
+            raise RuntimeError(not_ours(target))
     safe_path(target)
     forget_last_run(target)  # a timer created again must not run every missed night at once
     atomic_write(target, content, 0o644)
 
 
+# What the step says once the photo backup to the media drive is on, by its schedule.
+PRESERVATION_ON = {
+    'weekly': 'Photo copy to the media drive is on: every week, a copy of the photo originals and of their database.',
+    'periodic': (
+        'Photo copy to the media drive is on: a regular archive of the photo originals, and a copy of their '
+        'database every night.'
+    ),
+}
+
+
 def run(ctx):
     if not ctx.apply:
-        ctx.log('Photo preservation: apply installs the configured weekly originals/database timer')
+        ctx.log('This run only looked: the photo copy was not changed.')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     cfg = ctx.config
     data = Path(cfg['data_mount'])
     media = Path(cfg['media_mount'])
@@ -153,18 +166,22 @@ def run(ctx):
     if not immich_wanted(cfg):
         return switch_off(ctx)
     require_mounts(data, media)
-    runtime = data / 'installer' / 'runtime' / ('v' + VERSION)
     interval, age = archive_timing(opts)
     archive = relative_path(opts.get('archive_dir', 'photos/archive'))
-    binary = native_runtime.deploy(Path(__file__).resolve().parents[1], cfg, runtime)
+    binary = native_runtime.deploy_on_ssd(cfg)
     keep = opts.get('database_keep', 4)
     if type(keep) is not int or not 0 <= keep <= 520:
-        raise RuntimeError('photos.database_keep must be a whole number from 0 to 520')
+        raise RuntimeError(
+            '"database_keep" under "photos" in my-config.json must be a whole number from 0 to 520. Setup stops until '
+            'it is fixed.'
+        )
     guard = native_runtime.backup_guard(cfg)
     base = command_line(binary, guard, data, media, age, archive, keep)
-    schedule = opts.get('backup_schedule', 'legacy')
+    schedule = opts.get('backup_schedule', PHOTO_SCHEDULE_DEFAULT)
     if schedule not in ('legacy', 'weekly'):
-        raise RuntimeError('Invalid photo backup schedule')
+        raise RuntimeError(
+            '"backup_schedule" under "photos" in my-config.json must be "weekly" or "legacy". Setup stops until it is fixed.'
+        )
     if schedule == 'weekly':
         from modules._schedules import retire
 
@@ -192,12 +209,4 @@ def run(ctx):
         subprocess.run(
             ['systemctl', 'enable', '--now', name + TIMER], check=True, capture_output=True, text=True, timeout=120
         )
-    ctx.log(
-        'Enabled '
-        + (
-            'weekly combined photo originals/database backup'
-            if schedule == 'weekly'
-            else 'periodic archive and nightly SQL'
-        )
-        + '; no deletions'
-    )
+    ctx.log(PRESERVATION_ON['weekly' if schedule == 'weekly' else 'periodic'])

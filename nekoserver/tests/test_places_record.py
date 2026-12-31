@@ -1,10 +1,10 @@
-"""T1-17 (1.0.1 drill 7): after a move from the Drives page, a lost SSD, and setup run as
-RECOVERY.md says, setup stopped at Drives: the my-config.json it was started with (where the
-person unpacked a release) still said every kind was on the media drive. The jobs wrote the
-new places only into the settings files they knew. Now the places a Drives job set are
-recorded on the OS disk at the commit point, and every tool that reads settings takes them
-from there when its file differs, brings the file up to date and says so in one line."""
+"""The places a Drives job sets are recorded on the OS disk at the commit point, and every
+tool that reads settings takes them from there when its file differs, brings the file up
+to date and says so in one line. This matters after a move from the Drives page and a lost
+SSD: setup run as RECOVERY.md says starts from a my-config.json (where the person unpacked
+a release) that still has every kind of files on the media drive."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import io
 import json
 import sys
@@ -78,9 +78,8 @@ class RecordTests(Folder):
         self.assertEqual(json.loads(settings.read_text())['locations'], {'photos': 'd3'})
 
     def test_a_folder_connected_on_the_dashboard_outlives_a_settings_file_without_it(self):
-        """1.1.0, seen on a real server: a folder made on an Extra drive for new films was in
-        the settings files alone. Setup run from a settings file that lacked it disconnected
-        it without a word."""
+        """A folder made on an Extra drive for new films stays connected when setup runs from
+        a settings file that lacks it."""
         made = {'path': '/mnt/nekoserver-drives/d3/media/movies', 'holds': 'movies', 'use': 'in_place',
                 'new_files': True, 'made': 'd3', 'slot': 'movies'}  # fmt: skip
         on_the_server = server()
@@ -98,8 +97,8 @@ class RecordTests(Folder):
         same_places = server()
         new, line = neko_common.current_places(same_places, self.record)
         self.assertEqual(neko_common.folders_of(new), {'movies': [made]})
-        self.assertIn('folders of films, shows and music were changed on the dashboard', line)
-        self.assertIn('1 of yours connected', line)
+        self.assertIn('Your media folders were changed on the dashboard', line)
+        self.assertIn('1 folder of yours is connected', line)
         # Agreeing settings change nothing and say nothing.
         self.assertEqual(neko_common.current_places(on_the_server, self.record), (on_the_server, None))
         # A folder taken away on the dashboard stays away: a file that still names it loses it.
@@ -108,7 +107,7 @@ class RecordTests(Folder):
         new, line = neko_common.current_places(on_the_server, self.record)
         self.assertEqual(neko_common.folders_of(new), {})
         self.assertNotIn('extra', new['placement']['movies'])
-        self.assertIn('0 of yours connected', line)
+        self.assertIn('0 folders of yours are connected', line)
 
     def test_a_record_from_before_names_no_folders_and_the_settings_own_are_kept(self):
         made = {'path': '/mnt/nas/films', 'holds': 'movies', 'use': 'in_place', 'slot': 'movies'}
@@ -130,7 +129,7 @@ class RecordTests(Folder):
         self.assertEqual(config['locations'], moved())
         self.assertEqual(config['storage']['data_ssd'], NEW_SSD)
         self.assertEqual(config['storage']['d3'], D3)
-        self.assertIn("This server's data was moved from the dashboard; using its current places", line)
+        self.assertIn("Your files were moved on the dashboard, so NekoServer uses them where they are now", line)
         self.assertIn('photos on Extra drive d3', line)
 
     def test_a_released_drive_goes_and_places_back_on_the_media_drive_go(self):
@@ -162,7 +161,7 @@ class RecordTests(Folder):
         config, said = json.loads(path.read_text()), []
         self.assertTrue(neko_common.take_places(config, [path], out=said.append))
         self.assertEqual(len(said), 1)
-        self.assertTrue(said[0].endswith(f'(from {self.record}). {path} brought up to date.'), said[0])
+        self.assertTrue(said[0].endswith(f'(Noted in {self.record}.) NekoServer wrote them into {path} too.'), said[0])
         saved = json.loads(path.read_text())
         self.assertEqual(saved['locations'], moved())
         self.assertEqual(saved['storage']['data_ssd'], NEW_SSD)
@@ -184,7 +183,7 @@ class ToolTests(Folder):
             config = installer.settings_for_run(self.path, apply=True)
         self.assertEqual((config)['locations'], moved())
         self.assertEqual(places_in(self.path), moved())
-        self.assertIn('moved from the dashboard', out.getvalue())
+        self.assertIn('moved on the dashboard', out.getvalue())
 
     def test_setup_without_apply_changes_no_file(self):
         import installer
@@ -193,7 +192,7 @@ class ToolTests(Folder):
             config = installer.settings_for_run(self.path, apply=False)
         self.assertEqual(config['locations'], moved())
         self.assertNotIn('locations', json.loads(self.path.read_text()))
-        self.assertIn('moved from the dashboard', out.getvalue())
+        self.assertIn('moved on the dashboard', out.getvalue())
         self.assertNotIn('brought up to date', out.getvalue())  # nothing was written
 
     def test_a_file_that_can_not_be_written_is_said_in_the_same_line(self):
@@ -202,7 +201,9 @@ class ToolTests(Folder):
         with mock.patch.object(neko_common, 'atomic_json', side_effect=OSError('read-only')):
             neko_common.take_places(config, [self.path], out=said.append)
         self.assertEqual(len(said), 1)
-        self.assertIn(f'{self.path} could not be (read-only): the places above are used anyway.', said[0])
+        self.assertIn(
+            f'{self.path} could not be brought up to date, but NekoServer uses the places above all the same.', said[0]
+        )
 
     def test_setup_keeps_the_record_in_step_and_makes_none(self):
         import installer
@@ -232,7 +233,7 @@ class ToolTests(Folder):
         config = recovery_wizard.settings(str(self.path), said.append)
         self.assertEqual((config)['locations'], moved())
         self.assertEqual(places_in(self.path), moved())
-        self.assertTrue(any('moved from the dashboard' in line for line in said))
+        self.assertTrue(any('moved on the dashboard' in line for line in said))
 
     def test_migrate(self):
         import migrate
@@ -263,7 +264,7 @@ class ToolTests(Folder):
         self.assertEqual(places_in(self.path), moved())
 
     def test_t1_17_setup_on_a_new_ssd_keeps_the_backups_bind(self):
-        """Drill 7: the bind of the backups onto d3 is one setup wants again, so its Drives
+        """The bind of the backups onto d3 is one setup wants again, so its Drives
         step does not stop at "holds the settings of an app that is installed on another
         drive"."""
         import installer
@@ -275,7 +276,7 @@ class ToolTests(Folder):
 
 
 # Each place in the code that writes "locations" or a drive under "storage", and why the
-# record stays right with it (T5 on bc4efb8): current_places replaces the file's Extra
+# record stays right with it: current_places replaces the file's Extra
 # drives and places as a whole, so a writer that skips the record is undone by the next run.
 WRITERS = {
     ('acceptance_summary.py', "out['locations'] = moved"): 'a report, not the settings',
@@ -332,10 +333,9 @@ D4 = {'uuid': 'd4-uuid', 'fstype': 'ext4', 'added': True}
 
 
 class DrivesTests(Folder):
-    """T1-20 (drill 5): the upgrade's setup took a my-config.json without d4 and dropped d4
-    from the settings; its mount stayed, and "Move to d4" was refused ("d4" is not a drive
-    under "storage"). The record holds the Extra drives too, and no tool drops one from it
-    because a file lacks it."""
+    """The record holds the Extra drives too, and no tool drops one from it because a file
+    lacks it: an upgrade's setup run from a my-config.json without d4 keeps d4, so "Move to
+    d4" still works."""
 
     def setUp(self):
         super().setUp()
@@ -359,7 +359,7 @@ class DrivesTests(Folder):
         self.assertIn('d4', out.getvalue())
 
     def test_a_drive_setup_gives_up_leaves_the_record(self):
-        """Review of 9e390ba: setup's own "Is this drive permanently unavailable?" -> yes
+        """Setup's own "Is this drive permanently unavailable?" -> yes
         takes the drive out; the record must not bring it back at the next run."""
         import copy
 

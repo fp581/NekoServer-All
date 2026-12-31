@@ -6,6 +6,7 @@ worked out with the few rules of Prowlarr's Cardigann engine it uses (flat "if .
 ... end", "or", plain variables; the "split" and "regexp" filters; a magnet link made
 from the info hash of a public definition), so a mistake in the templates shows here."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import importlib.util
 import os
@@ -71,9 +72,9 @@ def render(template, variables):
 
 
 def query(imdb=None, season=None, ep=None, keywords='', categories=()):
-    """The variables Prowlarr gives a search, and the categories it asks for. `.Query.Q` is
-    what was typed; `.Query.Keywords` adds a TV search's episode ("S02E05", "S02"), so it
-    is set for every search with a season (seen with Prowlarr 2.7.0)."""
+    """The variables Prowlarr gives a search, and the categories it asks for. `.Query.Q` is what
+    was typed; `.Query.Keywords` adds a TV search's episode ("S02E05", "S02"), so it is set for
+    every search with a season."""
     episode = (f'S{int(season):02d}' + (f'E{int(ep):02d}' if ep else '')) if season else ''
     said = f'{keywords} {episode}'.strip()
     variables = {
@@ -91,11 +92,11 @@ def query(imdb=None, season=None, ep=None, keywords='', categories=()):
 
 
 def asked(definition, variables, categories):
-    """The one address Prowlarr asks for a search: the first path whose categories the
-    search asks for (every path, when it asks for none). The paths of a search share one
-    paging loop that stops at the first page that is not full, and Torrentio's answer never
-    fills one, so the later paths are never asked (Prowlarr 2.7.0, HttpIndexerBase); its
-    test when the indexer is added asks only the first request too."""
+    """The one address Prowlarr asks for a search: the first path whose categories the search asks
+    for (every path, when it asks for none). The paths of a search share one paging loop that
+    stops at the first page that is not full, and Torrentio's answer never fills one, so the
+    later paths are never asked (Prowlarr's HttpIndexerBase); its test when the indexer is added
+    asks only the first request too."""
     names = {m['id']: m['cat'] for m in definition['caps']['categorymappings']}
     for path in definition['search']['paths']:
         wanted = {names[c] for c in path.get('categories', [])}
@@ -285,7 +286,7 @@ class InstallTests(unittest.TestCase):
         self.custom.mkdir(parents=True)
         self.target.write_text('id: torrentio\nname: My own Torrentio\n', encoding='utf-8')
         self.assertEqual(self.install(), [])
-        self.assertIn('put there by someone else', self.said[-1])
+        self.assertIn("is not NekoServer's, so setup leaves it as it is", self.said[-1])
         self.assertEqual(custom_indexers.remove(self.data, self.said.append), [])
         self.assertIn('My own Torrentio', self.target.read_text(encoding='utf-8'))
 
@@ -306,10 +307,9 @@ class InstallTests(unittest.TestCase):
             custom_indexers.custom_folder(self.data)
 
     def test_a_folder_swapped_for_a_link_while_writing_is_never_followed(self):
-        """The deep check: Prowlarr's account owns Definitions/Custom, and root wrote by path
-        after checking it, so the folder swapped for a link in that gap put root's file
-        (given to Prowlarr's account) in a folder Prowlarr may not write to. It is now
-        written through the folder opened once, without links."""
+        """Prowlarr's account owns Definitions/Custom, so a folder swapped for a link between a
+        check and a write by path would put root's file in a folder Prowlarr may not write to.
+        The file is written through the folder opened once, without links."""
         self.install()
         self.target.write_text(custom_indexers.MARK + 'id: older\n', encoding='utf-8')
         elsewhere = self.data / 'root-only'
@@ -337,7 +337,7 @@ class InstallTests(unittest.TestCase):
         # Asked again with the link still there: refused, said plainly, nothing written.
         with self.assertRaises(RuntimeError) as refused:
             self.install()
-        self.assertIn('is a link or not a folder now', str(refused.exception))
+        self.assertIn('is a link or not a folder', str(refused.exception))
         self.assertEqual(list(elsewhere.iterdir()), [])
 
     def test_remove_takes_out_only_nekoservers_file(self):
@@ -352,9 +352,8 @@ class InstallTests(unittest.TestCase):
 
 class AtomicWriteTests(unittest.TestCase):
     def test_a_folder_swapped_for_a_link_after_the_check_is_not_followed(self):
-        """neko_common.atomic_write checked the path, then made and renamed the file by
-        path: a folder swapped for a link in between was followed (the file made where the
-        link led, or the rename lost). Now the folder opened once is written in."""
+        """neko_common.atomic_write writes in the folder opened once: checking the path and then
+        writing by path would follow a folder swapped for a link in between."""
         import neko_common
 
         with tempfile.TemporaryDirectory() as d:
@@ -441,16 +440,16 @@ class PickerTests(unittest.TestCase):
             'Finds only the films and shows Sonarr and Radarr search for; it never offers new releases on its own',
         )
         self.assertEqual(self.connect.indexer_note(self.schemas[0]), 'public, torrent')
-        # Recommended since 1.2.0 (Jellyfin's P2P Stream finds what it plays through it),
-        # so it is ticked with the others.
+        # Recommended (Jellyfin's P2P Stream finds what it plays through it), so it is ticked
+        # with the others.
         names = self.connect.recommended_names()
         self.assertIn('torrentio', names)
         self.assertEqual(self.connect.recommended_among(self.schemas, names), [1, 2])
 
     def test_after_the_install_enter_takes_the_ticked_ones_and_typing_adds_more(self):
-        # 0.50.0's picker comes after the install with the recommended ones ticked: Enter
-        # alone adds those (here The Pirate Bay alone), another one only when it is typed
-        # (or Prowlarr has it already).
+        # The picker comes after the install with the recommended ones ticked: Enter alone adds
+        # those (here The Pirate Bay alone), another one only when it is typed (or Prowlarr has
+        # it already).
         recommended = self.connect.recommended_among(self.schemas, {'thepiratebay'})
         ticked = self.connect.ticked_ones(self.schemas, recommended, existing=())
         self.assertEqual(ticked, [1])

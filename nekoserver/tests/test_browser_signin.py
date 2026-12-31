@@ -1,5 +1,6 @@
 """The server's own browser is signed in to each app with the saved login."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import pwd
 import os
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import account_store
 import browser_signin
+import finish_states
 from modules import desktop
 
 USER = pwd.getpwuid(os.getuid())
@@ -93,14 +95,14 @@ class SignInTests(unittest.TestCase):
         page = Page()
         with self.assertRaises(browser_signin.Refused) as raised:
             self.sign_in(page, password='wrong')
-        self.assertIn('did not sign the browser in', str(raised.exception))
+        self.assertIn("didn't sign the browser in", str(raised.exception))
         self.assertNotIn('wrong', str(raised.exception))
 
     def test_an_app_that_never_shows_a_sign_in_page_is_said(self):
         page = Page(boxes_after=10_000)
         with self.assertRaises(browser_signin.Refused) as raised:
             self.sign_in(page)
-        self.assertIn('no sign-in page', str(raised.exception))
+        self.assertIn("didn't show a sign-in page", str(raised.exception))
 
     def test_seerr_is_signed_in_from_its_page_with_its_own_login(self):
         page = Page()
@@ -163,7 +165,7 @@ class MarionetteTests(unittest.TestCase):
 
     def test_a_command_is_sent_and_its_value_read(self):
         port, received = self.serve([(None, {'value': True}), (None, {'sessionId': 'abc'})])
-        browser = browser_signin.Marionette(port)
+        browser = browser_signin.Marionette(port, USER.pw_uid)
         self.addCleanup(browser.close)
         self.assertIs(browser.script('return true;', 'neko'), True)
         self.assertEqual(received[0], [0, 1, 'WebDriver:ExecuteScript', {'script': 'return true;', 'args': ['neko']}])
@@ -171,12 +173,19 @@ class MarionetteTests(unittest.TestCase):
 
     def test_a_refusal_names_firefoxs_word_and_nothing_typed(self):
         port, _ = self.serve([({'error': 'no such element', 'message': 'secret-password in here'}, None)])
-        browser = browser_signin.Marionette(port)
+        browser = browser_signin.Marionette(port, USER.pw_uid)
         self.addCleanup(browser.close)
         with self.assertRaises(browser_signin.Refused) as raised:
             browser.send('WebDriver:ElementClear', id='x')
         self.assertIn('no such element', str(raised.exception))
         self.assertNotIn('secret-password', str(raised.exception))
+
+    def test_nothing_is_read_from_a_port_another_account_holds(self):
+        port, received = self.serve([(None, {'value': True})])
+        with self.assertRaises(browser_signin.Refused) as raised:
+            browser_signin.Marionette(port, USER.pw_uid + 1)
+        self.assertIn('not the Firefox started', str(raised.exception))
+        self.assertEqual(received, [])
 
     def test_the_browser_runs_without_a_window_as_the_desktops_person(self):
         other = SimpleNamespace(pw_name='mary', pw_uid=USER.pw_uid + 1)
@@ -243,7 +252,7 @@ class DesktopStepTests(unittest.TestCase):
         saved = (self.data / desktop.SIGNIN_REPORT).read_text()
         self.assertEqual(json.loads(saved), report)
         self.assertNotIn('pass', saved)
-        self.assertIn('Browser sign-in: signed in on this PC to Jellyfin', self.log)
+        self.assertIn('Browser sign-in: signed in on this server to Jellyfin.', self.log)
 
     def test_the_listener_is_used_where_it_is_the_persons_navidrome_login(self):
         self.config['music'] = {}
@@ -253,13 +262,37 @@ class DesktopStepTests(unittest.TestCase):
 
     def test_an_open_firefox_is_said_with_what_to_do_and_setup_goes_on(self):
         def sign_in_all(logins, user, home, output):
-            raise browser_signin.Refused('Firefox is open')
+            raise browser_signin.Refused('Firefox is open', code=browser_signin.FIREFOX_OPEN)
 
         report = self.step(sign_in_all)
         self.assertEqual(set(report['apps'].values()), {'not_signed_in'})
-        # 1.0.1: during setup Firefox is open (the setup window is in it); a job finishes it.
-        self.assertIn('It is done by itself as soon as Firefox is closed for a minute', self.log[0])
+        # During setup Firefox is open (the setup window is in it); a job finishes it.
+        self.assertIn('NekoServer does it by itself once Firefox has been closed for a minute', self.log[0])
         self.assertEqual(report['tries'], 0)  # nothing was tried
+
+    def test_an_open_firefox_is_known_by_its_code_whatever_its_words(self):
+        """Firefox open is a code beside the words, saved in the report: reworded, nothing
+        is counted as a try and the finishing page still says it waits for Firefox."""
+
+        def firefox_open(logins, user, home, output):
+            raise browser_signin.Refused('Reworded: the browser is busy.', code=browser_signin.FIREFOX_OPEN)
+
+        report = self.step(firefox_open)
+        self.assertEqual(report['tries'], 0)
+        self.assertEqual(set(report['reason_codes'].values()), {browser_signin.FIREFOX_OPEN})
+        self.assertIn('NekoServer does it by itself once Firefox has been closed for a minute', self.log[0])
+        self.assertEqual(
+            finish_states.browser({'browser': report}, 'jellyfin')['reason'], 'browser_waits_for_firefox_closed'
+        )
+
+    def test_the_browser_says_firefox_is_open_by_its_code(self):
+        with (
+            mock.patch.object(browser_signin, 'find_firefox', return_value='/usr/bin/firefox'),
+            mock.patch.object(browser_signin, 'in_use', return_value=True),
+            self.assertRaises(browser_signin.Refused) as refused,
+        ):
+            browser_signin.sign_in_all([], mock.Mock(), Path('/home/x'))
+        self.assertEqual(refused.exception.code, browser_signin.FIREFOX_OPEN)
 
     def test_the_report_says_which_apps_were_seen_signed_in_now_and_which_earlier(self):
         """An app carried over from an earlier run while Firefox was open was reported as
@@ -268,7 +301,7 @@ class DesktopStepTests(unittest.TestCase):
         self.assertEqual((report['checked'], type(report['at'])), (['jellyfin'], float))
 
         def firefox_open(logins, user, home, output):
-            raise browser_signin.Refused('Firefox is open')
+            raise browser_signin.Refused('Firefox is open', code=browser_signin.FIREFOX_OPEN)
 
         carried = self.step(firefox_open)
         self.assertEqual(carried['apps']['jellyfin'], 'signed_in')  # what the earlier run saw still stands
@@ -335,7 +368,7 @@ class DesktopStepTests(unittest.TestCase):
                 mock.patch.object(browser_signin, 'tell', return_value=True) as told,
             ):
                 self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
-                # 1.1.0: the person is asked on the desktop to close Firefox, once a day.
+                # The person is asked on the desktop to close Firefox, once a day.
                 self.assertEqual(told.call_args.args[1:], browser_signin.WAITING_SAID)
                 self.assertEqual(browser_signin.main(['run', '--config', 'x.json']), 0)
                 told.assert_called_once()
@@ -347,9 +380,8 @@ class DesktopStepTests(unittest.TestCase):
             later.assert_called_once()
 
     def test_firefox_closed_for_a_minute_is_noticed_and_the_person_is_told_when_it_is_done(self):
-        """1.1.0, a real PC: Firefox was open for days; the job looked every five minutes,
-        said nothing, and never signed in. It now watches while Firefox is open, signs in
-        when it is closed, and says on the desktop that Firefox can be opened again."""
+        """While Firefox is open the job watches; it signs in once Firefox is closed, then says on
+        the desktop that Firefox can be opened again."""
         looks = iter([True, True, True, False])
         clock = Clock()
         self.assertTrue(browser_signin.closed_within(USER, 60, lambda user: next(looks), clock, clock.sleep))
@@ -388,9 +420,8 @@ class DesktopStepTests(unittest.TestCase):
         self.assertIn('OnUnitInactiveSec=30s', desktop.signin_units(self.data, self.data)[desktop.SIGNIN_TIMER])
 
     def test_the_job_takes_itself_away_without_stopping_itself(self):
-        """Seen on a real PC: finishing, the job stopped its own service, which ended it
-        before its files were removed and before it had said that Firefox can be opened
-        again; it showed as failed each time."""
+        """Finishing, the job removes its files and says Firefox can be opened again before it
+        stops its own service, which ends it; it never shows as failed."""
         folder = self.data / 'units'
         folder.mkdir(parents=True)
         ran = []
@@ -419,15 +450,14 @@ class DesktopStepTests(unittest.TestCase):
         self.assertEqual(told.call_args.args[1:], browser_signin.DONE_SAID)
 
     def test_setup_run_with_firefox_open_keeps_what_was_signed_in_before(self):
-        """1.1.0, a real PC: every app was signed in; setup ran again while Firefox was
-        open, wrote "not signed in" for all of them, and the job asked the person to close
-        Firefox once more for nothing."""
+        """Setup run again while Firefox is open keeps the apps signed in before, so the person is
+        not asked to close Firefox once more for nothing."""
 
         def signed(logins, user, home, output):
             return {app: 'signed_in' for app, *_ in logins}
 
         def firefox_open(logins, user, home, output):
-            raise browser_signin.Refused('Firefox is open')
+            raise browser_signin.Refused('Firefox is open', code=browser_signin.FIREFOX_OPEN)
 
         first = desktop.sign_browser_in(self.ctx, USER, Path(USER.pw_dir), sign_in_all=signed)
         self.assertNotIn('not_signed_in', first['apps'].values())

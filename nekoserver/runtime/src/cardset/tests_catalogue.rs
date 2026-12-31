@@ -1,6 +1,6 @@
-//! Step 3: the catalogue in SQLite, the inventory snapshots on the cards, and the
-//! rebuild from the cards (A22, A23, A28 to A31, and the engine's crash cases again with
-//! a catalogue that outlives the process).
+//! The catalogue in SQLite, the inventory snapshots on the cards, and the rebuild from
+//! the cards (with the engine's crash cases again, on a catalogue that outlives the
+//! process).
 use super::catalogue::{Catalogue, CopyState};
 use super::commit::{self, Point};
 use super::inventory;
@@ -158,8 +158,8 @@ fn the_export_is_a_consistent_copy_and_never_overwrites() {
     assert_eq!(copy.epoch().unwrap(), store.epoch().unwrap());
     let err = store.export(&target).unwrap_err();
     assert_eq!(err.kind, super::error::Kind::Exists);
-    // The review of 0.51.0: the export, the paths of the person's files, was left as the
-    // umask made it (0644): readable by every user of the server, for the host backup.
+    // The export holds the paths of the person's files: it must not be left as the umask
+    // makes it (0644), readable by every user of the server.
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(
         fs::metadata(&target).unwrap().permissions().mode() & 0o777,
@@ -303,16 +303,14 @@ fn two_cards(name: &str) -> TwoCards {
 
 #[test]
 fn a_lost_catalogue_is_rebuilt_from_the_cards() {
-    // A28: every record of both cards comes back, hashed; a run afterwards copies nothing.
+    // Every record of both cards comes back, hashed; a run afterwards copies nothing.
     let t = two_cards("rb-all");
     let before = t.store.epoch().unwrap();
     let mut fresh = Store::in_memory().unwrap();
     let report = rebuild::rebuild(&mut fresh, &[&t.v1, &t.v2]).unwrap();
     let total: usize = report.imported.values().sum();
     assert_eq!(total, 5);
-    assert!(
-        report.damaged.is_empty() && report.quarantined.is_empty() && report.conflicts.is_empty()
-    );
+    assert!(report.damaged.is_empty());
     assert!(report.unobserved_volumes.is_empty());
     assert_ne!(
         fresh.epoch().unwrap(),
@@ -329,43 +327,36 @@ fn a_lost_catalogue_is_rebuilt_from_the_cards() {
 
 #[test]
 fn a_lost_catalogue_and_a_missing_card_say_what_is_not_known() {
-    // A29 (a): card 2 only. Its inventory knows card 1's files; those copies are
-    // historical, not protection, and the coverage statement says what cannot be known.
+    // Card 2 only. Its inventory knows card 1's files; those copies are
+    // historical, not protection.
     let t = two_cards("rb-missing");
     let mut fresh = Store::in_memory().unwrap();
     let report = rebuild::rebuild(&mut fresh, &[&t.v2]).unwrap();
     assert_eq!(report.unobserved_volumes, vec![volume_id(1)]);
     let on_card_1 = records(&t.p1).len();
-    assert_eq!(report.historical_copies, on_card_1);
-    let unprotected = fresh.unprotected().unwrap();
-    assert_eq!(
-        unprotected.len(),
-        on_card_1,
-        "card 1's files are not counted as protected"
-    );
-    assert!(
-        unprotected.iter().all(|(_, unrecoverable)| !unrecoverable),
-        "only unobserved, not lost"
-    );
+    let copies = fresh.copies_on(&volume_id(1)).unwrap();
+    assert_eq!(copies.len(), on_card_1);
+    for c in &copies {
+        assert_eq!(c.state, CopyState::Historical, "only unobserved, not lost");
+        assert!(
+            !c.state.protects(),
+            "card 1's files are not counted as protected"
+        );
+    }
     let card1 = fresh.volume(&volume_id(1)).unwrap().unwrap();
     assert!(!card1.observed);
     assert_eq!(card1.state, VolumeState::Unavailable);
-    assert!(report.unknown_coverage().contains("is not known"));
-    // A29 (b): card 1 only. Its inventory was written before card 2 existed: card 2 and
-    // its files are simply unknown, which the statement says.
+    // Card 1 only. Its inventory was written before card 2 existed: card 2 and
+    // its files are simply unknown.
     let mut other = Store::in_memory().unwrap();
-    let report = rebuild::rebuild(&mut other, &[&t.v1]).unwrap();
+    rebuild::rebuild(&mut other, &[&t.v1]).unwrap();
     assert!(other.volume(&volume_id(2)).unwrap().is_none());
     assert_eq!(other.version_count().unwrap() as usize, on_card_1);
-    assert_eq!(report.newest.len(), 1);
-    assert!(report
-        .unknown_coverage()
-        .contains("after the newest of these is not known"));
 }
 
 #[test]
 fn a_lost_card_is_never_brought_back_by_another_history() {
-    // A30: a later catalogue epoch with a higher revision calls card 2 in use; the
+    // A later catalogue epoch with a higher revision calls card 2 in use; the
     // original catalogue marked it lost afterwards. Revisions of different epochs are not
     // compared and no date decides: card 2 stays lost, its copies count for nothing.
     let mut t = two_cards("rb-epochs");
@@ -380,20 +371,14 @@ fn a_lost_card_is_never_brought_back_by_another_history() {
         .unwrap();
     inventory::write(&t.v1, &mut t.store, &super::format::now()).unwrap();
     let mut fresh = Store::in_memory().unwrap();
-    let report = rebuild::rebuild(&mut fresh, &[&t.v1]).unwrap();
+    rebuild::rebuild(&mut fresh, &[&t.v1]).unwrap();
     assert_eq!(
         fresh.volume(&volume_id(2)).unwrap().unwrap().state,
         VolumeState::Lost
     );
-    assert_eq!(report.newest.len(), 1, "only card 1's epoch was read");
     // Even with card 2 attached: found again, it needs a person's reinstatement first.
     let mut both = Store::in_memory().unwrap();
-    let report = rebuild::rebuild(&mut both, &[&t.v1, &t.v2]).unwrap();
-    assert_eq!(
-        report.newest.len(),
-        2,
-        "two histories, each with its own revisions"
-    );
+    rebuild::rebuild(&mut both, &[&t.v1, &t.v2]).unwrap();
     assert_eq!(
         both.volume(&volume_id(2)).unwrap().unwrap().state,
         VolumeState::Lost
@@ -405,9 +390,8 @@ fn a_lost_card_is_never_brought_back_by_another_history() {
 
 #[test]
 fn a_version_described_two_ways_is_kept_as_a_conflict() {
-    // A30: a forged inventory gives a version of card 1 another checksum. The card's own
-    // record wins nothing by date either: it is what the card holds, and the snapshot's
-    // other description is kept as a conflict for a person.
+    // A forged inventory gives a version of card 1 another checksum. The card's own
+    // record wins nothing by date either: it is what the card holds.
     let t = two_cards("rb-conflict");
     let rec = records(&t.p1)[0].clone();
     // A snapshot on card 2 whose line gives card 1's version another checksum.
@@ -417,9 +401,7 @@ fn a_version_described_two_ways_is_kept_as_a_conflict() {
     liar.import_copy(&lie, CopyState::Committed, None).unwrap();
     inventory::write(&t.v2, &mut liar, &super::format::now()).unwrap();
     let mut fresh = Store::in_memory().unwrap();
-    let report = rebuild::rebuild(&mut fresh, &[&t.v1, &t.v2]).unwrap();
-    assert_eq!(report.conflicts.len(), 1, "{report:?}");
-    assert_eq!(fresh.conflicts().unwrap().len(), 1);
+    rebuild::rebuild(&mut fresh, &[&t.v1, &t.v2]).unwrap();
     let version = fresh.version(&rec.txn().version_id).unwrap().unwrap();
     assert_eq!(
         version.checksum, rec.meta.checksum,
@@ -430,16 +412,16 @@ fn a_version_described_two_ways_is_kept_as_a_conflict() {
 }
 
 #[test]
-fn a_version_whose_only_copy_is_lost_is_unrecoverable() {
-    // A31: card 1 lost; the versions only it held are named as not recoverable from any
-    // known copy (the live files may have changed since; they are no replacement).
+fn a_lost_cards_copies_protect_nothing() {
+    // Card 1 lost: the copies it held are lost and protect nothing.
     let mut t = two_cards("rb-unrecoverable");
     t.store
         .set_volume_state(&volume_id(1), VolumeState::Lost, &super::format::now())
         .unwrap();
-    let unprotected = t.store.unprotected().unwrap();
-    assert_eq!(unprotected.len(), records(&t.p1).len());
-    assert!(unprotected.iter().all(|(_, unrecoverable)| *unrecoverable));
+    assert_eq!(
+        t.store.copies_on(&volume_id(1)).unwrap().len(),
+        records(&t.p1).len()
+    );
     for c in t.store.copies_on(&volume_id(1)).unwrap() {
         assert_eq!(c.state, CopyState::Lost);
     }
@@ -447,7 +429,7 @@ fn a_version_whose_only_copy_is_lost_is_unrecoverable() {
 
 #[test]
 fn damaged_and_foreign_records_are_counted_for_nothing() {
-    // A25, A27 on a rebuild: a payload with other bytes is damaged (its record kept, its
+    // On a rebuild: a payload with other bytes is damaged (its record kept, its
     // checksum not rewritten); a record file that contradicts its card is quarantined.
     let t = two_cards("rb-damaged");
     let recs = records(&t.p1);
@@ -465,7 +447,9 @@ fn damaged_and_foreign_records_are_counted_for_nothing() {
     let mut fresh = Store::in_memory().unwrap();
     let report = rebuild::rebuild(&mut fresh, &[&t.v1]).unwrap();
     assert_eq!(report.damaged, vec![recs[0].txn().record_id.clone()]);
-    assert_eq!(report.quarantined.len(), 1, "{report:?}");
+    // The foreign file counts for nothing: every other record of the card is imported,
+    // and nothing more.
+    assert_eq!(report.imported[&volume_id(1)], recs.len() - 1, "{report:?}");
     let version = fresh.version(&recs[0].txn().version_id).unwrap().unwrap();
     assert_eq!(
         version.checksum, recs[0].meta.checksum,

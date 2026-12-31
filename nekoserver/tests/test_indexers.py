@@ -1,10 +1,11 @@
-"""0.50.0, item 10: adding download sources (Prowlarr's indexers) made easy. Several are
+"""Adding download sources (Prowlarr's indexers) made easy. Several are
 chosen at once ("1 4 7", "1-5", or ticked in the setup window's list, which has a search
 box); the ones that need no login go in at once, each one that does gets a small form of
 its own and can be skipped, and one Prowlarr refuses is said with its reason and can be
 tried again while the rest still go in. A "Recommended" group comes from a data file
 whose names the person who ships NekoServer approves."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import io
 import json
@@ -62,7 +63,7 @@ class Prowlarr:
             name = payload['name']
             if self.refuses.get(name, 0) > 0:
                 self.refuses[name] -= 1
-                raise RuntimeError(f'HTTP 400: Unable to connect to indexer {name}, check the API key')
+                raise RuntimeError(f'HTTP 400: Invalid API Key for indexer {name}')
             self.configured.append({'name': name, 'implementation': payload['implementation']})
             return {'name': name}
         return {
@@ -123,7 +124,7 @@ class ChoosingTests(unittest.TestCase):
         self.assertEqual(pages[0]['title'], 'Looking for a download source by name?')  # the filter
         page = pages[1]
         self.assertEqual((page['form'], page['multiple'], page['asking']), ('pick', True, 'choice'))
-        self.assertEqual(page['what'], 'Download sources (indexers) to add')
+        self.assertEqual((page['what'], page['skip_label']), ('Choose download sources', 'Continue without sources'))
         self.assertEqual(len(page['items']), 5)
         self.assertEqual(page['items'][1], {'label': 'Beta', 'note': 'private: needs an account, en-US, torrent'})
         self.assertEqual(page['recommended'], [])
@@ -135,7 +136,7 @@ class ChoosingTests(unittest.TestCase):
         self.assertEqual(pages[1]['recommended'], [1, 3])
         self.assertIn('Recommended (r): Alpha, Gamma', said)
         self.assertIn(
-            'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone takes the ticked ones): ',
+            'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone takes the selected ones): ',
             said,
         )
         # Without a list there is no such choice.
@@ -225,7 +226,7 @@ class AddingTests(unittest.TestCase):
         self.assertEqual([entry['name'] for entry in prowlarr.posted], ['Alpha', 'Gamma', 'Epsilon'])
         self.assertTrue(all(entry['enable'] and entry['appProfileId'] == 1 for entry in prowlarr.posted))
         self.assertEqual(pages, [])  # nothing was asked
-        self.assertIn('Added 3: Alpha, Gamma, Epsilon', said)
+        self.assertIn('Added 3 download sources: Alpha, Gamma and Epsilon.', said)
         self.assertEqual(self.remembered(), 'Alpha, Gamma, Epsilon')
 
     def test_one_that_needs_a_login_gets_its_own_small_form(self):
@@ -235,7 +236,9 @@ class AddingTests(unittest.TestCase):
         self.assertIsNone(error)
         # Beta's two values, as one page in the window: its address plain, its key hidden.
         page = pages[0]
-        self.assertEqual((page['form'], page['what']), ('fields', 'Beta needs these'))
+        self.assertEqual(
+            (page['form'], page['what'], page['skip_label']), ('fields', 'Beta needs these details', 'Skip Beta')
+        )
         self.assertEqual(
             page['rows'],
             [
@@ -260,11 +263,11 @@ class AddingTests(unittest.TestCase):
     def test_one_prowlarr_refuses_is_said_and_the_rest_still_go_in(self):
         prowlarr = Prowlarr(refuses={'Gamma': 9})
         error, said, _, by_hand = self.add(['Alpha', 'Gamma', 'Epsilon'], prowlarr, retry=['no'])
-        self.assertEqual(error, 'Prowlarr refused Gamma; the others were added')
+        self.assertEqual(error, 'Prowlarr refused Gamma. The others were added.')
         self.assertEqual([row['name'] for row in prowlarr.configured], ['Alpha', 'Epsilon'])
         row = next(line for line in said if isinstance(line, dict))
         self.assertEqual(row['title'], 'Gamma')
-        self.assertIn('Prowlarr refused it: HTTP 400: Unable to connect to indexer Gamma', row['reason'])
+        self.assertIn('Prowlarr refused it: HTTP 400: Invalid API Key for indexer Gamma', row['reason'])
         by_hand.assert_called_once()  # then it can be finished in Prowlarr's own page
         self.assertEqual(self.remembered(), 'Alpha, Epsilon')
 
@@ -285,7 +288,7 @@ class AddingTests(unittest.TestCase):
         prowlarr = Prowlarr(refuses={'Gamma': 9})
         error, _, _, by_hand = self.add(['Gamma'], prowlarr, retry=['yes', 'yes', 'yes'])
         self.assertEqual(len(prowlarr.posted), 4)  # the first try and three retries
-        self.assertEqual(error, 'Prowlarr refused Gamma; the others were added')
+        self.assertEqual(error, 'Prowlarr refused Gamma. The others were added.')
         # Finished by hand in Prowlarr afterwards: it counts as added.
         prowlarr = Prowlarr(refuses={'Gamma': 9})
         error, _, _, _ = self.add(['Gamma'], prowlarr, retry=['no'], finished=True)
@@ -299,7 +302,7 @@ class AddingTests(unittest.TestCase):
         self.assertEqual([entry['name'] for entry in prowlarr.posted], ['Alpha', 'Gamma'])
 
     def test_sources_prowlarr_has_are_kept_and_the_picker_is_not_shown(self):
-        # An update or a rerun asks nothing after the approval (gate run D): with sources
+        # An update or a rerun asks nothing after the approval: with sources
         # there, one line says they are kept and how to add more.
         prowlarr = Prowlarr(configured=[{'name': 'Alpha', 'implementation': 'Cardigann'}])
         said = []
@@ -375,7 +378,7 @@ if __name__ == '__main__':
 
 
 class AfterTheInstallTests(unittest.TestCase):
-    """The user's decision after the gate: the picker comes after the install, once
+    """The picker comes after the install, once
     Prowlarr runs (like the Tailscale sign-in); the recommended ones the live catalogue
     has are ticked, and so are the sources Prowlarr has, so Continue or Enter alone
     accepts them."""
@@ -386,7 +389,7 @@ class AfterTheInstallTests(unittest.TestCase):
         names, pages, said = self.chosen(['', ''], names=['alpha', 'gamma', 'not in the catalogue'])
         self.assertEqual(names, ['Alpha', 'Gamma'])
         self.assertEqual(pages[1]['ticked'], [1, 3])
-        self.assertIn('Ticked already (Enter alone takes them): Alpha, Gamma', said)
+        self.assertIn('Selected already (Enter alone takes them): Alpha, Gamma', said)
 
     def test_sources_prowlarr_has_are_shown_ticked(self):
         existing = [{'name': CATALOGUE[1]['name'], 'implementation': CATALOGUE[1].get('implementation')}]
@@ -404,9 +407,9 @@ class AfterTheInstallTests(unittest.TestCase):
 
 
 class RefusalReasonTests(unittest.TestCase):
-    """1.0-rc T3-1: a source Prowlarr refused showed only "prowlarr /indexer: HTTP 400",
-    so "Retry this step" looked useful when Prowlarr had said why (Cloudflare) and a retry
-    could not help. Its own words are shown now; nothing the request sent ever is."""
+    """A source Prowlarr refuses is shown with Prowlarr's own reason (Cloudflare, say), not
+    only "prowlarr /indexer: HTTP 400", so the person can tell whether a retry can help.
+    Nothing the request sent is ever shown."""
 
     def refused(self, body, payload, key='key'):
         def opener(request, timeout):
@@ -449,7 +452,7 @@ class RefusalReasonTests(unittest.TestCase):
 
 class UpgradeTests(unittest.TestCase):
     """A Prowlarr with sources already (an upgrade, a rerun): the recommended sources it
-    lacks are offered with one question (the user, 2026-11-29), the ones that need no
+    lacks are offered with one question, the ones that need no
     login, each once."""
 
     def setUp(self):
@@ -499,7 +502,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_with_nobody_to_answer_the_dashboard_asks(self):
         # An update started from the dashboard: nothing is added, and the dashboard shows
-        # the sources with "Add them" and "No thanks" (the user, 2026-11-29).
+        # the sources with "Add them" and "No thanks".
         prowlarr = Prowlarr()
         names, asked, said = self.added(prowlarr, [], tty=False)
         self.assertEqual((names, asked, prowlarr.posted), ([], [], []))
@@ -532,6 +535,17 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse((Path(self.tmp.name) / 'reports' / 'recommended-sources.json').exists())
         self.assertEqual(self.added(Prowlarr(), [], tty=False)[0], [])  # not offered again
 
+    def test_a_source_that_could_not_be_added_is_offered_again(self):
+        # Prowlarr refuses YTS this time: EZTV is added and kept as dealt with, YTS is not.
+        names, _, said = self.added(Prowlarr(refuses={'YTS': 1}), ['yes'])
+        self.assertEqual(names, ['EZTV'])
+        self.assertTrue(any('YTS: not added' in line for line in said), said)
+        prowlarr = Prowlarr()
+        names, asked, _ = self.added(prowlarr, ['yes'])
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(names, ['YTS'])
+        self.assertEqual([entry['name'] for entry in prowlarr.posted], ['YTS'])
+
     def test_one_prowlarr_has_is_not_offered(self):
         self.existing += [
             {'name': 'YTS', 'implementation': 'Cardigann'},
@@ -543,7 +557,7 @@ class UpgradeTests(unittest.TestCase):
 class KeptAnswerTests(unittest.TestCase):
     """Setup run again with last time's answers kept (--no-picker): the picker is not
     shown, and the recommended sources are still offered, also to a Prowlarr with none
-    yet. Before, the step did not run at all, so sources had to be added by hand."""
+    yet: the step still runs, so no source has to be added by hand."""
 
     def test_an_empty_prowlarr_is_offered_the_recommended_ones(self):
         prowlarr = Prowlarr()
@@ -559,3 +573,79 @@ class KeptAnswerTests(unittest.TestCase):
                 connect.configure_indexers(Path(d), True, {'data_mount': d}, picker=False)
         self.assertEqual([entry['name'] for entry in prowlarr.posted], [CATALOGUE[0]['name']])
         self.assertTrue(prowlarr.posted[0]['enable'])
+
+
+class RealAppsTorrentioTests(unittest.TestCase):
+    """lab/real_setup.py: a check that needs Torrentio itself is judged only when Torrentio
+    answers this machine directly."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('real_setup', ROOT / 'lab' / 'real_setup.py')
+        self.lab = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.lab)
+
+    def silent(self, answers):
+        def opened(request, timeout):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return io.BytesIO(b'{"streams": []}')
+
+        with (
+            mock.patch.object(self.lab.urllib.request, 'urlopen', opened),
+            mock.patch.object(self.lab.time, 'sleep'),
+            mock.patch('builtins.print') as said,
+        ):
+            return self.lab.torrentio_silent(), str(said.call_args_list)
+
+    def test_torrentio_limiting_requests_is_not_judged(self):
+        limited = urllib.error.HTTPError(self.lab.TORRENTIO, 429, 'Too Many Requests', {}, io.BytesIO())
+        why, said = self.silent([limited, limited, limited])
+        self.assertIn('429', why)
+        self.assertIn('NOT JUDGED: Torrentio does not answer from this machine', said)
+
+    def test_torrentio_answering_after_a_wait_is_judged(self):
+        limited = urllib.error.HTTPError(self.lab.TORRENTIO, 429, 'Too Many Requests', {}, io.BytesIO())
+        why, said = self.silent([limited, None])
+        self.assertIsNone(why)
+        self.assertNotIn('NOT JUDGED', said)
+
+
+class RealAppsPluginListTests(unittest.TestCase):
+    """lab/real_sources.py: when setup could not get P2P Stream, streaming is judged only once
+    the plugin's list on GitHub answers this machine directly."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('real_sources', ROOT / 'lab' / 'real_sources.py')
+        self.lab = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, 'path', list(sys.path)):
+            spec.loader.exec_module(self.lab)
+
+    def set_up(self, outcomes, why):
+        with (
+            mock.patch.object(self.lab.p2p_stream, 'connect', side_effect=outcomes) as connect,
+            mock.patch.object(self.lab, 'silent', return_value=why) as asked,
+            mock.patch('builtins.print'),
+        ):
+            try:
+                return self.lab.streaming_set_up(None, '/srv'), connect.call_count, asked.call_count
+            finally:
+                self.asked = asked.call_args
+
+    def not_installed(self):
+        return self.lab.PluginNotInstalled('no list')
+
+    def test_a_list_that_does_not_answer_is_not_judged(self):
+        self.assertEqual(self.set_up([self.not_installed()], 'HTTP Error 503'), (None, 1, 1))
+        self.assertIn(self.lab.p2p_stream.REPOSITORY, self.asked.args)
+
+    def test_a_list_that_answers_again_has_setup_try_once_more(self):
+        self.assertEqual(self.set_up([self.not_installed(), ['row']], None), (['row'], 2, 1))
+
+    def test_a_list_that_answers_without_a_build_counts_as_a_failure(self):
+        outcomes = [self.not_installed(), self.not_installed()]
+        with self.assertRaises(self.lab.PluginNotInstalled):
+            self.set_up(outcomes, None)
+
+    def test_a_setup_that_works_asks_nothing_more(self):
+        self.assertEqual(self.set_up([['row']], None), (['row'], 1, 0))

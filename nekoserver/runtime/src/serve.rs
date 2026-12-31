@@ -13,6 +13,7 @@ use crate::{
     assist,
     common::{self, Error, Result},
     live::Live,
+    words::sentences,
     Args,
 };
 use serde_json::{json, Value};
@@ -32,21 +33,21 @@ const CSP:&str="default-src 'none'; script-src 'self'; style-src 'self'; img-src
 /// Every error the dashboard server answers with. Short, stable codes: the page and
 /// DASHBOARD.md explain each one (E01/E02/E12 are detected by the page itself).
 pub const ERRORS: &[(&str, u16, &str)] = &[
-    ("E10", 503, "Readings not ready yet"),
-    ("E11", 503, "Readings could not be read"),
-    ("E20", 503, "Live readings unavailable"),
+    ("E10", 503, "Waiting for your server’s status"),
+    ("E11", 503, "Couldn’t load the latest server status"),
+    ("E20", 503, "Live hardware data is unavailable"),
     // Not "fan and light control" (its first job): the control service also unlocks the
     // PIN for app restarts, updates and Ask Neko, where that title made no sense.
-    ("E21", 503, "The control service is not running"),
+    ("E21", 503, "Server controls are unavailable"),
     ("E40", 404, "Page not found"),
-    ("E41", 403, "Open the dashboard from its own address"),
-    ("E42", 400, "Request not supported"),
-    ("E43", 403, "Enter your PIN to change this"),
-    ("E44", 403, "Wrong PIN"),
-    ("E45", 429, "Too many tries; wait a while"),
-    ("E46", 503, "The change could not be saved"),
-    ("E47", 409, "Not now: something else is using it"),
-    ("E48", 403, "Protected: can't be stopped from here"),
+    ("E41", 403, "Use your dashboard address"),
+    ("E42", 400, "This request is not supported"),
+    ("E43", 403, "Enter your dashboard PIN"),
+    ("E44", 403, "Incorrect PIN"),
+    ("E45", 429, "Too many PIN attempts"),
+    ("E46", 503, "Couldn’t save your change"),
+    ("E47", 409, "Can’t complete this action right now"),
+    ("E48", 403, "Can’t stop this process here"),
 ];
 /// The HTTP status for a coded answer from the control service.
 fn status_of(code: &str) -> u16 {
@@ -191,7 +192,7 @@ fn reply(stream: &mut TcpStream, code: u16, body: &[u8], mime: &str, head: bool)
 }
 /// One of the page's files, with its fingerprint (ETag): the browser keeps a copy and asks
 /// again only whether it changed, so the cats and the rest are not downloaded anew at every
-/// visit (the review of 0.47.0). A copy it already has is answered "304 Not Modified".
+/// visit. A copy it already has is answered "304 Not Modified".
 fn reply_asset(stream: &mut TcpStream, body: &[u8], mime: &str, asked: &[&[u8]], head: bool) {
     let tag = format!("\"{}\"", &common::sha(body)[..32]);
     let fresh = asked.iter().any(|value| {
@@ -224,13 +225,13 @@ const UNREAD_TIME: Duration = Duration::from_secs(2);
 const DRAINERS: usize = 8;
 static DRAINING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// A refusal answered before the request was read whole (a body over MAX_BODY: a long
-/// log pasted into Ask Neko). Closed with part of the request unread, the connection was
-/// reset, and the reset threw away the part of the answer not sent yet: the page said
-/// "Can't reach the server" instead of the refusal. So the answer is ended first (all of it
-/// is sent, then the end), and what the client still sends is read and dropped before the
-/// connection is closed. That is done off the workers, by a thread of its own (at most
-/// DRAINERS of them; with all busy it is closed at once, as before): a client that sends a
-/// head and then nothing must never keep a worker (deep check 238).
+/// log pasted into Ask Neko). Closed with part of the request unread, the connection would
+/// be reset, and the reset throws away the part of the answer not sent yet: the page would
+/// say "Can't reach the server" instead of the refusal. So the answer is ended first (all
+/// of it is sent, then the end), and what the client still sends is read and dropped before
+/// the connection is closed. That is done off the workers, by a thread of its own (at most
+/// DRAINERS of them; with all busy it is closed at once): a client that sends a head and
+/// then nothing must never keep a worker.
 fn refuse_unread(stream: &mut TcpStream, code: &str, head: bool) {
     use std::sync::atomic::Ordering;
     reply_error(stream, code, head);
@@ -300,16 +301,50 @@ fn allowed(port: u16, public: Option<&str>) -> (Vec<String>, Vec<String>) {
 
 /// How long the web server waits for the control service's answer.
 pub(crate) const CONTROL_WAIT: Duration = Duration::from_secs(15);
+/// The wait for the family library, a Tailscale sign-in and the page's own state on the
+/// Family Nest page: they ask Jellyfin, Navidrome, Seerr or the nest machine's Tailscale
+/// one call after another (nest/library.rs lets a change take 120 s and waits up to 60 s
+/// for the one before it; the machine's status may take 20 s while Docker is slow). A
+/// shorter wait would say the control service is not running while the change goes on,
+/// and the new member's one-time password would be lost. "Let NekoServer control this
+/// fan" waits for another program to stop, and to start again when that didn't work.
+pub(crate) const NEST_WAIT: Duration = Duration::from_secs(190);
+fn wait_for(op: &str) -> Duration {
+    if op.starts_with("nest_library")
+        || matches!(
+            op,
+            "nest_machine_sign_in" | "nest_state" | crate::control::TAKE_FAN_OVER
+        )
+    {
+        NEST_WAIT
+    } else {
+        CONTROL_WAIT
+    }
+}
 /// Largest request body accepted (fan curves and colours are small).
 const MAX_BODY: usize = 4096;
+/// The one request that carries a file: a VPN file given on the Downloads through a VPN
+/// card. A provider's OpenVPN file holds its certificates and is often bigger than
+/// MAX_BODY; the file itself may be at most shared.json's "max_file_bytes" (32 KB), sent
+/// as JSON (its line ends written out) with the PIN and the login.
+const VPN_FILE_PATH: &str = "/api/control/download-vpn";
+const VPN_FILE_BODY: usize = 72 * 1024;
+/// The largest body accepted for a request to `path`.
+fn body_limit(path: &[u8]) -> usize {
+    if path == VPN_FILE_PATH.as_bytes() {
+        VPN_FILE_BODY
+    } else {
+        MAX_BODY
+    }
+}
 
 /// Ask the control service (one JSON line each way).
 fn ask_control(socket: &Path, request: &Value) -> std::result::Result<Value, &'static str> {
     let mut stream = UnixStream::connect(socket).map_err(|_| "E21")?;
     // Longer than the control service may take itself: a lighting change waits for the
     // lighting lock (up to about 6 s while OpenRGB does not answer) and then up to 3 s
-    // more; a shorter wait said "unavailable" though the change was saved.
-    let _ = stream.set_read_timeout(Some(CONTROL_WAIT));
+    // more; a shorter wait would say "unavailable" though the change was saved.
+    let _ = stream.set_read_timeout(Some(wait_for(request["op"].as_str().unwrap_or(""))));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     writeln!(stream, "{request}").map_err(|_| "E21")?;
     let mut line = String::new();
@@ -323,7 +358,7 @@ fn ask_control(socket: &Path, request: &Value) -> std::result::Result<Value, &'s
 }
 
 /// The Drives page's fields (storage.rs checks each one).
-const STORAGE_FIELDS: [&str; 11] = [
+const STORAGE_FIELDS: [&str; 14] = [
     "disk",
     "serial",
     "size_bytes",
@@ -334,14 +369,22 @@ const STORAGE_FIELDS: [&str; 11] = [
     "to",
     "copy",
     "array",
-    // The move window's tick for a move that backs a kind up on its own drive (1.0.1).
+    // The move window's tick for a move that backs a kind up on its own drive.
     "beside_ok",
+    // "Stop using this drive" for a drive that is away and holds an old copy: the tick
+    // that NekoServer then forgets that copy.
+    "old_copy_ok",
+    // "Erase and prepare" for a disk a mirror could take: the tick for an Extra drive.
+    "extra_ok",
+    // Deleting an old copy or set-aside files that may hold the only copy of a file: the tick
+    // that it was saved. Left out here, the job never sees it and refuses every such delete.
+    "saved_ok",
 ];
-// "slot" (the folder a remove names) and "backup" (the music backup's answer) were not
-// passed on before 1.0.1: "Take away" was refused with "Which folder?" and every answer
-// was taken as yes. "drive": the Extra drive a folder is made on (part C).
-// "when_full": a folder made as extra room (1.1.0), which takes new downloads once the
-// drive they go to is full. Never "full": that is the server's own switch, not the page's.
+// The Media folders page's fields. "slot": the folder a remove names. "backup": the music
+// backup's answer. "drive": the Extra drive a folder is made on. "when_full": a folder made
+// as extra room, which takes new downloads once the drive they go to is full. A field left
+// out here never reaches the control service, so the page's request fails or is misread.
+// Never "full": that is the server's own switch, not the page's.
 const MEDIA_FIELDS: [&str; 11] = [
     "change",
     "kind",
@@ -355,68 +398,155 @@ const MEDIA_FIELDS: [&str; 11] = [
     "drive",
     "when_full",
 ];
-/// The request the control service gets: only the fields it knows, plus who is asking.
-/// `local` is decided here, never taken from the page.
-pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -> Value {
-    let mut request = json!({"op": op, "local": who.local});
-    for key in [
-        "pin",
-        "output",
-        "setting",
-        "device",
-        "color",
-        "brightness",
-        "effect",
-        "off",
-        "app",
-        "pid",
-        "start",
-        "sig",
-        "tag",
-        "question",
-        "item",
-        // Ask Neko's question before a follow-up, and its answer (assist::earlier).
-        "before",
-        "action",
-        // The Backup cards page: the card's folder, its number, and the privacy tick.
-        "mount",
-        "number",
-        "acknowledged",
-    ] {
+/// The Downloads through a VPN card's fields: "switch" (on or off), "file" (the VPN file's
+/// text) and, for an OpenVPN file that asks for a login, "user" and "password".
+const VPN_FIELDS: [&str; 4] = ["switch", "file", "user", "password"];
+/// The Add apps page's fields: the item to add, and its tick ("option": finding and
+/// downloading for Movies and shows or Music, Big Picture for Steam on your TV).
+const ADD_FIELDS: [&str; 2] = ["item", "option"];
+/// The Family Nest page's fields (nest/page.rs checks each one): the slot it makes or
+/// changes, the invite it pairs with, what is backed up and when, a restore, the Recovery
+/// Kit's USB key and passphrase, and the nest's tidy-up. A field left out here never
+/// reaches the page from a real browser, even though the page's own tests (which call it
+/// directly) pass; the test every_field_the_nest_page_reads_is_passed_on guards this.
+const NEST_FIELDS: [&str; 40] = [
+    "name",
+    "quota_gb",
+    "login",
+    "household",
+    "slot",
+    "change",
+    "confirm",
+    "daily",
+    "weekly",
+    "monthly",
+    "maintenance_time",
+    "invite",
+    "folders",
+    // The apps whose files are unticked ("photos", "cloud").
+    "opted_out",
+    "time",
+    "limit_mbps",
+    "snapshot",
+    "target",
+    "paths",
+    // A restore of the whole restore point, which naming no folder never means.
+    "everything",
+    "drive",
+    "passphrase",
+    // "Bring back one file": the folder to look in (nest/page.rs browse).
+    "path",
+    // Which nest this home's request is for, or "new".
+    "nest",
+    // Where the owner keeps the Recovery Kit when not on a USB key (nest/page.rs kit_kept).
+    "how",
+    // The family library (nest/library.rs): a family member, their Tailscale login,
+    // what they may see and how much they may stream and ask for; the owner's filter of
+    // the titles, and the titles marked.
+    "member",
+    "email",
+    "libraries",
+    "way",
+    "streams",
+    "quality_mbps",
+    "movies_week",
+    "seasons_week",
+    "search",
+    "genre",
+    "rating",
+    "year_from",
+    "year_to",
+    "items",
+    "mark",
+];
+/// Copies each of these fields that the page sent into the request.
+fn copy_fields(request: &mut Value, body: &Value, keys: &[&str]) {
+    for key in keys {
         if let Some(v) = body.get(key) {
             request[key] = v.clone();
         }
     }
+}
+
+/// The request the control service gets: only the fields it knows, plus who is asking.
+/// `local` is decided here, never taken from the page.
+pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -> Value {
+    let mut request = json!({"op": op, "local": who.local});
+    copy_fields(
+        &mut request,
+        body,
+        &[
+            "pin",
+            "output",
+            "setting",
+            "device",
+            "color",
+            "brightness",
+            "effect",
+            "off",
+            "app",
+            "pid",
+            "start",
+            "sig",
+            "tag",
+            "question",
+            "item",
+            // Ask Neko's question before a follow-up, and its answer (assist::earlier).
+            "before",
+            "action",
+            // The Backup cards page: the card's folder, its number, and the privacy tick.
+            "mount",
+            "number",
+            "acknowledged",
+        ],
+    );
     // The answer to "Add them" for the recommended download sources, and the TMDB key
     // pasted on the Apps page, each for its own request only (control.rs checks them).
-    // Not passed on, both buttons of 1.2.3 were refused ("Add them, or not?", "Which
-    // key?") and streaming had nothing to find after an upgrade (seen on a real server).
+    // Left out here, both buttons would be refused ("Add them, or not?", "Which key?").
     for (wanted, key) in [
         ("app_recommended_sources", "answer"),
         ("app_streaming_key", "key"),
         ("app_release_channel", "channel"),
     ] {
         if op == wanted {
-            if let Some(v) = body.get(key) {
-                request[key] = v.clone();
-            }
+            copy_fields(&mut request, body, &[key]);
         }
     }
     // The Media folders page's fields, for its own requests only (media_folders.rs
     // checks each one).
+    // The Downloads through a VPN card: the switch, a VPN file and its login, for its own
+    // request only (control.rs checks each one).
+    if op == "app_download_vpn" {
+        copy_fields(&mut request, body, &VPN_FIELDS);
+    }
+    // "Old backups may go": the old backups' origins the Backups page showed.
+    if op == "app_old_backups_go" {
+        copy_fields(&mut request, body, &["origins"]);
+    }
+    if op == "app_add" {
+        copy_fields(&mut request, body, &ADD_FIELDS);
+    }
+    // "Take these cards back": the set and the card numbers the page showed, which the
+    // control service and the card job check against the cards plugged in (cards/tasks.rs).
+    if op == "cards_take_back" {
+        copy_fields(&mut request, body, &["set", "numbers"]);
+    }
+    // The fan cards: a group's id, name, outputs and removal, and the name given to an
+    // output or a fan, each for its own request only (control.rs checks each one).
+    if op == "fan_group" || op == crate::control::TAKE_FAN_OVER {
+        copy_fields(&mut request, body, &["group", "name", "outputs", "delete"]);
+    }
+    if op == "fan_name" {
+        copy_fields(&mut request, body, &["kind", "id", "name"]);
+    }
     if op.starts_with("app_media_") {
-        for key in MEDIA_FIELDS {
-            if let Some(v) = body.get(key) {
-                request[key] = v.clone();
-            }
-        }
+        copy_fields(&mut request, body, &MEDIA_FIELDS);
+    }
+    if op.starts_with("nest_") {
+        copy_fields(&mut request, body, &NEST_FIELDS);
     }
     if crate::storage::is_op(op) {
-        for key in STORAGE_FIELDS {
-            if let Some(v) = body.get(key) {
-                request[key] = v.clone();
-            }
-        }
+        copy_fields(&mut request, body, &STORAGE_FIELDS);
     }
     if let Some(t) = token {
         request["token"] = json!(t);
@@ -498,9 +628,9 @@ fn plain(ip: IpAddr) -> IpAddr {
 /// `uid` column of the client's own socket (its address is `client`, connected to
 /// `server`) in the connection tables. None when it is not listed. Only a connection that
 /// is still open (state 01) has a true owner: one its program closed at once is listed
-/// as root's while it closes, and a program of any account sent Tailscale's headers that
-/// way and was taken for Tailscale (wrong PINs counted against every device). A closing
-/// one answers UNTRUSTED.
+/// as root's while it closes, so a program of any account could send Tailscale's headers
+/// that way and be taken for Tailscale (its wrong PINs counted against every device). A
+/// closing one answers UNTRUSTED.
 pub fn peer_uid(tables: &[String], client: SocketAddr, server: SocketAddr) -> Option<u32> {
     let (client, server) = (
         SocketAddr::new(plain(client.ip()), client.port()),
@@ -531,7 +661,7 @@ pub const UNTRUSTED: u32 = u32::MAX;
 /// program is counted on its own (`program:<account>`), so it can't use up the wrong
 /// PINs that all devices share. When the tables can't be read, it counts as Tailscale.
 fn forwarded_source(server: &Server, stream: &TcpStream, named: Option<String>) -> Option<String> {
-    match connection_owner(server, stream) {
+    match connection_owner(&server.tables, stream) {
         Some(uid) if uid != 0 => Some(format!("program:{uid}")),
         _ => named,
     }
@@ -539,9 +669,8 @@ fn forwarded_source(server: &Server, stream: &TcpStream, named: Option<String>) 
 
 /// The account of the program at the other end of a connection made on this computer
 /// (its connection table's owner column), or None when it can't be told.
-fn connection_owner(server: &Server, stream: &TcpStream) -> Option<u32> {
-    let tables = server
-        .tables
+pub(crate) fn connection_owner(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Option<u32> {
+    let tables = tables
         .iter()
         .filter_map(|t| fs::read_to_string(t).ok())
         .collect::<Vec<_>>();
@@ -648,14 +777,15 @@ fn merge_nvidia(value: &mut Value, status: &Value, now: f64) {
                 gpu["sampled_at"] = json!(at);
                 gpu["source"] = json!("NVIDIA driver (every minute)");
             } else {
-                gpu["source"] = json!("NVIDIA readings are out of date (the collector stopped)");
+                gpu["source"] =
+                    json!("NVIDIA readings are out of date: the program that reads them stopped");
             }
         }
     }
 }
 /// How long a request may take, counted from when it was accepted: one that waited in the
-/// queue is given only what is left (the audit of 0.46.2: queued slow connections each got
-/// a full 3 s once a worker took them, so a few hundred kept every worker busy).
+/// queue is given only what is left, so a few hundred slow queued connections cannot each
+/// get a full 3 s once a worker takes them and keep every worker busy.
 const REQUEST_TIME: Duration = Duration::from_secs(3);
 /// The longest request head taken (answered 431 above it).
 const HEAD_LIMIT: usize = 16384;
@@ -682,8 +812,9 @@ fn read_head(stream: &mut TcpStream, start: Instant, mut buf: Vec<u8>) -> Option
         }
     }
 }
-/// The body's length from Content-Length: none or 0, or for a POST up to MAX_BODY.
-fn body_length(given: &[&[u8]], post: bool) -> Option<usize> {
+/// The body's length from Content-Length: none or 0, or for a POST up to `limit`
+/// (body_limit: MAX_BODY, more only for the VPN file).
+fn body_length(given: &[&[u8]], post: bool, limit: usize) -> Option<usize> {
     let length = match given {
         [] => Some(0),
         [v] => std::str::from_utf8(v)
@@ -691,7 +822,7 @@ fn body_length(given: &[&[u8]], post: bool) -> Option<usize> {
             .and_then(|v| v.parse::<usize>().ok()),
         _ => None,
     };
-    length.filter(|n| *n == 0 || (post && *n <= MAX_BODY))
+    length.filter(|n| *n == 0 || (post && *n <= limit))
 }
 /// The rest of a body of `length` bytes after what came with the head, read until
 /// `start` + REQUEST_TIME.
@@ -710,9 +841,9 @@ fn read_body(stream: &mut TcpStream, mut body: Vec<u8>, length: usize, start: In
 /// change (POST) the page itself (browsers always send Origin with POST), so another site
 /// cannot press the buttons. `known`: the hosts and origins it answers to. `navigation`:
 /// opening the page itself (a GET of a page, not of /api/), which may come from a link
-/// anywhere: the QR code on the phone setup page, a link in a chat. Seen with the phone
-/// (0.47.6): Chrome opened from another app says "cross-site", and the dashboard refused
-/// its own address. Its readings and buttons stay refused from another site.
+/// anywhere: the QR code on the phone setup page, a link in a chat (Chrome opened from
+/// another app says "cross-site", which must not make the dashboard refuse its own
+/// address). Its readings and buttons stay refused from another site.
 fn from_the_page(
     hosts: &[&[u8]],
     origin: &[&[u8]],
@@ -734,9 +865,10 @@ fn from_the_page(
 /// A page load (Sec-Fetch-Mode: navigate) of a page, never of the readings or buttons
 /// under /api/, and never a change (POST). Its Sec-Fetch-Dest is not asked: once the
 /// dashboard's service worker (sw.js) is installed, it passes the page load on itself and
-/// the browser says "empty" instead of "document" (seen on the phone: a second visit from
-/// a link got E41 again). A page's script can't send "navigate" (fetch() refuses it), and
-/// frame-ancestors 'none' keeps another site from showing the page in a frame.
+/// the browser says "empty" instead of "document" (asking for "document" would refuse a
+/// second visit from a link with E41). A page's script can't send "navigate" (fetch()
+/// refuses it), and frame-ancestors 'none' keeps another site from showing the page in a
+/// frame.
 fn page_navigation(method: &str, path: &str, mode: &[&[u8]]) -> bool {
     method == "GET" && !path.starts_with("/api/") && mode == [b"navigate"]
 }
@@ -800,7 +932,7 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
         reply_error(&mut stream, "E41", head);
         return;
     }
-    let Some(length) = body_length(&cl, post) else {
+    let Some(length) = body_length(&cl, post, body_limit(wanted.as_bytes())) else {
         refuse_unread(&mut stream, "E42", head);
         return;
     };
@@ -809,6 +941,10 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
         return;
     }
     let path = req.path.unwrap_or("").split('?').next().unwrap_or("");
+    if let Err(code) = listed(post, path) {
+        reply_error(&mut stream, code, head);
+        return;
+    }
     // The server itself: a loopback address that Tailscale did not forward.
     let forwarded = [
         "x-forwarded-for",
@@ -856,7 +992,7 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
             [one] => printable(one),
             _ => None,
         }
-        .filter(|_| !matches!(connection_owner(server, &stream), Some(uid) if uid != 0));
+        .filter(|_| !matches!(connection_owner(&server.tables, &stream), Some(uid) if uid != 0));
         let body = read_body(&mut stream, buf[body_start..].to_vec(), length, start);
         let result = crate::preferences::answer(
             server.prefs.as_deref(),
@@ -866,10 +1002,6 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
             &body[..body.len().min(length)],
         );
         return answered(&mut stream, result, head);
-    }
-    if post {
-        reply_error(&mut stream, "E42", false);
-        return;
     }
     #[cfg(feature = "test-fixtures")]
     if path == "/__fixture_metrics" {
@@ -915,6 +1047,124 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
     answered(&mut stream, result.map(|b| (200, b)), head)
 }
 
+/// Every operation the page may ask the control service for: POST `/api/control/<name>`,
+/// and the operation's name there. Whether it needs the PIN is decided by the control
+/// service; the test every_route_needs_the_pin_unless_it_is_listed_as_open calls each one.
+const CONTROL_OPS: &[(&str, &str)] = &[
+    ("unlock", "unlock"),
+    ("fan", "fan"),
+    ("light", "light"),
+    ("detect", "detect"),
+    ("detect-cancel", "detect_cancel"),
+    ("fan-group", "fan_group"),
+    ("fan-name", "fan_name"),
+    ("fan-take-over", crate::control::TAKE_FAN_OVER),
+    ("app-restart", "app_restart"),
+    ("update-now", "app_update_now"),
+    ("update-run", "app_update_run"),
+    ("update-check", "app_update_check"),
+    ("upgrade-nekoserver", "app_upgrade_nekoserver"),
+    ("update-sources", "app_recommended_sources"),
+    ("release-channel", "app_release_channel"),
+    ("app-streaming-key", "app_streaming_key"),
+    ("download-vpn", "app_download_vpn"),
+    ("old-backups-go", "app_old_backups_go"),
+    ("app-add", "app_add"),
+    ("desktop-close", "desktop_close"),
+    ("desktop-force", "desktop_force"),
+    ("ask", "app_ask"),
+    ("assist-check", "app_assist_check"),
+    ("assist-run", "app_assist_run"),
+    ("media-state", "app_media_state"),
+    ("media-change", "app_media_change"),
+    ("media-browse", "app_media_browse"),
+    ("storage-state", "app_storage_state"),
+    ("storage-look", "app_storage_look"),
+    ("drive-use", "app_drive_use"),
+    ("drive-release", "app_drive_release"),
+    ("data-move", "app_data_move"),
+    ("data-move-back", "app_data_move_back"),
+    ("data-delete-old", "app_data_delete_old"),
+    ("mirror-add", "app_mirror_add"),
+    ("data-retry", "app_data_retry"),
+    ("data-give-up", "app_data_give_up"),
+    ("cards-list", "cards_list"),
+    ("cards-enrol", "cards_enrol"),
+    ("cards-write", "cards_write"),
+    ("cards-take-back", "cards_take_back"),
+    ("cards-check", "cards_check"),
+    // The Family Nest page (nest/page.rs).
+    ("nest-state", "nest_state"),
+    ("nest-slot-create", "nest_slot_create"),
+    ("nest-slot-change", "nest_slot_change"),
+    ("nest-invite", "nest_invite"),
+    ("nest-retention", "nest_retention"),
+    ("nest-host-settings", "nest_host_settings"),
+    ("nest-preview", "nest_preview"),
+    ("nest-maintain", "nest_maintain"),
+    ("nest-pair", "nest_pair"),
+    ("nest-settings", "nest_settings"),
+    ("nest-backup", "nest_backup"),
+    ("nest-check", "nest_check"),
+    ("nest-snapshots", "nest_snapshots"),
+    ("nest-restore", "nest_restore"),
+    ("nest-kit-drives", "nest_kit_drives"),
+    ("nest-kit-save", "nest_kit_save"),
+    ("nest-kit-text", "nest_kit_text"),
+    ("nest-machine-sign-in", "nest_machine_sign_in"),
+    ("nest-browse", "nest_browse"),
+    ("nest-forget", "nest_forget"),
+    ("nest-start-new-backups", "nest_start_new_backups"),
+    ("nest-kit-kept", "nest_kit_kept"),
+    // The family library (nest/library.rs).
+    ("nest-library", "nest_library"),
+    ("nest-library-sign-in", "nest_library_sign_in"),
+    ("nest-library-add", "nest_library_add"),
+    ("nest-library-change", "nest_library_change"),
+    ("nest-library-remove", "nest_library_remove"),
+    ("nest-library-find", "nest_library_find"),
+    ("nest-library-mark", "nest_library_mark"),
+];
+/// Every other route besides the page's files and the cats (ASSETS, cat_file):
+/// (method, path); a path ending in "/" is followed by an id. HEAD is answered as GET.
+const ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/status"),
+    ("GET", "/api/live"),
+    ("GET", "/api/processes"),
+    ("GET", "/api/control"),
+    ("GET", "/api/preferences"),
+    ("POST", "/api/preferences"),
+    ("GET", "/api/ask/"),
+];
+/// The development fixture's measurements (test-fixtures builds only, never installed).
+#[cfg(feature = "test-fixtures")]
+const FIXTURE_ROUTES: &[(&str, &str)] = &[("GET", "/__fixture_metrics")];
+#[cfg(not(feature = "test-fixtures"))]
+const FIXTURE_ROUTES: &[(&str, &str)] = &[];
+/// A request for a route in one of the lists above, or else its refusal: nothing outside
+/// them is ever handled, so a new route must be listed, and the route test then calls it
+/// without the PIN.
+fn listed(post: bool, path: &str) -> std::result::Result<(), &'static str> {
+    let method = if post { "POST" } else { "GET" };
+    let route = ROUTES.iter().chain(FIXTURE_ROUTES).any(|&(m, p)| {
+        m == method
+            && (p == path || (p.ends_with('/') && path.len() > p.len() && path.starts_with(p)))
+    });
+    let page = !post && (ASSETS.iter().any(|a| a.0 == path) || cat_file(path).is_some());
+    let op = post
+        && path
+            .strip_prefix("/api/control/")
+            .is_some_and(|name| CONTROL_OPS.iter().any(|o| o.0 == name));
+    let control = path == "/api/control" || path.starts_with("/api/control/");
+    match (route || page || op, post) {
+        (true, _) => Ok(()),
+        (false, true) if control => Err("E40"),
+        (false, false) if control => Err("E42"),
+        (false, true) => Err("E42"),
+        (false, false) => Err("E40"),
+    }
+}
+
 /// `/api/control` (GET: what can be controlled) and `/api/control/<op>` (POST).
 fn control(
     server: &Server,
@@ -927,44 +1177,11 @@ fn control(
 ) -> std::result::Result<(u16, Vec<u8>), &'static str> {
     let op = match (path, post) {
         ("/api/control", false) => "status",
-        (p, true) => match p.trim_start_matches("/api/control/") {
-            op @ ("unlock" | "fan" | "light" | "detect") => op,
-            "detect-cancel" => "detect_cancel",
-            "fan-group" => "fan_group",
-            "fan-name" => "fan_name",
-            "app-restart" => "app_restart",
-            "update-now" => "app_update_now",
-            "update-run" => "app_update_run",
-            "update-check" => "app_update_check",
-            "upgrade-nekoserver" => "app_upgrade_nekoserver",
-            "update-sources" => "app_recommended_sources",
-            "release-channel" => "app_release_channel",
-            "app-streaming-key" => "app_streaming_key",
-            "desktop-close" => "desktop_close",
-            "desktop-force" => "desktop_force",
-            "ask" => "app_ask",
-            "assist-check" => "app_assist_check",
-            "assist-run" => "app_assist_run",
-            "media-state" => "app_media_state",
-            "media-change" => "app_media_change",
-            "media-browse" => "app_media_browse",
-            "storage-state" => "app_storage_state",
-            "storage-look" => "app_storage_look",
-            "drive-use" => "app_drive_use",
-            "drive-release" => "app_drive_release",
-            "data-move" => "app_data_move",
-            "data-move-back" => "app_data_move_back",
-            "data-delete-old" => "app_data_delete_old",
-            "mirror-add" => "app_mirror_add",
-            "data-retry" => "app_data_retry",
-            "data-give-up" => "app_data_give_up",
-            "cards-list" => "cards_list",
-            "cards-enrol" => "cards_enrol",
-            "cards-write" => "cards_write",
-            "cards-take-back" => "cards_take_back",
-            "cards-check" => "cards_check",
-            _ => return Err("E40"),
-        },
+        (p, true) => CONTROL_OPS
+            .iter()
+            .find(|o| p.strip_prefix("/api/control/") == Some(o.0))
+            .map(|o| o.1)
+            .ok_or("E40")?,
         _ => return Err("E42"),
     };
     let body = match body.len() {
@@ -995,7 +1212,7 @@ fn is_local(forwarded: bool, host: &[u8]) -> bool {
 /// named (`named`), or the program on this computer that sent Tailscale's headers.
 fn caller(server: &Server, stream: &TcpStream, local: bool, named: Option<String>) -> Who {
     let source = if local {
-        connection_owner(server, stream).map(|uid| format!("account:{uid}"))
+        connection_owner(&server.tables, stream).map(|uid| format!("account:{uid}"))
     } else {
         forwarded_source(server, stream, named)
     };
@@ -1051,12 +1268,13 @@ fn ask(
     who: &Who,
     token: Option<&str>,
 ) {
-    // A device that has not unlocked does not take the one turn first: the turn was taken
-    // before the PIN was checked, so one posting without the PIN, again and again, held it
-    // while each check ran, and real questions got "Neko is still answering".
+    // A device that has not unlocked does not take the one turn: if the turn were taken
+    // before the PIN is checked, one posting without the PIN again and again would hold it
+    // while each check runs, and real questions would get "Neko is still answering".
     let unlocked = matches!(token, Some(t) if !t.is_empty());
     if !who.local && !unlocked {
-        let locked = json!({"ok": false, "error": "E43", "message": "Enter your PIN to ask Neko"});
+        let locked =
+            json!({"ok": false, "error": "E43", "message": "Enter your dashboard PIN to ask Neko"});
         return reply(
             stream,
             status_of("E43"),
@@ -1105,7 +1323,7 @@ fn ask(
             json!({"ok": true, "id": id, "model": model, "excerpt": ready["excerpt"], "question": ready["question"]})
         }
         Err(why) => {
-            json!({"ok": false, "error": "E21", "message": format!("{}: {why}", assist::NOT_AVAILABLE)})
+            json!({"ok": false, "error": "E21", "message": sentences([assist::NOT_AVAILABLE, &why])})
         }
     };
     reply(
@@ -1119,8 +1337,8 @@ fn ask(
 
 /// The dashboard's socket: the one systemd opened for it at the start of the computer
 /// (nekoserver-dashboard.socket, handed over as fd 3), so no other program can take the
-/// port first and collect the PIN the phones type in (the audit of 0.46.2). Started by
-/// hand (no socket handed over), it binds the port itself, as before.
+/// port first and collect the PIN the phones type in. Started by hand (no socket handed
+/// over), it binds the port itself.
 fn listener(port: u16) -> Result<TcpListener> {
     use std::os::unix::io::FromRawFd;
     let ours = std::env::var("LISTEN_PID")
@@ -1135,6 +1353,7 @@ fn listener(port: u16) -> Result<TcpListener> {
         return Ok(TcpListener::bind(("127.0.0.1", port))?);
     }
     // SAFETY: systemd hands the listening socket over as fd 3 (SD_LISTEN_FDS_START).
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let handed = unsafe { TcpListener::from_raw_fd(3) };
     let address = handed.local_addr()?;
     if address.port() != port || !address.ip().is_loopback() {
@@ -1146,24 +1365,26 @@ fn listener(port: u16) -> Result<TcpListener> {
 }
 pub fn run(a: &Args) -> Result<()> {
     if common::root() && !cfg!(feature = "test-fixtures") {
-        return Err(Error::new("Unprivileged user required"));
+        return Err(Error::new("The dashboard's web server doesn't run as the administrator. Run setup again: sudo bash install.sh"));
     }
     let assets = common::safe(&a.path("assets")?)?;
     if !fs::metadata(&assets)?.is_dir() {
-        return Err(Error::new("Assets directory required"));
+        return Err(Error::new("The folder with the dashboard's pages is missing. Run setup again: sudo bash install.sh"));
     }
     let status = common::safe(Path::new(
         &a.value("status", "/run/nekoserver-dashboard/status.json"),
     ))?;
     let n = a.number("port", 8787)?;
     if !(1024..=65535).contains(&n) {
-        return Err(Error::new("Invalid unprivileged port"));
+        return Err(Error::new("The dashboard's port must be 1024 or higher"));
     }
     let port = n as u16;
     let public = match a.value("public-host", "").as_str() {
         "" => None,
         name if valid_public(name) => Some(name.to_string()),
-        _ => return Err(Error::new("Invalid Tailscale dashboard name")),
+        _ => return Err(Error::new(
+            "The dashboard's Tailscale name is not valid. Run setup again: sudo bash install.sh",
+        )),
     };
     let listener = listener(port)?;
     let server = Arc::new(Server {
@@ -1192,8 +1413,8 @@ struct Pending {
     accepted: Instant,
 }
 /// The request is in, as far as the gatherer is concerned: its head and the body its
-/// Content-Length names (up to MAX_BODY; any other is for the worker to refuse), or a head
-/// too long to be one (the worker answers 431).
+/// Content-Length names (up to its path's body_limit; any other is for the worker to
+/// refuse), or a head too long to be one (the worker answers 431).
 fn gathered(buf: &[u8]) -> bool {
     let Some(end) = buf.windows(4).position(|b| b == b"\r\n\r\n") else {
         return buf.len() >= HEAD_LIMIT;
@@ -1209,7 +1430,8 @@ fn gathered(buf: &[u8]) -> bool {
         .find(|h| h.name.eq_ignore_ascii_case("content-length"))
         .and_then(|h| std::str::from_utf8(h.value).ok()?.parse::<usize>().ok())
         .unwrap_or(0);
-    length > MAX_BODY || buf.len() >= end + 4 + length
+    let path = req.path.unwrap_or("").split('?').next().unwrap_or("");
+    length > body_limit(path.as_bytes()) || buf.len() >= end + 4 + length
 }
 
 /// A connection whose request has come in whole: when it was accepted, and the request.
@@ -1290,10 +1512,9 @@ fn accept_new(listener: &TcpListener, pending: &mut VecDeque<Pending>) {
 }
 
 /// The server's loop. One thread (the gatherer) watches every connection whose request is
-/// still coming in and hands a request to a worker only once it is in whole. Before, each
-/// connection took a worker straight away: 200 connections that each sent half a request,
-/// opened again as soon as they were closed, kept all 16 workers and the queue full, and the
-/// page got no answer at all for as long as they went on (deep check 238).
+/// still coming in and hands a request to a worker only once it is in whole. If each
+/// connection took a worker straight away, a few hundred connections that each send half a
+/// request would keep all 16 workers and the queue full, and the page would get no answer.
 fn serve_on(listener: TcpListener, server: Arc<Server>) -> Result<()> {
     let (tx, rx) = mpsc::sync_channel::<Gathered>(QUEUE);
     start_workers(rx, &server);
@@ -1309,6 +1530,7 @@ fn serve_on(listener: TcpListener, server: Arc<Server>) -> Result<()> {
             })
             .collect();
         // SAFETY: `watched` is a live array of pollfd of the length given.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         unsafe { libc::poll(watched.as_mut_ptr(), watched.len() as libc::nfds_t, 100) };
         // What came in on each (pending has not changed since `watched` was made).
         let still: VecDeque<Pending> = pending
@@ -1331,7 +1553,7 @@ pub fn hardware() -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     #[test]
     fn tailscale_name_is_the_only_extra_host() {
@@ -1410,7 +1632,7 @@ mod tests {
                 "use": "in_place", "token": "t"})
         );
         // A folder taken away (its slot), the music backup's answer, and a folder made on an
-        // Extra drive (1.0.1): each reaches the control service, which checks it.
+        // Extra drive: each reaches the control service, which checks it.
         for (body, key, value) in [
             (
                 json!({"change": "remove", "kind": "tv", "slot": "tv-2", "path": "/mnt/nas/tv"}),
@@ -1460,13 +1682,46 @@ mod tests {
         let tick = json!({"kind": "photos", "to": "d3", "beside_ok": true});
         let request = control_request("app_data_move", &tick, &Who::default(), None);
         assert_eq!(request["beside_ok"], true, "{request}");
+        // So do the ticks for an away drive's old copy and for a disk a mirror could take.
+        let tick = json!({"drive": "d3", "old_copy_ok": true});
+        let request = control_request("app_drive_release", &tick, &Who::default(), None);
+        assert_eq!(request["old_copy_ok"], true, "{request}");
+        let tick = json!({"disk": "ata-X_1", "how": "erase", "extra_ok": true});
+        let request = control_request("app_drive_use", &tick, &Who::default(), None);
+        assert_eq!(request["extra_ok"], true, "{request}");
+        let tick = json!({"kind": "photos", "copy": "c", "saved_ok": true});
+        let request = control_request("app_data_delete_old", &tick, &Who::default(), None);
+        assert_eq!(request["saved_ok"], true, "{request}");
         let request = control_request("app_media_change", &drive, &Who::default(), None);
         assert!(request.get("disk").is_none() && request.get("confirm").is_none());
         let request = control_request("app_restart", &body, &Who::default(), None);
         assert_eq!(request, json!({"op": "app_restart", "local": false}));
     }
-    /// Deep check 642, run through this service on the lab: the page sent the question
-    /// before a follow-up, and it was dropped here, so the model still got it alone.
+    /// A fan group's and a fan's name, the group's outputs and its removal reach the
+    /// control service, so the fan cards can save them.
+    #[test]
+    fn fan_groups_and_names_reach_the_control_service() {
+        let group = json!({"group": "g1", "name": "Case fans", "outputs": ["a", "b"],
+            "setting": {"mode": "automatic"}, "delete": true});
+        let request = control_request("fan_group", &group, &Who::default(), None);
+        assert_eq!(
+            request,
+            json!({"op": "fan_group", "local": false, "group": "g1", "name": "Case fans",
+                "outputs": ["a", "b"], "setting": {"mode": "automatic"}, "delete": true})
+        );
+        let name = json!({"kind": "output", "id": "hwmon1/pwm1", "name": "Front"});
+        let request = control_request("fan_name", &name, &Who::default(), None);
+        assert_eq!(
+            request,
+            json!({"op": "fan_name", "local": false, "kind": "output", "id": "hwmon1/pwm1",
+                "name": "Front"})
+        );
+        // Other requests do not get them.
+        let request = control_request("fan", &group, &Who::default(), None);
+        assert!(request.get("outputs").is_none() && request.get("delete").is_none());
+    }
+    /// The question before a follow-up, and its answer, reach the control service, so the
+    /// model does not get the follow-up alone.
     #[test]
     fn a_follow_up_reaches_the_control_service_with_the_question_before() {
         let before = json!({"question": "Why did it fail?", "answer": "The HDD is full."});
@@ -1516,10 +1771,10 @@ mod tests {
     }
     #[test]
     fn the_control_service_away_is_not_said_as_fans_and_lights() {
-        // Seen on Ask Neko's PIN dialog with the control service stopped: "E21 · Fan and
-        // light control unavailable" while asking a question.
+        // With the control service stopped, Ask Neko's PIN dialog must not say "E21 · Fan
+        // and light control unavailable" while asking a question.
         let (_, _, said) = error_entry("E21");
-        assert_eq!(said, "The control service is not running");
+        assert_eq!(said, "Server controls are unavailable");
         assert!(!said.to_lowercase().contains("fan"));
     }
     #[test]
@@ -1577,7 +1832,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let (accepted, _) = listener.accept().unwrap();
-        let root = std::env::temp_dir().join(format!("neko-queue-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-queue-{}", std::process::id()));
         let server = Server {
             assets: root.join("assets"),
             status: root.join("status.json"),
@@ -1598,16 +1853,16 @@ mod tests {
         let _ = client.set_read_timeout(Some(Duration::from_secs(1)));
         assert_eq!(client.read_to_end(&mut answer).unwrap_or(0), 0);
     }
-    /// Deep check 238: 200 connections that each sent half a request, opened again as soon as
-    /// they were closed, kept every worker and the queue full, and the page got no answer.
-    /// With the gatherer they cost a worker nothing: a request is answered meanwhile.
+    /// 200 connections that each send half a request, opened again as soon as they are
+    /// closed, cost a worker nothing: the gatherer holds them, and a real request is
+    /// answered meanwhile.
     #[test]
     fn refused_heads_whose_body_never_comes_keep_no_worker() {
-        // T5's review of INT-flake-1b: 64 heads that name a body too big and then send
-        // nothing. What is left of them is read off the workers, so the page is answered.
+        // 64 heads that name a body too big and then send nothing. What is left of them is
+        // read off the workers, so the page is answered.
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let root = std::env::temp_dir().join(format!("neko-unread-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-unread-{}", std::process::id()));
         let server = Arc::new(Server {
             assets: root.join("assets"),
             status: root.join("status.json"),
@@ -1654,7 +1909,7 @@ mod tests {
     fn slow_connections_do_not_keep_a_request_waiting() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let root = std::env::temp_dir().join(format!("neko-slow-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-slow-{}", std::process::id()));
         let server = Arc::new(Server {
             assets: root.join("assets"),
             status: root.join("status.json"),
@@ -1692,7 +1947,7 @@ mod tests {
                 started.elapsed()
             );
         }
-        // Each slow one is closed at its time limit, as before.
+        // Each slow one is closed at its time limit.
         thread::sleep(REQUEST_TIME + Duration::from_millis(500));
         let mut byte = [0u8; 1];
         let _ = slow[0].set_read_timeout(Some(Duration::from_secs(2)));
@@ -1718,7 +1973,7 @@ mod tests {
     /// Requests against a real server on a free port, with a temporary snapshot.
     #[test]
     fn the_server_answers_with_pages_readings_and_coded_errors() {
-        let root = std::env::temp_dir().join(format!("neko-serve-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-serve-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("assets")).unwrap();
         for file in asset_files() {
@@ -1736,7 +1991,7 @@ mod tests {
         let host = format!("127.0.0.1:{port}");
         assert!(get("/", &host).ends_with("asset index.html"));
         assert!(get("/manifest.webmanifest", &host).contains("application/manifest+json"));
-        // The review of 0.47.0: a file the browser already has is not sent again.
+        // A file the browser already has is not sent again.
         let first = get("/style.css", &host);
         let tag = first
             .lines()
@@ -1747,7 +2002,7 @@ mod tests {
         assert!(again.starts_with("HTTP/1.1 304 Not Modified"), "{again}");
         // The cats are served from shared.json's lists, and nothing else that looks like one.
         assert!(get("/cat-breezy-small.webp", &host).contains("image/webp"));
-        // Every cat has its big animation since 0.47.2 (the stand-in for a small one).
+        // Every cat has its big animation (the stand-in for a small one).
         assert!(get("/cat-breezy.webp", &host).contains("image/webp"));
         assert!(get("/cat-tiger.webp", &host).contains("E40")); // not one of the cats
         assert!(get("/cat-../index.html", &host).contains("E40"));
@@ -1821,7 +2076,7 @@ mod tests {
             .clone()
     }
     /// A connection table line as the kernel writes it (IPv4, this computer's order).
-    fn table_line(client: SocketAddr, server: SocketAddr, uid: u32) -> String {
+    pub(crate) fn table_line(client: SocketAddr, server: SocketAddr, uid: u32) -> String {
         let hex = |a: SocketAddr| match a.ip() {
             IpAddr::V4(v4) => format!("{:08X}:{:04X}", u32::from_ne_bytes(v4.octets()), a.port()),
             IpAddr::V6(_) => unreachable!(),
@@ -1832,7 +2087,7 @@ mod tests {
             hex(server)
         )
     }
-    const TABLE_HEAD: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
+    pub(crate) const TABLE_HEAD: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
     #[test]
     fn the_owner_of_a_connection_is_read_from_the_kernels_tables() {
         let client: SocketAddr = "127.0.0.1:53412".parse().unwrap();
@@ -1890,11 +2145,12 @@ mod tests {
             None
         );
     }
-    /// 1.1.0, the Themes page: a person's theme is kept for who Tailscale names, and for
+    /// The Themes page: a person's theme is kept for who Tailscale names, and for
     /// the server's own browser; Tailscale's header from any other program names nobody.
     #[test]
     fn a_theme_is_kept_for_the_person_tailscale_names_and_for_the_server_itself() {
-        let root = std::env::temp_dir().join(format!("neko-prefs-http-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-prefs-http-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("prefs")).unwrap();
         let table = root.join("tcp");
@@ -1923,6 +2179,7 @@ mod tests {
         };
         // The server's own browser.
         assert_eq!(ask(None, "", None)["who"], "this server");
+        assert_eq!(ask(None, "", None)["local"], true);
         let saved = ask(None, "", Some(r#"{"look":"neko","theme":"light"}"#));
         assert_eq!(
             saved["preferences"],
@@ -1932,7 +2189,7 @@ mod tests {
         let amy = "X-Forwarded-For: 100.64.0.7\r\nTailscale-User-Login: amy@x\r\n";
         assert_eq!(
             ask(Some(0), amy, None),
-            json!({"ok": true, "who": "amy@x", "kept": true, "preferences": null})
+            json!({"ok": true, "who": "amy@x", "local": false, "kept": true, "preferences": null})
         );
         ask(Some(0), amy, Some(r#"{"look":"professional"}"#));
         assert_eq!(
@@ -1945,7 +2202,7 @@ mod tests {
         let posed = ask(Some(968), amy, Some(r#"{"look":"neko"}"#));
         assert_eq!(
             posed,
-            json!({"ok": true, "who": null, "kept": false, "preferences": null})
+            json!({"ok": true, "who": null, "local": false, "kept": false, "preferences": null})
         );
         assert_eq!(
             ask(Some(0), amy, None)["preferences"],
@@ -1962,7 +2219,7 @@ mod tests {
     /// itself, never as a device on the tailnet; Tailscale (root) is a device.
     #[test]
     fn a_local_program_posing_as_tailscale_is_counted_as_itself() {
-        let root = std::env::temp_dir().join(format!("neko-program-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-program-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let socket = root.join("control.sock");
@@ -1992,6 +2249,146 @@ mod tests {
     /// Fan and light requests reach the control service only from the page itself,
     /// with `local` decided by the server and never by the page.
     #[test]
+    fn the_family_nest_fields_reach_the_control_service_for_its_own_requests_only() {
+        let who = Who {
+            local: true,
+            source: None,
+        };
+        let body = json!({"name": "Dana", "quota_gb": 2, "household": "Gran", "invite": "NEST1-x",
+            "folders": ["/srv/share"], "passphrase": "a long passphrase"});
+        let slot = control_request("nest_slot_create", &body, &who, None);
+        assert_eq!(slot["name"], "Dana");
+        assert_eq!(slot["quota_gb"], 2);
+        assert_eq!(slot["household"], "Gran");
+        let pair = control_request("nest_pair", &body, &who, None);
+        assert_eq!(pair["invite"], "NEST1-x");
+        assert_eq!(pair["folders"][0], "/srv/share");
+        // Another page's request never carries them: a passphrase stays with Family Nest.
+        let other = control_request("app_recommended_sources", &body, &who, None);
+        assert!(other.get("passphrase").is_none() && other.get("invite").is_none());
+    }
+
+    #[test]
+    fn the_vpn_cards_fields_reach_the_control_service_for_its_own_request_only() {
+        let who = Who {
+            local: false,
+            source: Some("ip:100.64.0.2".into()),
+        };
+        let body = json!({"pin": "1234", "switch": "on", "file": "[Interface]\n", "user": "me",
+            "password": "secret", "other": 1});
+        let sent = control_request("app_download_vpn", &body, &who, None);
+        for key in ["pin", "switch", "file", "user", "password"] {
+            assert_eq!(sent[key], body[key], "{key}");
+        }
+        assert!(sent.get("other").is_none());
+        // The page's name for it, and no other request carries the file or the login.
+        assert!(CONTROL_OPS.contains(&("download-vpn", "app_download_vpn")));
+        for op in [
+            "app_restart",
+            "app_streaming_key",
+            "nest_settings",
+            "app_media_change",
+        ] {
+            let other = control_request(op, &body, &who, None);
+            for key in ["switch", "file", "user", "password"] {
+                assert!(other.get(key).is_none(), "{op} {key}");
+            }
+        }
+        // Every field the control service reads is passed on.
+        let control = include_str!("control.rs");
+        let start = control.find("fn download_vpn(config").unwrap();
+        let body = &control[start..start + control[start..].find("\n}\n").unwrap()];
+        for field in body.split("request[\"").skip(1) {
+            let field = &field[..field.find('"').unwrap()];
+            assert!(VPN_FIELDS.contains(&field), "{field}");
+        }
+    }
+
+    #[test]
+    fn the_add_apps_fields_reach_the_control_service_for_its_own_request_only() {
+        let who = Who {
+            local: false,
+            source: Some("ip:100.64.0.2".into()),
+        };
+        let body =
+            json!({"item": "media_music", "option": true, "unit": "x.service", "switch": "on"});
+        let sent = control_request("app_add", &body, &who, None);
+        assert_eq!(sent["op"], "app_add");
+        assert_eq!(sent["item"], "media_music");
+        assert_eq!(sent["option"], true);
+        // Only the item and its tick: never a unit name, nor another page's field.
+        assert!(sent.get("unit").is_none() && sent.get("switch").is_none());
+        // The tick reaches no other request ("item" is Ask Neko's field too).
+        for op in ["app_restart", "app_download_vpn", "nest_settings"] {
+            let other = control_request(op, &body, &who, None);
+            assert!(other.get("option").is_none(), "{op}");
+        }
+        assert!(CONTROL_OPS.contains(&("app-add", "app_add")));
+        // Every field the control service reads for it is passed on.
+        let control = include_str!("control.rs");
+        let start = control.find("fn start_add(config").unwrap();
+        let body = &control[start..start + control[start..].find("\n}\n").unwrap()];
+        for field in body.split("request[\"").skip(1) {
+            let field = &field[..field.find('"').unwrap()];
+            assert!(ADD_FIELDS.contains(&field), "{field}");
+        }
+    }
+
+    #[test]
+    fn the_family_library_and_its_sign_ins_are_waited_for_longer() {
+        // Adding a family member asks three apps in turn and may wait for the change before
+        // it: cut off at 15 s, its one-time password would never be shown.
+        for op in [
+            "nest_library_add",
+            "nest_library_mark",
+            "nest_library_sign_in",
+            "nest_machine_sign_in",
+            // The page's state asks the nest machine's Tailscale (up to 20 s) when Docker is slow.
+            "nest_state",
+        ] {
+            assert_eq!(wait_for(op), NEST_WAIT, "{op}");
+        }
+        assert_eq!(wait_for("fan"), CONTROL_WAIT);
+        assert!(NEST_WAIT > Duration::from_secs(60 + 120));
+    }
+
+    #[test]
+    fn only_the_vpn_file_may_be_bigger_than_the_other_requests() {
+        assert_eq!(body_limit(b"/api/control/download-vpn"), VPN_FILE_BODY);
+        for path in [
+            "/api/control/fan",
+            "/api/control/download-vpn/x",
+            "/api/control/ask",
+            "/",
+        ] {
+            assert_eq!(body_limit(path.as_bytes()), MAX_BODY, "{path}");
+        }
+        // A provider's OpenVPN file at the largest NekoServer keeps (32 KB), sent as JSON
+        // with the PIN and a login, fits; and the control service reads all of it.
+        let file = "a".repeat(32 * 1024 - 64) + &"\n".repeat(64);
+        let sent = json!({"pin": "123456", "switch": "on", "file": file, "user": "u".repeat(256),
+            "password": "p".repeat(256)})
+        .to_string();
+        assert!(sent.len() <= VPN_FILE_BODY);
+        assert!(sent.len() + 4096 <= crate::control::REQUEST_LINE as usize);
+        let length = sent.len().to_string();
+        let path = VPN_FILE_PATH;
+        assert_eq!(
+            body_length(&[length.as_bytes()], true, body_limit(path.as_bytes())),
+            Some(sent.len())
+        );
+        assert_eq!(
+            body_length(&[length.as_bytes()], true, body_limit(b"/api/control/fan")),
+            None
+        );
+        let head = format!("POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n");
+        assert!(!gathered(head.as_bytes()));
+        assert!(gathered(format!("{head}{sent}").as_bytes()));
+        let fan = head.replace(path, "/api/control/fan");
+        assert!(gathered(fan.as_bytes()), "refused at once, by the worker");
+    }
+
+    #[test]
     fn the_sources_answer_and_the_tmdb_key_reach_the_control_service_for_their_own_request_only() {
         let who = Who {
             local: true,
@@ -2017,7 +2414,7 @@ mod tests {
 
     #[test]
     fn control_requests_are_checked_and_forwarded() {
-        let root = std::env::temp_dir().join(format!("neko-control-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-control-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let socket = root.join("control.sock");
@@ -2126,7 +2523,7 @@ mod tests {
                 (Some("look"), Some("/mnt"))
             );
         }
-        // The Drives page's requests (1.0.1 contract §3) reach it by their names.
+        // The Drives page's requests reach it by their names.
         for (path, op) in [
             ("storage-state", "app_storage_state"),
             ("storage-look", "app_storage_look"),
@@ -2179,7 +2576,7 @@ Sec-Fetch-Dest: document
         // A body over MAX_BODY is refused from its Content-Length alone, before any of it is
         // read. The head is sent and the answer read before the body is: had the body been
         // sent with the head, the server would close with it unread, and that close can
-        // reset the connection before the answer is read (it failed so on CI twice).
+        // reset the connection before the answer is read, making the test flaky.
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         write!(
             s,
@@ -2204,13 +2601,200 @@ Sec-Fetch-Dest: document
         assert_eq!(seen(&status)["op"], "status");
         let _ = fs::remove_dir_all(&root);
     }
+
+    /// The routes anyone may use without the PIN, each with the reason: (method, path,
+    /// why). A path ending in "/" is followed by an id. The page's own files and the cats
+    /// are open too (the same for everyone, and no readings in them).
+    const OPEN: &[(&str, &str, &str)] = &[
+        (
+            "GET",
+            "/api/status",
+            "the readings every tailnet device is shown; no secret in them",
+        ),
+        ("GET", "/api/live", "live temperatures, load and fan speeds"),
+        (
+            "GET",
+            "/api/processes",
+            "the running programs' names, for the Processes page",
+        ),
+        (
+            "GET",
+            "/api/control",
+            "fan and light state, the actions, and whether this browser is unlocked",
+        ),
+        ("GET", "/api/preferences", "the asker's own theme"),
+        ("POST", "/api/preferences", "the asker's own theme"),
+        ("POST", "/api/control/unlock", "the PIN check itself"),
+        (
+            "GET",
+            "/api/ask/",
+            "an Ask Neko answer, only to the session that asked (checked below)",
+        ),
+        (
+            "GET",
+            "/__fixture_metrics",
+            "development fixture builds only, never installed",
+        ),
+    ];
+    /// Open without the PIN on the server itself only, never to another device: the fans
+    /// and the lights (the fans keep their floor and go to full speed when hot whatever is
+    /// chosen). POST /api/control/<name>.
+    const SERVER_ONLY: &[&str] = &[
+        "fan",
+        "fan-group",
+        "fan-name",
+        "detect",
+        "detect-cancel",
+        "light",
+    ];
+    /// The real control service on `socket`, with a PIN chosen.
+    fn real_control(root: &Path, socket: &Path) {
+        use crate::control::{answer_on, pin_record, Fans, Gate, Lighting, Service};
+        let board = crate::fans::tests::Board::new("routes");
+        let controller =
+            crate::fans::Controller::new(crate::fans::discover(&board.hwmon()), Default::default());
+        let config = root.join("control-config");
+        let run_dir = root.join("control-run");
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(&run_dir).unwrap();
+        let service = Service::new(
+            Fans::new(controller, config.clone(), run_dir),
+            Lighting::new(json!({}), crate::openrgb::tests::nowhere(), config),
+            Gate::new(Some(pin_record("13572468", "salt"))),
+            true,
+        );
+        let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+        answer_on(listener, service);
+    }
+    /// Every route the server answers (its lists: ROUTES, CONTROL_OPS and the page's files;
+    /// nothing outside them is handled) is asked without an unlock, with a wrong one, from
+    /// the server itself and from a tailnet device as Tailscale Serve passes it on. Each must
+    /// be refused for the PIN (E43), unless OPEN or SERVER_ONLY above says why it is not: a
+    /// new route fails here until someone decides.
+    #[test]
+    fn every_route_needs_the_pin_unless_it_is_listed_as_open() {
+        let _one_ask = crate::assist::tests::SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = crate::testkit::temp_dir().join(format!("neko-routes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let socket = root.join("control.sock");
+        real_control(&root, &socket);
+        let public = "neko.tail1234.ts.net";
+        let port = test_server(root.clone(), &root, socket, Some(public));
+        let mut routes: Vec<(&str, String)> = ROUTES
+            .iter()
+            .chain(FIXTURE_ROUTES)
+            .map(|&(method, path)| (method, path.to_string()))
+            .chain(
+                CONTROL_OPS
+                    .iter()
+                    .map(|o| ("POST", format!("/api/control/{}", o.0))),
+            )
+            .collect();
+        routes.extend(ASSETS.iter().map(|a| ("GET", a.0.to_string())));
+        routes.extend(asset_files().into_iter().filter_map(|file| {
+            let path = format!("/{file}");
+            cat_file(&path).map(|_| ("GET", path))
+        }));
+        let open = |method: &str, path: &str| {
+            OPEN.iter().any(|&(m, p, _)| m == method && p == path)
+                || ASSETS.iter().any(|a| a.0 == path)
+                || cat_file(path).is_some()
+        };
+        let server_only = |path: &str| {
+            path.strip_prefix("/api/control/")
+                .is_some_and(|name| SERVER_ONLY.contains(&name))
+        };
+        // No reason is kept for a route that is gone.
+        for (method, path, _) in OPEN {
+            let fixture = *path == "/__fixture_metrics" && !cfg!(feature = "test-fixtures");
+            assert!(
+                fixture || routes.iter().any(|(m, p)| m == method && p == path),
+                "{method} {path}"
+            );
+        }
+        for name in SERVER_ONLY {
+            assert!(CONTROL_OPS.iter().any(|o| o.0 == *name), "{name}");
+        }
+        let local = format!("127.0.0.1:{port}");
+        let tailnet = format!("{public}:{PUBLIC_PORT}");
+        // A token of the right length that no unlock ever gave out.
+        let wrong = format!("X-Neko-Token: {}\r\n", "0".repeat(48));
+        let forwarded = format!("X-Forwarded-For: 100.64.0.7\r\nX-Forwarded-Host: {tailnet}\r\nTailscale-User-Login: amy@example.com\r\n");
+        let callers = [
+            ("the server itself, no unlock", &local, String::new(), false),
+            (
+                "the server itself, a wrong unlock",
+                &local,
+                wrong.to_string(),
+                false,
+            ),
+            (
+                "a tailnet device, no unlock",
+                &tailnet,
+                forwarded.clone(),
+                true,
+            ),
+            (
+                "a tailnet device, a wrong unlock",
+                &tailnet,
+                format!("{forwarded}{wrong}"),
+                true,
+            ),
+        ];
+        let mut opened = vec![];
+        for (method, route) in &routes {
+            let path = match route.strip_suffix('/') {
+                Some(prefix) => format!("{prefix}/an-id"),
+                None => route.clone(),
+            };
+            for (who, host, headers, remote) in &callers {
+                if open(method, route) || (!remote && server_only(route)) {
+                    continue;
+                }
+                let origin = if *remote { "https" } else { "http" };
+                let body = if *method == "POST" { "{}" } else { "" };
+                let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                write!(
+                    s,
+                    "{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}://{host}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                let mut answer = String::new();
+                let _ = s.read_to_string(&mut answer);
+                if !(answer.starts_with("HTTP/1.1 403") && answer.contains("\"E43\"")) {
+                    let first = answer.lines().next().unwrap_or("no answer");
+                    opened.push(format!("{method} {path} ({who}): {first}"));
+                }
+            }
+        }
+        assert!(
+            opened.is_empty(),
+            "answered without the PIN, and not listed as open:\n{}",
+            opened.join("\n")
+        );
+        // The open Ask Neko answers go to the session that asked alone.
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            s,
+            "GET /api/ask/an-id HTTP/1.1\r\nHost: {tailnet}\r\n{forwarded}{wrong}\r\n"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        let _ = s.read_to_string(&mut answer);
+        assert!(answer.contains("\"E40\""), "{answer}");
+        let _ = fs::remove_dir_all(&root);
+    }
     /// A request over MAX_BODY sent the way a browser sends it, head and body together (a
-    /// long log pasted into Ask Neko): the refusal (400, E42) reaches the client. The server
-    /// used to close with the body unread, and that close reset the connection: the page
-    /// said "Can't reach the server" instead.
+    /// long log pasted into Ask Neko): the refusal (400, E42) reaches the client, not a
+    /// reset connection that the page would show as "Can't reach the server".
     #[test]
     fn an_oversized_body_sent_whole_still_gets_its_refusal() {
-        let root = std::env::temp_dir().join(format!("neko-oversized-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-oversized-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let port = test_server(root.clone(), &root, root.join("control.sock"), None);
@@ -2238,18 +2822,8 @@ Sec-Fetch-Dest: document
             s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
             // The client acknowledges what it gets a little later, as one over Wi-Fi or
             // Tailscale does: the answer's body then waits in the server to be sent (its
-            // head is not acknowledged yet), and a reset at the close threw it away.
-            let off: libc::c_int = 0;
-            // SAFETY: a live socket, and an int option of the size given.
-            unsafe {
-                libc::setsockopt(
-                    s.as_raw_fd(),
-                    libc::IPPROTO_TCP,
-                    libc::TCP_QUICKACK,
-                    (&off as *const libc::c_int).cast(),
-                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-                );
-            }
+            // head is not acknowledged yet), and a reset at the close would throw it away.
+            crate::testkit::slow_acks(&s);
             let _ = write!(
                 s,
                 "POST /api/control/ask HTTP/1.1\r\nHost: {local}\r\nOrigin: http://{local}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n{length}\r\n\r\n{body}"
@@ -2268,7 +2842,7 @@ Sec-Fetch-Dest: document
     }
     #[test]
     fn the_snapshot_is_checked_to_be_the_collectors() {
-        let root = std::env::temp_dir().join(format!("neko-snapshot-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-snapshot-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let server = Server {
@@ -2391,7 +2965,7 @@ Sec-Fetch-Dest: document
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6): the gatherer's two steps.
+/// Tests of the gatherer's two steps.
 #[cfg(test)]
 mod split_tests {
     use super::*;
@@ -2430,5 +3004,41 @@ mod split_tests {
             accept_new(&listener, &mut pending);
         }
         assert_eq!(pending.len(), 3);
+    }
+
+    #[test]
+    fn take_back_is_given_the_cards_the_page_showed() {
+        let body = json!({"set": "s", "numbers": [1, 2], "pin": "1"});
+        let request = control_request("cards_take_back", &body, &Who::default(), None);
+        assert_eq!(
+            (&request["set"], &request["numbers"]),
+            (&json!("s"), &json!([1, 2]))
+        );
+        let other = control_request("cards_list", &body, &Who::default(), None);
+        assert!(other.get("numbers").is_none());
+    }
+
+    #[test]
+    fn every_field_the_nest_page_reads_is_passed_on() {
+        // The page code (nest/page.rs) reads request["..."]; a field not in NEST_FIELDS
+        // never reaches it from a real browser, though its own tests (which call it
+        // directly) pass.
+        // The family library's requests are read in nest/library.rs.
+        let page = [
+            include_str!("nest/page.rs"),
+            include_str!("nest/library.rs"),
+        ]
+        .concat();
+        let read: std::collections::BTreeSet<&str> = page
+            .split("request[\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        for field in read {
+            assert!(
+                NEST_FIELDS.contains(&field),
+                "the page reads {field}, which is not passed on"
+            );
+        }
     }
 }

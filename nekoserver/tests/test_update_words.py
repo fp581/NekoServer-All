@@ -1,7 +1,8 @@
-"""Gate run D (an update from 0.48.2): setup said a first install's words on a server set
-up already: "Nothing is installed yet", "Apps to install", "a PIN you choose", "about an
-hour", and the welcome's list of what a first install does."""
+"""On a server set up already, setup does not say a first install's words: "Nothing is
+installed yet", "Apps to install", "a PIN you choose", "about an hour", and the welcome's
+list of what a first install does."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path
@@ -35,38 +36,41 @@ class UpdateWordsTests(unittest.TestCase):
         self.assertIn('Apps on this server', update)
         self.assertNotIn('Apps to install', update)
         self.assertIn('The dashboard, with the PIN it has', update['Always set up'])
-        self.assertIn('Your accounts, settings and files are kept.', update['What happens next'][0])
+        self.assertIn('Your accounts, settings and files stay as they are.', update['What happens next'])
 
-    def test_the_update_welcome_is_short_and_says_nothing_changes_before_the_approval(self):
+    def test_the_update_welcome_is_short_and_says_no_app_changes_before_the_approval(self):
         import wizard
 
         said = ' '.join(wizard.UPDATE_WELCOME)
-        self.assertIn('nothing changes until you approve', said)
+        self.assertIn('no app is changed until you approve', said)
         self.assertNotIn('Have ready', said)
 
     def test_a_first_install_has_no_settings_yet_and_gets_the_full_welcome(self):
-        # The fresh install of the gate's J01 run stopped here: the settings were None.
+        # A fresh install has no settings yet (None): the welcome must not stop on that.
         import wizard
 
+        # (Each ends with the line on this Linux's support: tests/test_linux_support.py.)
         with mock.patch.object(neko_common, 'server_exists', return_value=False) as exists:
-            self.assertIs(wizard.welcome(None), wizard.WELCOME)
+            self.assertEqual(wizard.welcome(None)[: len(wizard.WELCOME)], wizard.WELCOME)
         exists.assert_called_once_with({})
         with mock.patch.object(neko_common, 'server_exists', return_value=True):
-            self.assertIs(wizard.welcome({'data_mount': '/srv/nekoserver'}), wizard.UPDATE_WELCOME)
+            said = wizard.welcome({'data_mount': '/srv/nekoserver'})
+            self.assertEqual(said[: len(wizard.UPDATE_WELCOME)], wizard.UPDATE_WELCOME)
 
 
 class SourcesSaidTests(unittest.TestCase):
     def test_the_review_says_the_sources_are_asked_once_prowlarr_runs(self):
         asked = sections(False)['Setup stops to ask you']
-        self.assertIn('Which download sources to add (the recommended ones are ticked), once Prowlarr runs', asked)
+        self.assertIn('Which download sources to add (the recommended ones are selected), once Prowlarr runs', asked)
         none = {**SETTINGS, 'media_apps': {'photos': True, 'movies': False, 'music': False}}
         with mock.patch.object(neko_common, 'server_exists', return_value=False):
             asked = dict(explanations.review(none))['Setup stops to ask you']
         self.assertFalse([line for line in asked if 'download sources' in line])
 
     def test_a_first_install_says_the_backup_password_is_asked(self):
-        """The 0.52.2 docs round (T4b-08): the monthly-backup step stops for it after the approval."""
-        line = 'Choose a password to encrypt your saved app logins. Enter it twice'
+        """The monthly-backup step stops for the backup password after the approval, and the
+        welcome says so."""
+        line = explanations.BACKUP_PASSWORD_ASKED
         self.assertIn(line, sections(False)['Setup stops to ask you'])
         self.assertNotIn(line, sections(True)['Setup stops to ask you'])
 
@@ -76,10 +80,10 @@ if __name__ == '__main__':
 
 
 class SecondRunWindowWordsTests(unittest.TestCase):
-    """1.0-rc T3-2: run again on an installed server ("Change apps or settings"), the setup
-    window still said "Nothing is installed yet" beside Continue and "Nothing has been
-    installed yet" under "Review your changes" (the terminal said "Nothing changes until
-    you approve"). The words come with the review now, as the title does."""
+    """Run again on an installed server ("Change apps or settings"), the setup window says
+    what the terminal says ("Nothing changes until you approve"), not "Nothing is installed
+    yet" or "Nothing has been installed yet": the words come with the review, as the title
+    does."""
 
     def review(self, exists):
         import threading
@@ -102,9 +106,10 @@ class SecondRunWindowWordsTests(unittest.TestCase):
         first = self.review(False)
         self.assertEqual(
             first['intro'],
-            'Prerequisite packages are installed. Your selected apps will be set up after you approve. Review your choices before continuing.',
+            explanations.REVIEW_INTRO,
         )
+        self.assertIn('when you press Install selected apps', first['intro'])
         self.assertEqual(
             first['note'],
-            'Prerequisite packages are installed. Your selected apps will be set up after you approve. Next, choose where to keep your apps and files.',
+            explanations.CHOOSE_NOTE,
         )

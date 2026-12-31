@@ -1,13 +1,13 @@
-"""1.0 round T1-R13: a whole-server restore put Sonarr's and Radarr's settings back
-(APP-BACKUPS.md), with the old server's qBittorrent login in them; qBittorrent is new, with
-a new login. Their retries with the old one got their address banned by qBittorrent, and
-setup's plain save of the new login failed, because Sonarr and Radarr test a download client
-before they save it and the ban refused the test: "could not save the new qBittorrent login
-(... HTTP 400: Authentication Failure); enter it in sonarr", a page that fails the same way.
-Downloads stayed broken. The login is saved so that the ban cannot stop it (forceSave), the
-ban is cleared by restarting qBittorrent (its ban list is in memory) when nothing in it would
-be harmed by that, and the client is tested again, with the truth said."""
+"""A whole-server restore puts Sonarr's and Radarr's settings back (APP-BACKUPS.md) with the
+old server's qBittorrent login in them, while qBittorrent is new, with a new login. Their
+retries with the old one get their address banned by qBittorrent, and Sonarr and Radarr test
+a download client before they save it, so a plain save of the new login is refused (HTTP
+400: Authentication Failure), in their own pages too. So the login is saved so that the ban
+cannot stop it (forceSave), the ban is cleared by restarting qBittorrent (its ban list is in
+memory) when nothing in it would be harmed by that, and the client is tested again, with the
+truth said."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import sys
 import tempfile
@@ -46,7 +46,7 @@ def client(app, username='old_server_login'):
 
 
 class Rig:
-    """Sonarr's and Radarr's API and qBittorrent as T1 met them: each app holds the old
+    """Sonarr's and Radarr's API and qBittorrent after such a restore: each app holds the old
     login and its address is banned. A plain save is tested first and refused; a forced one
     is taken (202); the test is refused while the ban lasts; a restart of qBittorrent ends it."""
 
@@ -98,7 +98,7 @@ class BannedDownloadClientTests(unittest.TestCase):
         self.root = tmp.name
         self.stored = {'username': 'neko_new', 'password': 'new-' + 'x' * 12, 'state': 'verified'}
 
-    def connected(self, rig, apps=('sonarr', 'radarr'), pass_on=False):
+    def connected(self, rig, apps=('sonarr', 'radarr'), pass_on=False, apply=True):
         said = []
         with (
             mock.patch.object(self.connect, 'request', rig.request),
@@ -114,7 +114,7 @@ class BannedDownloadClientTests(unittest.TestCase):
                 if pass_on:
                     self.connect.pass_on_login(self.root, apps)
                 else:
-                    self.connect.configure_download_clients(self.root, True, apps)
+                    self.connect.configure_download_clients(self.root, apply, apps)
                 error = None
             except RuntimeError as exc:
                 error = str(exc)
@@ -138,6 +138,14 @@ class BannedDownloadClientTests(unittest.TestCase):
         self.assertIn('radarr: its download client signs in to qBittorrent with the current login', said)
         self.assertNotIn('Settings, Download Clients', said)
 
+    def test_a_preview_saves_no_login_and_restarts_nothing(self):
+        rig = Rig()
+        said, error = self.connected(rig, apply=False)
+        self.assertIsNone(error)
+        self.assertEqual(rig.puts(), [])
+        self.assertEqual(rig.restarts, [])
+        self.assertIn('sonarr: its download client does not sign in to qBittorrent; setup would save', said)
+
     def test_the_command_for_a_changed_login_does_the_same(self):
         rig = Rig()
         said, error = self.connected(rig, pass_on=True)
@@ -150,7 +158,7 @@ class BannedDownloadClientTests(unittest.TestCase):
             rig = Rig(torrents=[('Some.Show.S01E01', 'downloading'), ('Some.Film', state)])
             said, error = self.connected(rig)
             self.assertEqual(rig.restarts, [], state)
-            self.assertIn('sonarr, radarr', error)
+            self.assertIn('sonarr and radarr', error)
             self.assertIn('qBittorrent was not restarted', said)
             self.assertIn('1 download is being moved or checked', said)
             # What works: waiting (the ban ends by itself) or setup again; never the app's
@@ -189,7 +197,7 @@ class BannedDownloadClientTests(unittest.TestCase):
         rig.run = lambda argv, timeout, what=None: rig.restarts.append(argv)  # the restart does not clear it
         said, error = self.connected(rig)
         self.assertEqual(len(rig.restarts), 1)
-        self.assertIn('sonarr, radarr', error)
+        self.assertIn('sonarr and radarr', error)
         self.assertIn('ends by itself within an hour', said)
         self.assertNotIn('Settings, Download Clients', said)
 
@@ -215,7 +223,7 @@ class BannedDownloadClientTests(unittest.TestCase):
         with mock.patch('time.monotonic', side_effect=lambda: next(clock)):
             said, error = self.connected(rig)
         self.assertEqual(len(made), 1)
-        self.assertIn('sonarr, radarr', error)
+        self.assertIn('sonarr and radarr', error)
         self.assertIn('qBittorrent did not answer after its restart', said)
         self.assertIn('sudo bash install.sh  again once it runs', said)
         self.assertNotIn('ends by itself within an hour', said)

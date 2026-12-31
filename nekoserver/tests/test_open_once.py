@@ -1,13 +1,14 @@
-"""1.1.0: a step's page is opened in the browser once per setup.
+"""A step's page is opened in the browser once per setup.
 
-Before, guided_setup.checkpoint opened its page again on every "Not yet", on every "Retry
-this step" and on every rerun of setup: a new tab of the Tailscale sign-in each time, and
-with `tailscale up` run again, sometimes a new sign-in link among old ones. Now setup keeps
+guided_setup.checkpoint does not open its page again on every "Not yet", "Retry this
+step" or rerun of setup: that would give a new tab of the Tailscale sign-in each time,
+and with `tailscale up` run again, a new sign-in link among old ones. Setup keeps
 a record of what it launched (in memory, and in a small file beside its state on the apps
 drive), launches a new address only, and "Open again" (open, in the terminal) launches it
 once more on request. The record holds no address, only its site and a fingerprint: a
 sign-in link carries its code in its path. All of it simulated: no browser is started."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys
@@ -84,9 +85,9 @@ class OpenOnceTests(unittest.TestCase):
         done, _ = self.step(['no', 'no', 'no', 'yes'])
         self.assertTrue(done)
         self.assertEqual(self.launched, [SIGN_IN])
-        self.assertIn('Setup opened this page earlier, so it is not opened again: ' + SIGN_IN, self.said)
+        self.assertIn('Setup opened this page earlier, so it does not open it again: ' + SIGN_IN, self.said)
         # The terminal says the address and the word that opens it again, with every ask.
-        self.assertEqual(self.said.count('Besides yes and no: type open to open it again.'), 4)
+        self.assertEqual(self.said.count('Besides yes and no: type open to open the page again.'), 4)
         self.assertEqual(self.said.count('The page for this step: ' + SIGN_IN), 4)
 
     def test_a_retry_of_the_step_does_not_open_it_again(self):
@@ -127,7 +128,7 @@ class OpenOnceTests(unittest.TestCase):
         self.assertTrue(done)
         self.assertEqual(self.launched, [SIGN_IN, SIGN_IN])
         self.assertEqual(prepared, [1])  # open neither runs the preparation again nor repeats the step
-        self.assertEqual(self.said.count("Here are this step's instructions again."), 0)
+        self.assertEqual(self.said.count("Here is what to do, once more."), 0)
 
     def test_check_again_runs_the_check_and_opens_nothing(self):
         checks = iter([False, True])
@@ -140,9 +141,11 @@ class OpenOnceTests(unittest.TestCase):
         )
         self.assertTrue(done)
         self.assertEqual((self.launched, prepared), ([SIGN_IN], [1]))
-        self.assertIn('The automatic check has not passed. Review the step, then try again.', self.said)
         self.assertIn(
-            'Besides yes and no: type open to open it again, or type check to check again without opening anything.',
+            'Setup checked this step, and it is not done yet. Look at the step again, then try once more.', self.said
+        )
+        self.assertIn(
+            'Besides yes and no: type open to open the page again, or check to check again without opening anything.',
             self.said,
         )
 
@@ -205,8 +208,7 @@ class OpenOnceTests(unittest.TestCase):
 
 
 class SignInPageLoginTests(unittest.TestCase):
-    """The app sign-in check's page said "Show login" gives the login, and had no such
-    button: the login was on the page before it alone. Its page has the button now."""
+    """The app sign-in check's page says "Show login" gives the login, so it has that button."""
 
     def test_the_question_page_offers_its_steps_login(self):
         window = setup_gui.Window.__new__(setup_gui.Window)
@@ -283,9 +285,9 @@ class WindowHandoffTests(unittest.TestCase):
         self.assertFalse(seen['handoff']['hidden'])
         tags = [part[0] for part in seen['handoff']['parts']]
         self.assertEqual(tags, ['p', 'ol', 'div', 'div'])
-        # The address as text to copy, never a link made from setup's answer (SonarCloud S5696).
+        # The address as text to copy, never a link made from setup's answer.
         self.assertEqual(seen['handoff']['parts'][2][2:], ['', SIGN_IN])
-        self.assertIn('Open again | Check again', seen['handoff']['parts'][3][1])
+        self.assertIn('Open page again | Check again', seen['handoff']['parts'][3][1])
 
     def test_open_again_and_check_again_send_their_words(self):
         seen = self.asked(handoff='open')

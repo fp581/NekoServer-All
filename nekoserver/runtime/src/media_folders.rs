@@ -15,6 +15,8 @@
 //! Every name, path and word list comes from shared.json ("media_folders"), which
 //! media_locations.py reads too.
 use crate::common::{self, SHARED};
+use crate::control::refuse;
+use crate::words::{self, filled, How, Technical};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -69,10 +71,10 @@ const LOOK_LIMIT: Duration = Duration::from_secs(5);
 fn busy() -> &'static str {
     fact("busy")
 }
-const NOT_STARTED: &str = "The change could not be started, so nothing was changed. Try again; if it keeps failing, run setup again.";
-const STOPPED: &str = "The change stopped before it had finished (the server restarted, or the change failed). Press Look again to see your folders as they are now; nothing more is changed.";
+const NOT_STARTED: &str = "The change couldn't start, so nothing was changed. Try again. If it keeps failing, run setup again: sudo bash install.sh";
+const STOPPED: &str = "The change stopped half way, perhaps because your server restarted. Nothing more will change. Press Refresh folders to see your folders as they are now.";
 const ASK_PATH: &str =
-    "Type the folder as a full path, starting with / (for example /mnt/nas/films).";
+    "Type the full path of the folder. It starts with /, for example /mnt/nas/films.";
 /// A drive or share that did not answer a look in time (media_locations.py says the same).
 fn away() -> &'static str {
     fact("away")
@@ -108,21 +110,23 @@ impl Folders {
         self.folder.join(fact("result"))
     }
     /// The service is at work (systemd says so), or the extra-room timer's run of the
-    /// same code (media_locations.overflow): it writes the same answer, and while it told
-    /// the apps the page said "stopped before it finished" and let a second change start.
+    /// same code (media_locations.overflow): it writes the same answer, so while it tells
+    /// the apps the page must not call the change stopped or let a second one start.
+    /// No answer in time (a busy server) is not "stopped" either.
     fn running(&self) -> bool {
-        let (_, said) = (self.run)(&[
+        let (code, said) = (self.run)(&[
             "systemctl",
             "is-active",
             fact("unit"),
             fact("overflow_unit"),
         ]);
-        said.lines().any(|line| {
-            matches!(
-                line.trim(),
-                "active" | "activating" | "reloading" | "deactivating"
-            )
-        })
+        code < 0
+            || said.lines().any(|line| {
+                matches!(
+                    line.trim(),
+                    "active" | "activating" | "reloading" | "deactivating"
+                )
+            })
     }
     /// How old the request waiting to be taken is, if one is there.
     fn waiting(&self) -> Option<Duration> {
@@ -149,6 +153,15 @@ impl Folders {
             result["message"] = json!(STOPPED);
         }
         json!({"ok": true, "working": working, "result": result, "progress": self.progress(working, &result)})
+    }
+    /// The last change as state() says it (a look keeps it as last_change), for the
+    /// collector's alert: a change cut off by a restart is said as failed there too.
+    pub fn last_change(&self) -> Value {
+        let mut result = self.state()["result"].take();
+        if result["asked"]["change"] == "look" {
+            result = result["last_change"].take();
+        }
+        result
     }
     /// How far the copy of the change at work is (media_locations.CopyProgress): only
     /// while it is at work, and only the one this change wrote (its request's id).
@@ -191,7 +204,7 @@ impl Folders {
         if self.busy() {
             return refuse("E47", busy());
         }
-        let Ok(id) = random_id() else {
+        let Ok(id) = crate::control::random_hex(8) else {
             return refuse("E46", NOT_STARTED);
         };
         let mut asked = asked;
@@ -214,16 +227,6 @@ impl Folders {
             }
         }
     }
-}
-
-fn refuse(code: &str, message: &str) -> Value {
-    json!({"ok": false, "error": code, "message": message})
-}
-fn random_id() -> std::io::Result<String> {
-    use std::io::Read;
-    let mut buf = [0u8; 8];
-    fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
-    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// An absolute path as written: no '..', '.', empty parts or trailing slash, no control
@@ -258,7 +261,8 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             .filter(|v| listed(list).contains(v))
             .map(str::to_string)
     };
-    let change = one_of("change", "changes").ok_or("That is not a change this page makes.")?;
+    let change = one_of("change", "changes")
+        .ok_or("This request is not supported. Reload the page and try again.")?;
     if change == "look" {
         return Ok(json!({"change": change}));
     }
@@ -270,13 +274,14 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
                 .as_str()
                 .filter(|p| plain_path(p))
                 .ok_or(ASK_PATH)?;
-            let how = one_of("how", "how").ok_or("Use the folder where it is, or copy it?")?;
+            let how = one_of("how", "how")
+                .ok_or("Choose whether to use the folder where it is or to copy it.")?;
             let downloads = request["downloads"]
                 .as_bool()
-                .ok_or("Should new downloads go there?")?;
+                .ok_or("Choose whether new downloads go there.")?;
             if how == "copy" && downloads {
                 return Err(
-                    "A folder that is copied is not connected, so new downloads cannot go there.",
+                    "New downloads can't go to a folder that is copied into the library, because the copy doesn't stay connected to it.",
                 );
             }
             asked["path"] = json!(path);
@@ -285,7 +290,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             // Setup's "Back this up too?" for music used where it is (only a NAS's is).
             let backup = &request["backup"];
             if !backup.is_null() && !backup.is_boolean() {
-                return Err("Should the music backup copy it too?");
+                return Err("Choose whether the music backup copies it too.");
             }
             if backup.is_boolean() && kind == "music" && how == "in_place" {
                 asked["backup"] = backup.clone();
@@ -296,37 +301,37 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             let slot = request["slot"]
                 .as_str()
                 .filter(|s| is_slot(&kind, s))
-                .ok_or("Which folder?")?;
+                .ok_or("Choose which folder this is for, then try again.")?;
             asked["slot"] = json!(slot);
         }
-        // "A folder on this Extra drive" (1.0.1, part C): the drive by its name (that it
+        // "A folder on this Extra drive": the drive by its name (that it
         // is one of this server's Extra drives, connected, is media_locations.py's to say).
         "make" => {
             let drive = request["drive"]
                 .as_str()
                 .filter(|d| drive_name(d))
-                .ok_or("Which Extra drive?")?;
+                .ok_or("Choose which Extra drive to use.")?;
             let downloads = request["downloads"]
                 .as_bool()
-                .ok_or("Should new downloads go there?")?;
+                .ok_or("Choose whether new downloads go there.")?;
             asked["drive"] = json!(drive);
             asked["downloads"] = json!(downloads);
             let backup = &request["backup"];
             if !backup.is_null() && !backup.is_boolean() {
-                return Err("Should the music backup copy it too?");
+                return Err("Choose whether the music backup copies it too.");
             }
             if backup.is_boolean() && kind == "music" {
                 asked["backup"] = backup.clone();
             }
-            // "Add as extra room" (1.1.0): the folder takes new downloads once the place
+            // "Add as extra room": the folder takes new downloads once the place
             // they go to now is full, not before; never both that and "from now on".
             let when_full = &request["when_full"];
             if !when_full.is_null() && !when_full.is_boolean() {
-                return Err("How should the drive be used?");
+                return Err("Choose how to use the drive.");
             }
             if when_full == &json!(true) {
                 if downloads {
-                    return Err("Choose one: new downloads go there now, or once the drive they go to is full.");
+                    return Err("Choose one: new downloads go there from now on, or only when the drive they go to now is full.");
                 }
                 asked["when_full"] = json!(true);
             }
@@ -335,7 +340,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             let target = request["target"]
                 .as_str()
                 .filter(|t| *t == "library" || is_slot(&kind, t))
-                .ok_or("Where should new downloads go?")?;
+                .ok_or("Choose where new downloads go.")?;
             asked["target"] = json!(target);
         }
     }
@@ -346,7 +351,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
         let shown = request["path"]
             .as_str()
             .filter(|p| plain_path(p))
-            .ok_or("Which folder?")?;
+            .ok_or("Choose which folder this is for, then try again.")?;
         asked["path"] = json!(shown);
     }
     Ok(asked)
@@ -393,8 +398,8 @@ fn own_folders(cfg: &Value) -> Vec<String> {
         .filter(|p| p.starts_with('/') && *p != "/")
         .map(str::to_string)
         .collect();
-    // A kind of data the Drives page moved to an Extra drive (1.0.1): its folders there,
-    // as existing_media.own_on_drives refuses them (T3-101-2).
+    // A kind of data the Drives page moved to an Extra drive: its folders there, as
+    // existing_media.own_on_drives refuses them.
     let backups = ["backups", "photos/archive"];
     for what in ["photos", "music", "cloud", "movies", "backups"] {
         let Some(drive) = cfg["locations"][what].as_str() else {
@@ -421,7 +426,7 @@ fn is_own(path: &str, own: &[String]) -> bool {
     own.iter()
         .any(|o| path == o || path.starts_with(&format!("{o}/")))
 }
-/// The folders the Drives page's jobs make at a drive's top (contract §5): an old copy, a
+/// The folders the Drives page's jobs make at a drive's top: an old copy, a
 /// copy under way, one being deleted. Never offered, nor anything inside them.
 const JOB_FOLDERS: [&str; 3] = ["nekoserver-old-", "nekoserver-new-", "nekoserver-deleting-"];
 fn is_job_folder(name: &str) -> bool {
@@ -474,23 +479,28 @@ pub fn places(table: &str, cfg: &Value) -> Value {
 /// folders left out. Looked at in a thread of its own, given up after LOOK_LIMIT.
 pub fn inside(path: &str, table: &str, cfg: &Value) -> Value {
     if !plain_path(path) || !under_roots(path) {
-        let roots = listed("browse_roots").join(", ");
         return refuse(
             "E42",
-            &format!("Pick a folder under {roots}, or type its full path in the box."),
+            &filled(
+                "Choose a folder under {roots}, or type its full path in the box.",
+                &[(
+                    "roots",
+                    &Technical(words::listed(listed("browse_roots"), How::Or)),
+                )],
+            ),
         );
     }
     let own = own_folders(cfg);
     if is_own(path, &own) {
         return refuse(
             "E42",
-            "That is one of NekoServer's own folders, which are used already. Choose a folder of yours.",
+            "This is one of NekoServer's own folders, and it is already in use. Choose one of your own folders.",
         );
     }
     if path.split('/').any(is_job_folder) {
         return refuse(
             "E42",
-            "That folder belongs to a move on the Drives page (a copy it keeps or deletes). Choose a folder of yours.",
+            "This folder belongs to a move on the Drives page. It holds a copy that the move keeps or deletes. Choose one of your own folders.",
         );
     }
     let points: Vec<String> = mounts(table).into_iter().map(|(p, _)| p).collect();
@@ -525,13 +535,13 @@ pub fn inside(path: &str, table: &str, cfg: &Value) -> Value {
 fn names_in(path: &Path, limit: usize) -> std::result::Result<(Vec<String>, bool), &'static str> {
     // No link anywhere on the way: a link would lead the look out of the places offered.
     if common::safe(path).is_err() {
-        return Err("That folder is reached through a link, so it is not offered. Pick the folder it leads to.");
+        return Err("This folder is a link to another folder. Choose the folder it leads to.");
     }
-    let seen = fs::symlink_metadata(path).map_err(|_| "That folder is not there (any more).")?;
+    let seen = fs::symlink_metadata(path).map_err(|_| "This folder no longer exists.")?;
     if !seen.is_dir() {
-        return Err("That is not a folder.");
+        return Err("This is not a folder.");
     }
-    let mut listing = fs::read_dir(path).map_err(|_| "That folder cannot be opened.")?;
+    let mut listing = fs::read_dir(path).map_err(|_| "Your server can't open this folder.")?;
     let mut names = Vec::new();
     // At most ten times the limit are read: a folder of a million files is not listed whole.
     for entry in listing.by_ref().take(limit * 10).flatten() {
@@ -551,9 +561,9 @@ fn names_in(path: &Path, limit: usize) -> std::result::Result<(Vec<String>, bool
         }
         names.push(name);
     }
-    // Names left unread are said as "more": a folder of a few thousand songs and the
-    // folders beside them showed only some of them, or "No folders in it", with no word
-    // that there were more (deep check 850).
+    // Names left unread are said as "more": in a folder of a few thousand songs with a few
+    // folders beside them, the folders may be among the names not read, and the page must
+    // not say "No folders in it" then.
     let mut more = listing.next().is_some();
     names.sort();
     if names.len() > limit {
@@ -595,8 +605,8 @@ mod tests {
         asked: Mutex<Vec<String>>,
     }
     fn folders(name: &str) -> (Folders, Arc<Systemd>, PathBuf) {
-        let folder =
-            std::env::temp_dir().join(format!("neko-media-folders-{name}-{}", std::process::id()));
+        let folder = crate::testkit::temp_dir()
+            .join(format!("neko-media-folders-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         let systemd = Arc::new(Systemd {
             active: AtomicBool::new(false),
@@ -621,7 +631,7 @@ mod tests {
     #[test]
     fn the_extra_room_timers_run_is_a_change_at_work_too() {
         let folder =
-            std::env::temp_dir().join(format!("neko-media-overflow-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-media-overflow-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         // systemctl is-active answers one line per unit: the page's, then the timer's.
@@ -742,7 +752,8 @@ mod tests {
 
     #[test]
     fn a_folder_made_on_an_extra_drive_names_the_drive_only() {
-        // 1.0.1, part C: no path goes on (media_locations.py makes <drive>/media/<kind>).
+        // A folder on an Extra drive: no path goes on (media_locations.py makes
+        // <drive>/media/<kind>).
         let make = json!({"change": "make", "kind": "music", "drive": "d4", "downloads": false,
             "backup": true, "path": "/etc", "how": "copy"});
         assert_eq!(
@@ -752,17 +763,14 @@ mod tests {
         let mut films = make.clone();
         films["kind"] = json!("movies");
         assert!(checked(&films).unwrap().get("backup").is_none());
-        // 1.1.0, "Add as extra room": it takes new downloads once their drive is full, so
+        // "Add as extra room": it takes new downloads once their drive is full, so
         // never together with "new downloads go there" now.
         films["when_full"] = json!(true);
         assert_eq!(checked(&films).unwrap()["when_full"], true);
         films["downloads"] = json!(true);
         assert!(checked(&films).unwrap_err().starts_with("Choose one"));
         films["when_full"] = json!("yes");
-        assert_eq!(
-            checked(&films).unwrap_err(),
-            "How should the drive be used?"
-        );
+        assert_eq!(checked(&films).unwrap_err(), "Choose how to use the drive.");
         films["when_full"] = json!(false);
         assert!(checked(&films).unwrap().get("when_full").is_none());
         // The switch the server makes itself when a drive is full is not one the page asks for.
@@ -864,14 +872,32 @@ mod tests {
         let ended = f.state();
         assert_eq!(ended["result"]["state"], "failed");
         assert_eq!(ended["result"]["message"], STOPPED);
+        assert_eq!(f.last_change()["state"], "failed");
+        let look = json!({"format": "neko-media-folders-v1", "asked": {"change": "look"}, "state": "done", "last_change": working});
+        common::atomic_json(&folder.join("result.json"), &look).unwrap();
+        assert_eq!(f.last_change()["state"], "working");
         // Something else in the file is not an answer of this page.
         common::atomic_json(&folder.join("result.json"), &json!({"state": "done"})).unwrap();
         assert_eq!(f.state()["result"], Value::Null);
         fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// The owner's decision 3 on PR 89: a copy into the library shows how far it is, the
-    /// same for every browser (the job's own file, never the page's memory).
+    #[test]
+    fn a_change_at_work_is_not_said_as_stopped_when_systemd_answers_late() {
+        let folder = crate::testkit::temp_dir()
+            .join(format!("neko-media-folders-late-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        // common::probe's answer when systemctl did not answer in time.
+        let f = Folders::new(folder.clone(), Arc::new(|_: &[&str]| (-1, String::new())));
+        let working = json!({"format": fact("format"), "state": "working"});
+        common::atomic_json(&folder.join("result.json"), &working).unwrap();
+        assert_eq!(f.state()["result"]["state"], "working");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A copy into the library shows how far it is, the same for every browser (from the
+    /// job's own file, never the page's memory).
     #[test]
     fn a_copy_at_work_hands_its_progress_to_the_page() {
         let (f, systemd, folder) = folders("progress");
@@ -932,7 +958,7 @@ mod tests {
 
     #[test]
     fn the_folders_a_move_put_on_an_extra_drive_are_never_offered() {
-        // T3-101-2: photos moved to d4 (and the backups): their folders there are
+        // Photos moved to d4 (and the backups): their folders there are
         // NekoServer's own, as Media folders refuses them.
         let cfg = json!({"data_mount": "/srv/nekoserver", "media_mount": "/mnt/nekoserver-media",
             "storage": {"d4": {"uuid": "x"}, "d5": {"uuid": "y"}},
@@ -962,7 +988,8 @@ mod tests {
 
     #[test]
     fn the_folders_inside_are_names_only_without_links_hidden_or_own_folders() {
-        let top = std::env::temp_dir().join(format!("neko-media-browse-{}", std::process::id()));
+        let top =
+            crate::testkit::temp_dir().join(format!("neko-media-browse-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         // Looked at as if under /mnt: the page may look only there, so the test's own
         // folder stands in through the check that matters here (names_in).
@@ -1020,6 +1047,9 @@ mod tests {
         }
         let missing = inside("/mnt/not-there-at-all", TABLE, &cfg);
         assert_eq!(missing["error"], "E42");
-        assert!(missing["message"].as_str().unwrap().contains("not there"));
+        assert!(missing["message"]
+            .as_str()
+            .unwrap()
+            .contains("no longer exists"));
     }
 }

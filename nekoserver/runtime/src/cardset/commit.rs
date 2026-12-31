@@ -1,4 +1,4 @@
-//! One file through the commit protocol D1 to D8 (format document, section 9).
+//! One file through the commit protocol, steps D1 to D8.
 //!
 //! A copy call returning is never success: the bytes are read back and hashed, the
 //! source is checked to be the file that was opened, and only a published record next to
@@ -88,14 +88,9 @@ pub struct Job<'a> {
 
 #[derive(Debug)]
 pub enum Outcome {
-    /// Committed on the card and counted by the catalogue. A failed D8 is reported here;
-    /// it does not undo the commit.
-    Committed {
-        record: Box<Record>,
-        // Said nowhere yet: the next run's recovery redoes a failed clean-up (D8).
-        #[allow(dead_code)]
-        cleanup_failed: Option<CardError>,
-    },
+    /// Committed on the card and counted by the catalogue. A failed clean-up (D8) does
+    /// not undo the commit: the next run's recovery redoes it.
+    Committed { record: Box<Record> },
     /// Nothing committed and this transaction's staging files removed: the file is
     /// still pending (the source changed, the readback differed, the card is full ...).
     Deferred(CardError),
@@ -244,14 +239,14 @@ fn check(vol: &Volume, intent: &Intent, opened: &Opened, checksum: &str, size: u
     if again != checksum || n != size {
         return Err(CardError::new(
             Kind::VerifyFailed,
-            "the bytes read back from the card are not the bytes written",
+            "The file read back from the card is not the one that was written",
         ));
     }
     opened.unchanged()?;
     if size != intent.observed_byte_size {
         return Err(CardError::new(
             Kind::SourceChanged,
-            "the source file's size changed while it was copied",
+            "The file's size changed while it was being copied",
         ));
     }
     if intent
@@ -261,7 +256,7 @@ fn check(vol: &Volume, intent: &Intent, opened: &Opened, checksum: &str, size: u
     {
         return Err(CardError::new(
             Kind::VerifyFailed,
-            "the file's content is not the version it should replace",
+            "The file's content is not the version it should replace",
         ));
     }
     Ok(())
@@ -303,11 +298,10 @@ pub fn finish(
     publish_record(vol, &record, hook)?;
     cat.commit_copy(&record, Some(&meta.copy_verified_at))?;
     hook.at(Point::CatalogueCommitted)?;
-    let cleanup_failed = clean_up(vol, &txn.transaction_id).err();
+    let _ = clean_up(vol, &txn.transaction_id);
     hook.at(Point::CleanedUp)?;
     Ok(Outcome::Committed {
         record: Box::new(record),
-        cleanup_failed,
     })
 }
 

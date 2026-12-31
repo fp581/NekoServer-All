@@ -1,5 +1,4 @@
-//! Room on a card: the reserve, and whether a whole file fits (format document section 9,
-//! V2 section 8 "Capacity"). A file is never split. A file that does not fit now waits
+//! Room on a card: the reserve, and whether a whole file fits. A file is never split. A file that does not fit now waits
 //! for the next card; one that cannot fit on any card like this one is named as needing
 //! larger media, and no card is asked for because of it alone.
 use super::format::SMALL_FILE;

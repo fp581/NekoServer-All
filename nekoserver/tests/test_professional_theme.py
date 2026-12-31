@@ -3,6 +3,7 @@
 The colours are read from dashboard/theme.css itself, so a change there is measured again.
 WCAG 2.2 asks 4.5:1 for text (1.4.3) and 3:1 for the shapes that show a status (1.4.11)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import unittest
 from pathlib import Path
@@ -121,8 +122,8 @@ class ProfessionalLookTests(unittest.TestCase):
             self.assertRegex(LOOK, in_a_list + '|' + on_its_own)
 
     def test_it_is_only_for_the_professional_look(self):
-        """Every rule of professional.css starts with the look's own name, so Moonlit Neko
-        is exactly as it was."""
+        """Every rule of professional.css starts with the look's own name, so it never changes
+        Moonlit Neko."""
         rules = re.sub(r'/\*.*?\*/', '', LOOK, flags=re.S)
         for head in re.findall(r'(?:^|})\s*([^{}@]+?)\s*{', rules):
             for selector in selectors(head):
@@ -135,7 +136,7 @@ class ProfessionalLookTests(unittest.TestCase):
 
 
 class FirstLookTests(unittest.TestCase):
-    """1.1.0: Professional is the look a browser starts with; the cat is a choice."""
+    """Professional is the look a browser starts with; the cat is a choice."""
 
     def test_a_browser_that_never_chose_gets_professional_from_the_first_paint(self):
         app = (ROOT / 'dashboard/app.js').read_text(encoding='utf-8')
@@ -144,7 +145,7 @@ class FirstLookTests(unittest.TestCase):
         self.assertIn("readStore('look', FIRST_LOOK)", app)
         self.assertNotIn("readStore('look', 'neko')", app)
         # The page names it itself: its colours are drawn before app.js has run.
-        self.assertIn('<html lang="en" data-neko-theme="dark" data-neko-look="professional">', html)
+        self.assertIn('<html lang="en-GB" dir="ltr" data-neko-theme="dark" data-neko-look="professional">', html)
         # The browser's own bar and the installed app's splash are its dark background.
         dark = re.search(
             r"data-neko-look='professional'\][^{]*\{[^}]*--bg: light-dark\(#[0-9a-f]{6}, (#[0-9a-f]{6})\)",

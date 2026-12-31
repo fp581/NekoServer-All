@@ -2,6 +2,7 @@
 back (original_date), and the files accepted as lost in the repair menu, which a restore
 names instead of asking about as new damage (accepted_check)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import shutil
 import sys
@@ -112,8 +113,8 @@ class AcceptedCheckTests(unittest.TestCase):
             self.said,
             [
                 (
-                    'Not restored, as you accepted them as lost when fixing damaged backup copies: 1 file '
-                    '(for example b/x.txt: missing; it was already missing).'
+                    'Not restored, as you accepted it as lost when fixing damaged backup copies: 1 file '
+                    '(b/x.txt: missing; it was already missing).'
                 )
             ],
         )
@@ -126,8 +127,9 @@ class AcceptedCheckTests(unittest.TestCase):
 
     def test_the_menus_reason_is_the_one_read_back(self):
         """accept_lost writes the reason this reads: its ending and the kept-aside folder."""
-        source = (ROOT / 'recovery_wizard.py').read_text()
-        self.assertIn("f'damaged; kept in {QUARANTINE}/{aside}') + ', accepted as lost in the recovery menu'", source)
+        written = wizard.LOST_DAMAGED.format(aside='20261101T020000Z') + wizard.ACCEPTED
+        self.assertTrue(written.endswith(wizard.ACCEPTED))
+        self.assertEqual(wizard.KEPT_ASIDE.search(written)[1], '20261101T020000Z')
         self.assertEqual(
             wizard.KEPT_ASIDE.search('damaged; kept in neko-damaged/20261101T020000Z, x')[1], '20261101T020000Z'
         )

@@ -14,6 +14,7 @@
 //!   `retired` with when and why, so the checks stop expecting a copy that is gone for
 //!   good while the record of what it held stays.
 use crate::common::{self, Error, Result};
+use crate::words::{filled, Technical};
 use serde_core::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -27,9 +28,9 @@ const LOCK: &str = ".neko-ledger.lock";
 const FORMAT: &str = "neko-ledger-v1";
 /// Rewrite the ledger after this many new entries, so an interrupted run loses little.
 const CHECKPOINT: usize = 5000;
-/// ... or, in a big ledger, after this share of its entries is new: each rewrite is the
-/// whole file, and every 5,000 the first copy of a million photos wrote about 22 GB of
-/// ledger (deep check 305); this way about 2.4 GB, and a run cut off loses at most a
+/// ... or, in a big ledger, after this share of its entries is new. Each rewrite is the
+/// whole file: rewriting every 5,000 entries, the first copy of a million photos would
+/// write about 22 GB of ledger; this way about 2.4 GB, and a run cut off loses at most a
 /// tenth of what it recorded (those files are checked again on the next run).
 const CHECKPOINT_SHARE: usize = 10;
 /// Whether `unsaved` new entries in a ledger of `entries` are worth a rewrite now.
@@ -125,14 +126,14 @@ impl Ledger {
         let mut retired = Map::new();
         if fs::symlink_metadata(&path).is_ok() {
             if !fs::symlink_metadata(&path)?.is_file() {
-                return Err(Error::new("Checksum ledger is not a regular file"));
+                return Err(Error::new("The list of checksums is not a normal file"));
             }
             let reader = std::io::BufReader::with_capacity(1 << 16, common::file(&path)?);
             let read: Contents = serde_json::from_reader(reader).map_err(|e| {
                 if e.is_io() {
-                    Error::new(&format!(
-                        "The checksum list {} could not be read: {e}",
-                        path.display()
+                    Error::new(&filled(
+                        "NekoServer couldn't read the list of checksums {file}: {error}",
+                        &[("file", &Technical(path.display())), ("error", &e)],
                     ))
                 } else {
                     damaged(&path)
@@ -142,9 +143,9 @@ impl Ledger {
                 return Err(damaged(&path));
             };
             if let Some(rel) = rows.invalid {
-                return Err(Error::new(&format!(
-                    "Checksum ledger entry is invalid: {}",
-                    common::sanitize(&rel)
+                return Err(Error::new(&filled(
+                    "The list of checksums has an entry NekoServer can't use: {entry}",
+                    &[("entry", &Technical(common::sanitize(&rel)))],
                 )));
             }
             entries = rows.entries;
@@ -168,10 +169,14 @@ impl Ledger {
     /// Record a verified checksum once. An existing entry is never replaced.
     pub fn record(&mut self, rel: &str, sha256: &str, size: u64, how: &str) -> Result<Recorded> {
         if !valid_path(rel) || !sha256_hex(sha256) {
-            return Err(Error::new("Refusing an invalid checksum ledger entry"));
+            return Err(Error::new(
+                "NekoServer can't note this checksum: the file's name or the checksum is not valid",
+            ));
         }
         if self._lock.is_none() {
-            return Err(Error::new("Checksum ledger opened read-only"));
+            return Err(Error::new(
+                "NekoServer opened the list of checksums only to read it",
+            ));
         }
         if let Some(old) = self.entries.get(rel) {
             return Ok(if old.sha256 == sha256 {
@@ -216,7 +221,9 @@ impl Ledger {
     /// it was recorded there. An existing entry is never replaced.
     pub fn adopt(&mut self, rel: &str, entry: &Entry) -> Result<Recorded> {
         if !valid_path(rel) || !sha256_hex(&entry.sha256) {
-            return Err(Error::new("Refusing an invalid checksum ledger entry"));
+            return Err(Error::new(
+                "NekoServer can't note this checksum: the file's name or the checksum is not valid",
+            ));
         }
         if let Some(old) = self.entries.get(rel) {
             return Ok(if old.sha256 == entry.sha256 {
@@ -233,10 +240,14 @@ impl Ledger {
     /// aside: its checksums go with it, unchanged. Nothing recorded is dropped.
     pub fn moved(&mut self, from: &str, to: &str) -> Result<()> {
         if !valid_path(from) || !valid_path(to) {
-            return Err(Error::new("Refusing an invalid checksum ledger entry"));
+            return Err(Error::new(
+                "NekoServer can't note this checksum: the file's name or the checksum is not valid",
+            ));
         }
         if self._lock.is_none() {
-            return Err(Error::new("Checksum ledger opened read-only"));
+            return Err(Error::new(
+                "NekoServer opened the list of checksums only to read it",
+            ));
         }
         let inside = format!("{from}/");
         let keys: Vec<String> = self
@@ -249,7 +260,7 @@ impl Ledger {
             let new = format!("{to}{}", &key[from.len()..]);
             if self.entries.contains_key(&new) {
                 return Err(Error::new(
-                    "Checksum ledger already has an entry where a copy is moved",
+                    "The list of checksums already has an entry at the place a copy moves to",
                 ));
             }
             if let Some(entry) = self.entries.remove(&key) {
@@ -272,8 +283,8 @@ impl Ledger {
     }
     /// Write the ledger's text to `out`; `kept`'s own entries win over this one's (the
     /// other copy's records are never replaced either). Written row by row from the
-    /// entries: a copy of them all and a JSON tree of it took 2.7 GB to add one photo to a
-    /// ledger of a million (deep check 223).
+    /// entries, so a ledger of a million photos is never held in memory a second time
+    /// (as a copy and a JSON tree that would take about 2.7 GB).
     fn write(&self, kept: Option<&Ledger>, out: &mut dyn Write) -> Result<()> {
         // Each entry with the date of its original to write: its own, or for a record
         // `kept` has without one, the date this ledger noted for the same content.
@@ -321,7 +332,9 @@ impl Ledger {
     /// Publish the ledger durably (call after the files it lists are published).
     pub fn save(&mut self) -> Result<()> {
         if self._lock.is_none() {
-            return Err(Error::new("Checksum ledger opened read-only"));
+            return Err(Error::new(
+                "NekoServer opened the list of checksums only to read it",
+            ));
         }
         if self.unsaved == 0 && self.root.join(LEDGER).exists() {
             return Ok(());
@@ -339,14 +352,15 @@ impl Ledger {
     }
 }
 
-/// A ledger that can't be read (cut short, overwritten): which file, and what to do. The
-/// archive and the weekly copy failed every run with "Checksum ledger is unreadable",
-/// naming neither (0.51.2 review, a truncated HDD archive ledger). Set aside, it is
-/// started anew: the weekly copy takes back what the USB drive's copy of it recorded.
+/// A ledger that can't be read (cut short, overwritten): which file, and what to do, so
+/// the archive and the weekly copy do not just fail every run with "Checksum ledger is
+/// unreadable". Set aside, it is started anew: the weekly copy takes back what the USB
+/// drive's copy of it recorded.
 fn damaged(path: &Path) -> Error {
     let shown = path.display();
-    Error::new(&format!(
-        "The checksum list {shown} is damaged and can't be read. Move it aside with  sudo mv {shown} {shown}.unreadable  and the next backup starts a new one"
+    Error::new(&filled(
+        "The list of checksums that your backups are checked against is damaged, so NekoServer couldn't read it. Rename it, and the next backup starts a new list: sudo mv {file} {file}.unreadable",
+        &[("file", &Technical(&shown))],
     ))
 }
 /// The `retired` part of a ledger: {path: {sha256, retired_at, why, ...}}. Like the
@@ -357,17 +371,17 @@ fn retired_rows(value: &Value) -> Result<Map<String, Value>> {
     };
     for (rel, row) in rows {
         if !valid_path(rel) || !row["sha256"].as_str().is_some_and(sha256_hex) {
-            return Err(Error::new(&format!(
-                "Checksum ledger entry is invalid: {}",
-                common::sanitize(rel)
+            return Err(Error::new(&filled(
+                "The list of checksums has an entry NekoServer can't use: {entry}",
+                &[("entry", &Technical(common::sanitize(rel)))],
             )));
         }
     }
     Ok(rows.clone())
 }
-/// A ledger file as read, straight into its entries. Read as one JSON tree first, a
-/// ledger of a million photos (217 MB) took 1.5 GB of memory (deep check 223); each row
-/// is now looked at on its own and only the entry is kept.
+/// A ledger file as read, straight into its entries. Each row is looked at on its own and
+/// only the entry is kept: read as one JSON tree first, a ledger of a million photos
+/// (217 MB) would take 1.5 GB of memory.
 #[derive(Default)]
 struct Contents {
     format: Option<String>,
@@ -467,7 +481,7 @@ fn take_lock(path: &Path) -> Result<File> {
             }
             Err(_) => {
                 return Err(Error::new(
-                    "The checksum ledger is in use by another NekoServer job",
+                    "Another NekoServer task is using the list of checksums. Try again when it is done.",
                 ))
             }
         }
@@ -520,7 +534,8 @@ fn uuid4() -> Result<String> {
 pub(crate) mod tests {
     use super::*;
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-ledger-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-ledger-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -528,8 +543,8 @@ pub(crate) mod tests {
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     #[test]
     fn the_first_copy_of_a_million_photos_does_not_rewrite_the_ledger_for_ever() {
-        // Deep check 305: a rewrite every 5,000 new files wrote about 22 GB of ledger
-        // (219 bytes a row, measured on a ledger of a million). Counted as `record` saves.
+        // A rewrite every 5,000 new files would write about 22 GB of ledger (219 bytes a
+        // row, measured on a ledger of a million). Counted as `record` saves.
         let (mut written, mut unsaved) = (0u64, 0usize);
         for entries in 1..=1_000_000usize {
             unsaved += 1;
@@ -544,8 +559,8 @@ pub(crate) mod tests {
         assert!(checkpoint_due(100_000, 1_000_000) && !checkpoint_due(99_999, 1_000_000));
     }
     const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    /// Seen with the real weekly copy (0.51.2 review): a cut-short HDD archive ledger
-    /// failed it, and every archive run, with "Checksum ledger is unreadable".
+    /// A cut-short ledger must be named with what to do, not fail the weekly copy and every
+    /// archive run with a bare "Checksum ledger is unreadable".
     #[test]
     fn a_damaged_ledger_is_named_with_what_to_do() {
         let root = scratch("damaged");
@@ -562,7 +577,7 @@ pub(crate) mod tests {
             let said = Ledger::read(&root).err().unwrap().to_string();
             let shown = path.display().to_string();
             assert!(
-                said.contains(&format!("sudo mv {shown} {shown}.unreadable ")),
+                said.ends_with(&format!("sudo mv {shown} {shown}.unreadable")),
                 "{said}"
             );
         }
@@ -731,9 +746,9 @@ pub(crate) mod tests {
         let (now, most) = HELD.with(|held| held.get());
         (out, now - start, most - start)
     }
-    /// Deep check 223 (a ledger of a million photos, 217 MB): reading it took 1.5 GB, and
-    /// the archive that added one photo to it 2.7 GB, as the whole file, a JSON tree of it
-    /// and a copy of every entry were in memory at once.
+    /// Reading, saving and copying a big ledger must not hold the whole file, a JSON tree
+    /// of it and a copy of every entry in memory at once (for a million photos, 217 MB of
+    /// ledger, that is 1.5 GB to read and 2.7 GB to add one photo).
     #[test]
     fn a_big_ledger_is_read_and_saved_without_a_copy_of_it_in_memory() {
         let root = scratch("big");
@@ -759,7 +774,7 @@ pub(crate) mod tests {
         let other = scratch("big-copy");
         let ((), _, most) = measured(|| ledger.publish_copy(&other, Some(&ledger)).unwrap());
         assert!(most < file / 2, "copy: {most} at most, file {file}");
-        // What was written reads back the same, byte for byte as before.
+        // What was written reads back the same, byte for byte.
         drop(ledger);
         let again = Ledger::read(&root).unwrap();
         assert_eq!(again.keys().count(), 20_001);

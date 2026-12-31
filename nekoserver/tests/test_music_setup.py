@@ -1,5 +1,6 @@
 """music-setup.py, the music listener's check and set-up."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import importlib.util
 import io
@@ -20,8 +21,8 @@ spec.loader.exec_module(music_setup)
 
 class DriveCheckTests(unittest.TestCase):
     def test_a_drive_that_is_not_there_stops_it_with_the_reason_not_a_traceback(self):
-        """Seen on a fresh Ubuntu: `music-setup.py` ended in a Python traceback when the drive
-        check refused (a drive not connected, or the runtime not built yet)."""
+        """When the drive check refuses (a drive not connected, or the runtime not built yet),
+        `music-setup.py` says why, never with a Python traceback."""
         with tempfile.TemporaryDirectory() as tmp:
             settings = Path(tmp) / 'my-config.json'
             settings.write_text(json.dumps({'data_mount': tmp}))
@@ -44,8 +45,8 @@ if __name__ == '__main__':
 
 
 class ListenerReasonTests(unittest.TestCase):
-    """0.52.2 test round, T2c-02: an administrator typed in, no music library, a wrong
-    password or Navidrome down all ended in one line; the check's own reason is kept."""
+    """An administrator typed in, no music library, a wrong password or Navidrome down each
+    keep the check's own reason, rather than ending in one shared line."""
 
     def configure_said(self, refused):
         with tempfile.TemporaryDirectory() as tmp:
@@ -72,8 +73,8 @@ class ListenerReasonTests(unittest.TestCase):
             self.configure_said(refused),
             (
                 2,
-                'Listener verification failed: Create a non-administrator listener account for clients and '
-                'checks. No credential was saved.',
+                "The listener login didn't work: Create a non-administrator listener account for clients and "
+                'checks. Nothing was saved.',
             ),
         )
 
@@ -99,6 +100,6 @@ class ListenerReasonTests(unittest.TestCase):
             result,
             {
                 'status': 'fail',
-                'reason': 'Authenticated music catalogue check failed: Navidrome has no configured music library',
+                'reason': 'The music check did not work. Navidrome has no configured music library',
             },
         )

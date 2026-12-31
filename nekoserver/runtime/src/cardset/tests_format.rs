@@ -236,9 +236,9 @@ fn whole_files_fit_or_wait_or_need_larger_media() {
     let s = space(300 * MIB, 8 << 30);
     let r = planner::reserve(&s, 0, 2);
     assert_eq!(planner::fit(10 * MIB, &s, r), Fit::Fits);
-    // fits on a fresh card, not on what is left of this one (A02, A04)
+    // fits on a fresh card, not on what is left of this one
     assert_eq!(planner::fit(100 * MIB, &s, r), Fit::NotNow);
-    // larger than the filesystem allows, or than such a card can ever hold (A03)
+    // larger than the filesystem allows, or than such a card can ever hold
     assert_eq!(planner::fit(5 << 30, &s, r), Fit::NeedsLargerMedia);
     let tiny = space(300 * MIB, 300 * MIB);
     assert_eq!(planner::fit(100 * MIB, &tiny, r), Fit::NeedsLargerMedia);
@@ -333,7 +333,7 @@ fn unknown_and_foreign_cards_are_refused_and_left_alone() {
         fs::read(taken.join("nekobackup").join("mine.txt")).unwrap(),
         b"keep"
     );
-    // another set's card (A13)
+    // another set's card
     let (path, _) = card(&s, 2);
     let mut e = expect(&path, 2);
     e.backup_set_id = OTHER_SET.into();
@@ -352,19 +352,19 @@ fn unknown_and_foreign_cards_are_refused_and_left_alone() {
 
 #[test]
 fn a_copied_card_folder_is_an_identity_conflict() {
-    // A15: NekoBackup copied onto another filesystem keeps its IDs, not its filesystem.
+    // NekoBackup copied onto another filesystem keeps its IDs, not its filesystem.
     let s = Scratch::new("conflict");
     let (path, _) = card(&s, 1);
     let mut e = expect(&path, 1);
     e.filesystem_uuid = fs_uuid(9);
     let err = Volume::attach(&path, &e).unwrap_err();
     assert_eq!(err.kind, Kind::WrongVolume);
-    assert!(err.what.contains("identity conflict"));
+    assert!(err.what.contains("made on another card"));
 }
 
 #[test]
 fn links_on_the_way_to_the_card_are_refused() {
-    // A16: a symlinked mount path, and a NekoBackup that is a link.
+    // A symlinked mount path, and a NekoBackup that is a link.
     let s = Scratch::new("links");
     let (path, _) = card(&s, 1);
     let link = s.path.join("card-link");
@@ -413,6 +413,22 @@ fn enrolment_writes_identity_readme_and_folders() {
     let other = s.dir("card-without-tool");
     assert!(Volume::enrol(&other, &expect(&other, 4), &without).is_err());
     assert_eq!(fs::read_dir(&other).unwrap().count(), 0, "nothing made");
+    // Nor with a set's name no reader takes: 64 bytes at most, not 64 letters.
+    let mut long = enrolment(4);
+    long.set_display_name = "ü".repeat(33);
+    assert_eq!(
+        Volume::enrol(&other, &expect(&other, 4), &long)
+            .unwrap_err()
+            .kind,
+        Kind::Invalid
+    );
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 0, "nothing made");
+    let mut fits = enrolment(4);
+    fits.set_display_name = "é".repeat(32);
+    let vol = Volume::enrol(&other, &expect(&other, 4), &fits).unwrap();
+    assert_eq!(vol.identity.set_display_name, fits.set_display_name);
+    drop(vol);
+    let _ = fs::remove_dir_all(&other);
     // a second enrolment of the same card is refused
     assert_eq!(
         Volume::enrol(&path, &expect(&path, 3), &enrolment(3))

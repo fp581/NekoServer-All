@@ -1,5 +1,6 @@
 """Docker foundation with guarded, non-migrating data-root configuration."""
 
+from translatable import filled, listed, technical
 import native_runtime
 import json
 import os
@@ -7,17 +8,29 @@ import shutil
 import subprocess
 from pathlib import Path
 import host
-from neko_common import safe_path, mount_path, atomic_write, atomic_json, findmnt, VERSION, DOCKER_STORAGE_DROPIN
+from status_checks import DOCKER_STARTS
+from neko_common import (
+    NEEDS_ROOT,
+    OWN_FILE_MARK,
+    command_failed,
+    safe_path,
+    mount_path,
+    atomic_write,
+    atomic_json,
+    findmnt,
+    VERSION,
+    DOCKER_STORAGE_DROPIN,
+)
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Verify dedicated SSD and Docker data-root; --apply configures fresh daemon and mount guard'
+DESCRIPTION = 'Install Docker, which runs the apps, and store its data on the apps drive'
 DAEMON_FILE = Path('/etc/docker/daemon.json')  # Docker's own settings (tests point it elsewhere)
 
 
 def call(args, timeout=120):
     proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)
     if proc.returncode:
-        raise RuntimeError(f"Command failed ({proc.returncode}): {args[0]}: {proc.stderr.strip()[-500:]}")
+        raise RuntimeError(command_failed(args, proc.stderr.strip()[-500:]))
     return proc.stdout.strip()
 
 
@@ -26,38 +39,61 @@ def call(args, timeout=120):
 TOO_WIDE = frozenset(('/', *('/' + folder for folder in ('home', 'var', 'tmp', 'mnt', 'srv'))))
 
 
+OPEN_IT_FIRST = 'Check that the apps drive is connected, then run setup again: its drives step opens it.'
+
+
 def mounted_data_root(root):
     root = safe_path(root)
     if not root.is_absolute() or str(root) in TOO_WIDE:
         raise RuntimeError(
-            'Persistent root must be a dedicated absolute directory under a separately mounted filesystem'
+            f'The apps drive cannot be the folder {root}. "data_mount" in my-config.json must be a folder of its own '
+            'where that drive opens, such as /srv/nekoserver. Setup stops until it is fixed.'
         )
     if not shutil.which('findmnt'):
-        raise RuntimeError('findmnt required to verify mounted storage')
+        raise RuntimeError(
+            'The program findmnt, which setup needs to check the drives, is not installed. Install util-linux, then run '
+            'setup again.'
+        )
     if not root.is_dir():
-        raise RuntimeError(f'Persistent data path does not exist: {root}')
+        raise RuntimeError(f'The folder of the apps drive, {root}, is not there. {OPEN_IT_FIRST}')
     mountpoint = findmnt('TARGET', root, '--target')
     if mountpoint == '/':
-        raise RuntimeError(f'{root} is on the OS filesystem; mount the data SSD first')
+        raise RuntimeError(
+            f'The apps drive is not open at {root}: that folder is on the system drive now. {OPEN_IT_FIRST}'
+        )
     if mountpoint is None or Path(mountpoint) != root:
-        raise RuntimeError(f'Data root must itself be a mountpoint, not a child of {mountpoint}')
+        raise RuntimeError(
+            f'The apps drive must open at {root} itself, but that is only a folder inside {mountpoint}. {OPEN_IT_FIRST}'
+        )
     return mountpoint, findmnt('SOURCE', root, '--target')
 
 
 def already_used(where, target):
     """Docker was already set up on this PC: NekoServer never moves or deletes its data."""
     return RuntimeError(
-        f'Docker is already set up on this PC and keeps its data in {where}. NekoServer runs Docker '
-        f'from the SSD ({target}) and never moves or deletes existing Docker data by itself: see '
-        f'"If Docker is already used on this PC" in STORAGE.md, then run setup again'
+        f'Docker is already used on this server and keeps its data in {where}. NekoServer needs Docker to keep its '
+        f'data on the apps drive ({target}), and setup never moves or deletes Docker data that is already there, so this part of setup '
+        'stops here. STORAGE.md says what you can do, under "If Docker is already used on the server". Then run setup '
+        'again.'
     )
+
+
+CONTAINERD_STORE = (
+    'Docker on this server keeps its images in the containerd image store, which NekoServer does not support. Setup never '
+    'switches the store by itself, because Docker then no longer shows what is in the old one, so this part of setup stops here. If you '
+    'need nothing in it, set "containerd-snapshotter" to false and take "containerd-migration" out, both under '
+    '"features" in /etc/docker/daemon.json. Restart Docker, then run setup again.'
+)
 
 
 def prepare_daemon_config(path, target):
     """Return new config; never silently migrate or replace an existing data-root."""
     content = json.loads(path.read_text()) if path.exists() else {}
     if not isinstance(content, dict):
-        raise RuntimeError('Existing Docker daemon.json must be a JSON object')
+        raise RuntimeError(
+            "Docker's settings file, /etc/docker/daemon.json, is not one JSON object ({...}), so setup cannot add to it "
+            'and this part of setup stops here. Correct the file, then run setup again.'
+        )
     existing = content.get('data-root')
     if existing and existing != str(target):
         raise already_used(existing, target)
@@ -67,7 +103,7 @@ def prepare_daemon_config(path, target):
         or features.get('containerd-snapshotter') is True
         or features.get('containerd-migration') is True
     ):
-        raise RuntimeError('containerd image store requires separate verified migration; refusing backend switch')
+        raise RuntimeError(CONTAINERD_STORE)
     features['containerd-snapshotter'] = False
     content['data-root'] = str(target)
     bound_logs(content)
@@ -121,9 +157,13 @@ def validate_daemon(content, run=subprocess.run):
     conflicts = flag_conflicts(content, service_flags(run))
     if conflicts:
         raise RuntimeError(
-            'Docker\'s service already sets ' + ', '.join(conflicts) + ' on its command line (a drop-in '
-            'in /etc/systemd/system/docker.service.d, say), and NekoServer sets it in /etc/docker/daemon.json: '
-            'Docker refuses to start with both. Take the flag out of the service, then run setup again'
+            filled(
+                "Docker's service already sets {flags} on its command line (a drop-in in "
+                '/etc/systemd/system/docker.service.d, for example), and NekoServer sets it in /etc/docker/daemon.json. '
+                'Docker refuses to start with both, so this part of setup stops here. Take the flag out of the service, then run '
+                'setup again.',
+                flags=listed([technical(flag) for flag in conflicts]),
+            )
         )
     dockerd = shutil.which('dockerd')
     if not dockerd:
@@ -142,7 +182,14 @@ def validate_daemon(content, run=subprocess.run):
         )
     said = (checked.stdout + checked.stderr).strip()
     if checked.returncode and 'unknown flag' not in said:
-        raise RuntimeError(f'Docker refuses the new /etc/docker/daemon.json ({said[-300:]}); nothing was changed')
+        raise RuntimeError(
+            filled(
+                "Docker does not accept the settings setup wants to give it, so this part of setup stops here. Docker's settings were "
+                'not changed. Correct what Docker names in /etc/docker/daemon.json, then run setup again. Docker said: '
+                '{said}',
+                said=technical(said[-300:]),
+            )
+        )
 
 
 # Docker keeps container logs forever by default (json-file without rotation), which
@@ -157,7 +204,10 @@ def bound_logs(content):
         return content
     opts = content.setdefault('log-opts', {})
     if not isinstance(opts, dict):
-        raise RuntimeError('Existing Docker daemon.json log-opts must be a JSON object')
+        raise RuntimeError(
+            '"log-opts" in /etc/docker/daemon.json must be a group of settings, {...}, so setup cannot add to it and '
+            'this part of setup stops here. Correct the file, then run setup again.'
+        )
     for key, value in LOG_LIMITS.items():
         opts.setdefault(key, value)
     return content
@@ -203,14 +253,16 @@ def check_existing_docker(target):
         if (target.parent / 'installer/host-checkpoint.json').is_file():
             # The usual reason: Linux was reinstalled and the SSD put back. Name the way out.
             raise RuntimeError(
-                f'The SSD already holds the apps of an earlier NekoServer install ({target}); after '
-                f'reinstalling Linux they are taken over with a check of the Docker version first, not by '
-                f'setup itself. Follow "Replace the OS and reattach the existing store" in RECOVERY.md '
+                f'The apps drive already holds the apps of an earlier NekoServer installation ({target}). Setup does '
+                'not take them over by itself, because the Docker version must be checked first. Follow "Replace the OS '
+                'and reattach the existing store" in RECOVERY.md '
                 f'(sudo python3 {target.parent}/installer/releases/v{VERSION}/recover.py reattach), '
-                f'then run setup again'
+                'then run setup again.'
             )
         raise RuntimeError(
-            f'{target} is not empty; refusing to adopt existing Docker data without migration verification'
+            f'The folder {target} on the apps drive already holds Docker data that this setup did not make. Setup never '
+            'takes over or deletes such data, so this part of setup stops here. If you need nothing in it, move that folder away, then '
+            'run setup again.'
         )
 
 
@@ -221,18 +273,21 @@ def write_atomic(path, payload):
 def verify_classic_store():
     status = call(['docker', 'info', '--format', '{{json .DriverStatus}}'])
     if 'io.containerd.snapshotter' in status:
-        raise RuntimeError('Docker containerd image store is outside this data-root plan; separate migration required')
+        raise RuntimeError(CONTAINERD_STORE)
     try:
         json.loads(status)
     except ValueError:
-        raise RuntimeError('Cannot verify Docker storage backend') from None
+        raise RuntimeError(
+            'Setup could not read how Docker stores its images, so this part of setup stops here. Restart Docker with  sudo systemctl '
+            'restart docker , then run setup again.'
+        ) from None
 
 
 def guard_contents(config, runtime):
     paths = [str(mount_path(config[k])) for k in ('data_mount', 'media_mount')]
     units = [call(['systemd-escape', '--path', '--suffix=mount', p]) for p in paths]
     guard = str(runtime / 'nekoserver-runtime') + ' storage-guard'
-    # The folders of apps installed on another drive (0.50.0): Docker starts after they
+    # The folders of apps installed on another drive: Docker starts after they
     # are mounted, and starts all the same when such a drive is away.
     import placement
 
@@ -242,7 +297,7 @@ def guard_contents(config, runtime):
         for app in sorted(placement.apps_elsewhere(config))
     ]
     return (
-        '# Managed by NekoServer\n[Unit]\nRequiresMountsFor=' + ' '.join(paths) + '\n'
+        OWN_FILE_MARK + '\n[Unit]\nRequiresMountsFor=' + ' '.join(paths) + '\n'
         'BindsTo=' + ' '.join(units) + '\nAfter=' + ' '.join(units + later) + '\n'
         '[Service]\nExecStartPre=' + guard + ' --config ' + str(runtime / 'storage.json') + '\n'
     )
@@ -266,13 +321,19 @@ def install_storage_guard(config):
         )
     override = DOCKER_STORAGE_DROPIN
     desired = guard_contents(config, runtime)
-    if override.exists():
-        old = safe_path(override).read_text()
-        legacy = f'[Unit]\nRequiresMountsFor={root}\n'
-        if old != legacy and not old.startswith('# Managed by NekoServer\n'):
-            raise RuntimeError('Unmanaged Docker storage override; refusing overwrite')
+    if override.exists() and not safe_path(override).read_text().startswith(OWN_FILE_MARK + '\n'):
+        raise RuntimeError(
+            f'{override}, a settings file of Docker\'s service, was not written by NekoServer, so setup does not overwrite '
+            'it and this part of setup stops here. Move the file away if you do not need it, then run setup again.'
+        )
     write_atomic(override, desired)
     call(['systemctl', 'daemon-reload'])
+
+
+NOT_INSTALLED = (
+    '{program} is not installed, and my-config.json tells setup not to install it, so this part of setup stops here. To let setup '
+    'install it, set "install_engine" to true under "docker" in my-config.json, then run setup again.'
+)
 
 
 def ensure_active_compose(settings):
@@ -281,27 +342,33 @@ def ensure_active_compose(settings):
     if result.returncode == 0:
         return
     if not settings.get('install_engine', False):
-        raise RuntimeError('Docker Compose missing; set docker.install_engine=true before --apply')
+        raise RuntimeError(filled(NOT_INSTALLED, program='Docker Compose'))
     host.current().install(['docker-compose'])
     call(['docker', 'compose', 'version'])
+
+
+WAITS_FOR_DRIVES = 'At every start, Docker waits until the apps drive and the media drive are open.'
 
 
 def run(context):
     settings = context.config.get('docker', {})
     root = settings.get('persistent_root', context.config.get('data_mount', '/srv/nekoserver'))
     if root != context.config.get('data_mount'):
-        raise RuntimeError('docker.persistent_root must equal data_mount')
+        raise RuntimeError(
+            '"persistent_root" under "docker" in my-config.json must be the same as "data_mount". Take that line out '
+            '(Docker always uses the apps drive), then run setup again.'
+        )
     root = str(mount_path(root))  # the same spelling the drop-in uses (no trailing slash)
     mount, source = mounted_data_root(root)
     target = Path(root) / 'docker-engine'
-    context.log(f'SSD mounted at {mount} from {source}; Docker data-root requested: {target}')
+    context.log(f'The apps drive is open at {mount} ({source}). Docker keeps its data there, in {target}.')
     if not context.apply:
-        context.log('Read-only: data-root is not modified. --apply will configure only a fresh Docker installation.')
+        context.log('This run only looked: Docker was not changed.')
         return
     if os.geteuid() != 0:
-        raise RuntimeError('--apply requires root')
+        raise RuntimeError(NEEDS_ROOT)
     if not shutil.which('systemctl'):
-        raise RuntimeError('systemctl required')
+        raise RuntimeError('This Linux does not run systemd (systemctl is missing), and NekoServer needs it.')
     if host.snap_docker():
         raise RuntimeError(host.SNAP_DOCKER)
     daemon_file = DAEMON_FILE
@@ -322,12 +389,12 @@ def run(context):
     # (Ctrl+C, a failed runtime build) never leaves Docker set to the SSD folder without
     # the guard, which would let it start at boot before the SSD and fill that folder
     # on the system disk. RequiresMountsFor works for UUID-backed fstab or native mounts.
+    validate_daemon(daemon)  # before the guard, which is a setting of Docker's too
     install_storage_guard(context.config)
-    validate_daemon(daemon)
     write_atomic(daemon_file, json.dumps(daemon, indent=2) + '\n')
     if settings.get('enable_service', True):
         start_on_ssd(target)
-    context.log(f'Docker data-root set to {target}; systemd mount requirement installed')
+    context.log(f'Docker keeps its data in {target}. ' + WAITS_FOR_DRIVES)
 
 
 def stop_empty_store(context, target):
@@ -338,7 +405,8 @@ def stop_empty_store(context, target):
         raise already_used(actual, target)
     # Nothing in it (just installed, or NekoServer uninstalled): it runs from the SSD from now on.
     context.log(
-        f'Docker runs from {actual} with nothing in it (no container, image or volume): stopped, to run from the SSD'
+        f'Docker keeps its data in {actual}, and there is nothing in it (no container, image or volume). Setup stops '
+        'Docker and starts it again from the apps drive.'
     )
     subprocess.run(['systemctl', 'stop', DOCKER_SOCKET, DOCKER_SERVICE], check=True, timeout=300)
 
@@ -347,17 +415,25 @@ def keep_running(context, settings, daemon_file, daemon, target, root):
     """Docker already runs from the SSD: its settings and guard are checked and written
     again, and the containers it runs are not restarted."""
     if not daemon_file.exists() or json.loads(daemon_file.read_text()).get('data-root') != str(target):
-        raise RuntimeError('Active Docker root is correct but daemon.json differs; inspect before changing')
+        raise RuntimeError(
+            'Docker keeps its data in the right folder, but /etc/docker/daemon.json does not say so, so this part of setup stops here: '
+            f'at the next start Docker might use another folder. Put "data-root": "{target}" in that file, then run '
+            'setup again.'
+        )
     override = DOCKER_STORAGE_DROPIN
     if not override.exists() or f'RequiresMountsFor={root}' not in override.read_text():
-        raise RuntimeError('Active Docker lacks verified storage mount guard; stop service before configuring')
+        raise RuntimeError(
+            'Docker is running without the setting that makes it wait for the apps drive, and setup adds that only while '
+            'Docker is stopped. Stop it with  sudo systemctl stop docker  (your apps stop too), then run setup again: it '
+            'starts them.'
+        )
     ensure_active_compose(settings)
-    context.log('Docker already running with expected data-root and existing SSD guard')
+    context.log('Docker is already running from the apps drive.')
     verify_classic_store()
-    install_storage_guard(context.config)
     validate_daemon(daemon)
+    install_storage_guard(context.config)
     write_atomic(daemon_file, json.dumps(daemon, indent=2) + '\n')
-    context.log('Verified SSD/HDD startup guard installed; running containers were not restarted')
+    context.log(WAITS_FOR_DRIVES + ' The apps that are running were not restarted.')
 
 
 def check_stopped_store(daemon_file, target):
@@ -373,7 +449,8 @@ def check_stopped_store(daemon_file, target):
         and json.loads(daemon_file.read_text()).get('features', {}).get('containerd-snapshotter') is not False
     ):
         raise RuntimeError(
-            'Stopped existing Docker backend is unverified; start and inspect it before changing storage settings'
+            'Docker is stopped, so setup cannot check how it stores its images, and this part of setup stops here. Start it with  sudo '
+            'systemctl start docker , then run setup again.'
         )
 
 
@@ -387,7 +464,7 @@ def install_engine(settings):
     )
     if not (has_docker and has_compose):
         if not settings.get('install_engine', False):
-            raise RuntimeError('Docker missing; set docker.install_engine=true before --apply')
+            raise RuntimeError(filled(NOT_INSTALLED, program='Docker'))
         host.current().install(['docker', 'docker-compose'])
 
 
@@ -398,9 +475,13 @@ def start_on_ssd(target):
     subprocess.run(
         ['systemctl', 'reset-failed', DOCKER_SERVICE, DOCKER_SOCKET], capture_output=True, timeout=30, check=False
     )
-    call(['systemctl', 'enable', '--now', 'docker'], timeout=90)
+    call(['systemctl', 'enable', '--now', 'docker'], timeout=DOCKER_STARTS)
     actual = call(DOCKER_ROOT_DIR)
     if actual != str(target):
         call(['systemctl', 'stop', 'docker'])
-        raise RuntimeError(f'Docker reports incorrect root {actual}; service stopped')
+        raise RuntimeError(
+            f'Docker started with its data in {actual} instead of {target} on the apps drive, so setup stopped Docker '
+            'again. Look for a setting that names that folder in /etc/docker/daemon.json and in the files of '
+            '/etc/systemd/system/docker.service.d, take it out, then run setup again.'
+        )
     verify_classic_store()

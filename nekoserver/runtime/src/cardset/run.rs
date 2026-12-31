@@ -2,8 +2,8 @@
 //!
 //! Before anything: reconcile, and refuse a source root that lies on the card. Then each
 //! candidate in order: a normal run trusts size, modification time and status-change time
-//! against the newest archived version with a healthy copy (the user's decision of
-//! 2026-11-11, Q5); a file that looks new or changed is hashed first, and copied only when
+//! against the newest archived version with a healthy copy (a deliberate choice: an
+//! unchanged-looking file is not read); a file that looks new or changed is hashed first, and copied only when
 //! its content is not already archived with a healthy copy. Whole files only: a file that
 //! does not fit now waits for the next card while smaller ones go on; one that no card
 //! like this can hold is named as needing larger media.
@@ -15,6 +15,7 @@ use super::planner::{self, Fit, Space};
 use super::reconcile::{self, Report};
 use super::source::{self, Candidate};
 use super::volume::Volume;
+use crate::words::filled;
 
 /// A file whose source keeps changing is tried this many times, then deferred.
 pub const ATTEMPTS: u32 = 3;
@@ -157,13 +158,13 @@ impl Run<'_> {
         if report.needs_filesystem_check {
             return Err(CardError::new(
                 Kind::Unsupported,
-                "this card needs a filesystem check on another computer before more writes",
+                "Check this card on another computer before your server writes to it again",
             ));
         }
         if !reconcile::staging_clear(self.vol, self.cat)? {
             return Err(CardError::new(
                 Kind::Invalid,
-                "the card's staging folder holds files recovery could not explain",
+                "The card holds unfinished files that NekoServer doesn't recognise",
             ));
         }
         let mut roots: Vec<&std::path::Path> =
@@ -176,14 +177,17 @@ impl Run<'_> {
                 .map_err(|e| {
                     CardError::new(
                         Kind::SourceMissing,
-                        &format!("a source is not available: {e}"),
+                        &filled(
+                            "NekoServer couldn't open a folder to copy: {error}",
+                            &[("error", &e)],
+                        ),
                     )
                 })?
                 .dev;
             if self.vol.overlaps(root, device) {
                 return Err(CardError::new(
                     Kind::Invalid,
-                    "a source folder and the card overlap: nothing is copied",
+                    "A folder to copy is on the card itself, so nothing is copied",
                 ));
             }
         }
@@ -251,7 +255,7 @@ impl Run<'_> {
         };
         for attempt in 1..=ATTEMPTS {
             match commit::commit_file(self.vol, self.cat, &job, self.hook) {
-                Ok(Outcome::Committed { record, .. }) => {
+                Ok(Outcome::Committed { record }) => {
                     result.committed.push(record.txn().record_id.clone());
                     return Flow::Go;
                 }

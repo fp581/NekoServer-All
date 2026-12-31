@@ -35,9 +35,11 @@ services:
     user: "${NEKO_UID}:${NEKO_GID}"
     restart: unless-stopped
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     networks:
       - neko-media
+    cap_drop:
+      - ALL
 networks:
   neko-media:
     external: true

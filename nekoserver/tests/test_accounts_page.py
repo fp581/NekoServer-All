@@ -1,11 +1,12 @@
-"""0.50.0, the wizard (P04): "How would you like to set up your app accounts?" is one page:
+"""The wizard's accounts page: "How would you like to set up your app accounts?" is one page:
 the one choice (strong passwords made for you, or your own logins) and a row for each
-app. Nothing asks "who picks the login for this app?" app by app any more. The window
+app. Nothing asks "who picks the login for this app?" app by app. The window
 sends the page together; the terminal is asked one entry at a time.
 
 That an app whose login could not be verified keeps its address off (nobody types
 SECURED) is in tests/test_review_fixes.py (GatewayConfirmationTests)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import secrets
 import sys
 import tempfile
@@ -71,11 +72,14 @@ class AccountsPageTests(unittest.TestCase):
             ['Create strong passwords for me (recommended)', 'Choose my own logins'],
         )
         self.assertEqual(account_store.PAGE_TITLE, asked['title'])
-        self.assertIn('stores its required credentials privately', account_store.PAGE_HINT)
+        self.assertIn('saves each login privately', account_store.PAGE_HINT)
         # Nothing asks app by app who picks its login, and no promise about email is made.
         self.assertNotIn('login_who', questions.Q)
         self.assertNotIn('No email is sent', questions.Q['login_email']['hint'])
-        self.assertIn('Email delivery and password recovery depend on how', questions.Q['login_email']['hint'])
+        self.assertIn(
+            'can send you email, such as a password reset, depends on its own settings',
+            questions.Q['login_email']['hint'],
+        )
 
     def test_strong_passwords_for_me_is_one_answer_for_every_app(self):
         person = Person('1')
@@ -146,11 +150,11 @@ class AccountsPageTests(unittest.TestCase):
         said = []
         saved = self.collect(['jellyfin'], person, passwords, said)
         self.assertEqual(saved['apps']['jellyfin']['username'], 'dana')
-        self.assertIn('Username: start with a letter; use 1-32 letters, digits, underscores or hyphens', said)
+        self.assertIn('A username starts with a letter and has 1 to 32 letters, digits, underscores or hyphens.', said)
         # The second time round, the page says what was wrong, beside its rows.
         self.assertEqual(
             person.pages[2]['fields']['problem'],
-            'Jellyfin administrator: ' + said[said.index(next(s for s in said if s.startswith('Username:')))],
+            'Jellyfin administrator: ' + said[said.index(next(s for s in said if s.startswith('A username starts')))],
         )
 
     def test_an_app_that_has_data_already_is_asked_for_its_login_whatever_the_choice(self):
@@ -167,11 +171,11 @@ class AccountsPageTests(unittest.TestCase):
         entry = saved['apps']['jellyfin']
         self.assertEqual((entry['username'], entry['allow_create'], entry['source']), ('mary.smith', False, 'custom'))
         self.assertEqual(saved['apps']['immich']['source'], 'generate')
-        self.assertIn('  Existing app data: enter the current login; it will not be reset.', said)
-        self.assertIn('not changed or reset', account_store.EXISTING)
+        self.assertIn('  This app already has data. Enter its current login. Setup does not reset it.', said)
+        self.assertIn('does not change or reset', account_store.EXISTING)
 
     def test_a_store_from_before_reads_and_an_app_added_later_follows_its_choice(self):
-        # "per-app" (asked app by app until 0.50.0) is your own logins; both names load.
+        # "per-app" (the older name) is your own logins; both names load.
         source = (ROOT / 'account_store.py').read_text()
         self.assertIn("not in ('generate', 'custom', 'per-app')", source)
         store = {'format': 1, 'mode': 'generate', 'apps': {'jellyfin': {'username': 'a', 'password': TYPED, 'state': 'verified', 'allow_create': True, 'source': 'generate'}}}  # fmt: skip

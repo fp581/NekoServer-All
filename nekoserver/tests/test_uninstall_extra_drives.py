@@ -1,11 +1,10 @@
-"""T1-16 (drill 10, 1.0.1): the uninstaller did not know the dashboard's Extra drives. Its
-plan never named d3 or d4, nor what of NekoServer's was on them; choosing to delete the
-backups named only the HDD's folder (only the mount of the backups on d3); the old copies
-moves leave were listed as not NekoServer's; and d4's /etc/fstab line stayed. Now each
-Extra drive is named with what is on it and its size, each choice acts on the kind's real
-place and says which drive, the old copies are a choice of their own, every drive under
-/mnt/nekoserver-drives goes with the mounts, and no drive is ever formatted or wiped."""
+"""The uninstaller and the dashboard's Extra drives. Each Extra drive is named with what of
+NekoServer's is on it and its size; each choice acts on the kind's real place (not only its
+mount on the HDD) and says which drive; the old copies that moves leave are a choice of their
+own; every drive under /mnt/nekoserver-drives goes with the mounts, /etc/fstab lines
+included; and no drive is ever formatted or wiped."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys
@@ -25,8 +24,8 @@ D3, D4, D9 = '/mnt/nekoserver-drives/d3', '/mnt/nekoserver-drives/d4', '/mnt/nek
 MEDIA = '/mnt/nekoserver-media'
 OLD_MUSIC = D3 + '/nekoserver-old-music-0123456789abcdef'
 OLD_PHOTOS = MEDIA + '/nekoserver-old-photos-00000000000000aa'
-# As drill 10 left it: backups, photos, films and Nextcloud's files moved to d3, music
-# moved back to the HDD; d4 added on the Drives page, holding a folder of the person's.
+# Backups, photos, films and Nextcloud's files moved to d3, music moved back to the HDD;
+# d4 added on the Drives page, holding a folder of the person's.
 MOVED = {
     **SETTINGS,
     'storage': {
@@ -93,11 +92,11 @@ class ExtraDriveTests(unittest.TestCase):
     def test_the_plan_names_each_extra_drive_with_what_is_on_it(self):
         places = '\n'.join(self.plan.places())
         self.assertIn(
-            D3 + " (a drive of its own: the backups, Nextcloud's files, Movies and shows's files, Photos's files)",
+            D3 + " (a drive of its own: the backups, Nextcloud's files, the films and shows and the photos)",
             places,
         )
         for path, key in (('/backups', 'backups'), ('/photos', 'photos'), ('/library', 'media'), ('/cloud', 'cloud')):
-            self.assertRegex(places, self.at(D3 + path) + r' \(\S+\): kept unless you choose ' + str(NUMBER[key]))
+            self.assertRegex(places, self.at(D3 + path) + r' \(\S+\): stays unless you choose ' + str(NUMBER[key]))
         self.assertIn(
             D4 + " (a drive of its own: nothing of NekoServer's is placed there; what is on it stays)", places
         )
@@ -108,7 +107,7 @@ class ExtraDriveTests(unittest.TestCase):
 
     def test_old_copies_are_named_under_their_drive_and_kept_unless_chosen(self):
         places = self.plan.places()
-        old = ' from a move on the Drives page; kept unless you choose ' + str(NUMBER['old'])
+        old = ' from a move on the Drives page. It stays unless you choose ' + str(NUMBER['old'])
         d3_line = next(i for i, line in enumerate(places) if line.startswith('   - ' + D3 + ' '))
         media_line = next(i for i, line in enumerate(places) if line.startswith('   - ' + MEDIA + ' '))
         music = next(i for i, line in enumerate(places) if self.at(OLD_MUSIC) in line)
@@ -146,7 +145,7 @@ class ExtraDriveTests(unittest.TestCase):
             'The photo archive in ' + D3 + '/photos/archive goes with your photos (choice ' + str(NUMBER['photos']),
             backups,
         )
-        films = said.split('== Your movies')[1].split('\n== ')[0]
+        films = said.split('== Your films')[1].split('\n== ')[0]
         self.assertIn('remove ' + self.at(D3 + '/library') + '  (', films)
         self.remove({'server', 'backups'})
         self.assertFalse(self.there(D3 + '/backups'))
@@ -183,8 +182,8 @@ class ExtraDriveTests(unittest.TestCase):
             )
 
     def test_neko_s_binds_from_an_extra_drive_go_with_the_mounts_and_the_person_s_stay(self):
-        # T5, review of T1-16: drill 10's binds mount elsewhere (on the HDD, the SSD), so
-        # their mount point alone did not find them. Here they are outside setup's blocks.
+        # These binds mount elsewhere (on the HDD, the SSD), so their mount point alone does not
+        # find them; they are found by their source on the drive. Here they are outside setup's blocks.
         waits = 'bind,nofail,x-systemd.requires-mounts-for=' + D3
         neko = [
             f'{D3}/backups {MEDIA}/backups none {waits} 0 0',
@@ -219,7 +218,7 @@ class ExtraDriveTests(unittest.TestCase):
         self.assertTrue(self.there(D3 + '/backups/apps/nextcloud.tar'))
 
     def test_the_person_s_folder_with_a_space_keeps_its_bind(self):
-        # T5, review of 0443aec: fstab writes "T1 Films" as T1\040Films (drill 9's folder).
+        # fstab writes "T1 Films" as T1\040Films.
         own = D4 + '/T1 Films'
         target = MEDIA + '/library/extra/T1 Films'
         mine = f'{D4}/T1\\040Films {MEDIA}/library/extra/T1\\040Films none bind,ro,nofail 0 0'
@@ -241,9 +240,9 @@ class ExtraDriveTests(unittest.TestCase):
 
 
 class StaleSettingsTests(unittest.TestCase):
-    """T1-16 with T1-17's rule: uninstall.sh run from a folder whose my-config.json is from
-    before the moves (even with a fresh time, as unpacking gives it) uses the places the
-    Drives page last wrote (/etc/nekoserver-os/places.json), says so, and writes nothing."""
+    """uninstall.sh run from a folder whose my-config.json is from before the moves (even with
+    a fresh time, as unpacking gives it) uses the places the Drives page last wrote
+    (/etc/nekoserver-os/places.json), says so, and writes nothing."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -269,10 +268,10 @@ class StaleSettingsTests(unittest.TestCase):
         self.assertEqual(settings['locations'], MOVED['locations'])
         self.assertEqual(settings['storage']['d3']['uuid'], 'eeee-5555')
         self.assertEqual(settings['storage']['data_ssd'], SETTINGS['storage']['data_ssd'])
-        self.assertTrue(source.startswith(str(self.mine) + ". This server's data was moved from the dashboard"))
+        self.assertTrue(source.startswith(str(self.mine) + ". Your files were moved on the dashboard"))
         self.assertEqual(json.loads(self.mine.read_text()), self.stale, 'the uninstaller writes no settings')
-        self.assertNotIn('brought up to date', source)  # and says no file was
-        self.assertTrue(source.endswith('(from ' + str(self.record) + ').'), source)
+        self.assertNotIn('wrote them into', source)  # and says no file was
+        self.assertIn('(Noted in ' + str(self.record) + '.)', source)
         plan = self.system.plan(settings=settings)
         said = plan.describe({'server', 'backups', 'media'})
         self.assertIn('remove ' + str(self.system.root) + D3 + '/backups  (', said)
@@ -299,14 +298,13 @@ class StaleSettingsTests(unittest.TestCase):
         settings, source = uninstaller.find_settings(self.folder, self.system.root)
         self.assertEqual(settings['locations'], MOVED['locations'])
         self.assertIn("(the drives setup recorded", source)
-        self.assertIn("This server's data was moved from the dashboard", source)
+        self.assertIn("Your files were moved on the dashboard", source)
 
 
 class MadeFolderTests(unittest.TestCase):
-    """T3-101-4: part C's Media folders page makes <dN>/media/<kind> on an Extra drive for
-    the person's films or music (saved with "made": "dN"). The plan listed <dN>/media as
-    not NekoServer's and the folder apart from its drive; it is named under its drive, as
-    the person's own folder, kept whatever is chosen."""
+    """The Media folders page can make <dN>/media/<kind> on an Extra drive for the person's
+    films or music (saved with "made": "dN"). The plan names it under its drive, as the
+    person's own folder, kept whatever is chosen."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -329,7 +327,7 @@ class MadeFolderTests(unittest.TestCase):
         self.assertGreater(made, drive)
         self.assertNotIn('   - ', lines[made])  # under the drive, not a place of its own
         self.assertIn('made by the Media folders page', lines[made])
-        self.assertIn('kept, never removed', lines[made])
+        self.assertIn('which stays and is never deleted', lines[made])
         self.assertEqual(sum((D4 + '/media/movies') in line for line in lines), 1)
 
     def test_its_parent_is_not_listed_as_not_nekoservers_and_nothing_of_it_goes(self):

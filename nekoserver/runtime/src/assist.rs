@@ -13,7 +13,10 @@
 //! (REPAIRS), which the runtime checks again, the page shows, and the person approves
 //! with the PIN; for a NekoServer bug it writes a report for the person to read.
 
-use crate::{apps, collect, common};
+use crate::{
+    apps, collect, common,
+    words::{counted, filled, listed, sentences, How, Technical},
+};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -25,6 +28,12 @@ use std::time::{Duration, Instant};
 pub const OLLAMA: &str = "127.0.0.1:11434";
 /// What setup wrote about the assistant (modules/assistant.py report), on the app SSD.
 const REPORT: &str = "reports/assistant.json";
+/// The markers the model is told to write (the system prompt): the line naming a repair
+/// (`suggested`) and the start of a bug report, which the dashboard looks for too
+/// (app.js ASK_ACTION, ASK_BUG_REPORT). A protocol, never reworded or translated, also
+/// when the prompt around them is.
+const ACTION_MARKER: &str = "ACTION:";
+const BUG_REPORT_MARKER: &str = "BUG REPORT:";
 /// The collector's readings, which the summary is made from.
 pub const STATUS: &str = "/run/nekoserver-dashboard/status.json";
 /// The longest question taken, and the longest answer asked for.
@@ -55,12 +64,12 @@ pub const LIMITS: Limits = Limits {
     abandon: Duration::from_secs(15),
 };
 /// Said when Ollama cannot answer, before the reason.
-pub const NOT_AVAILABLE: &str = "Neko is not available right now";
-/// Said instead, before the reason, when Neko answered but the answer is not whole
-/// (Hyper-V check K5: it began "Neko is not available right now").
+pub const NOT_AVAILABLE: &str = "Ask Neko is not available right now";
+/// Said instead, before the reason, when Neko answered but the answer is not whole: it
+/// did answer, so "not available" would be wrong.
 pub const ANSWER_CUT: &str = "Neko's answer was cut off";
 
-/// The repairs Neko may suggest (the user's list, 0.49.0): each one an operation the
+/// The repairs Neko may suggest: each one an operation the
 /// dashboard already has, run only after the person approves it with the PIN.
 pub const REPAIRS: [&str; 4] = ["restart_app", "update_check", "update_app", "run_job"];
 /// The backups "run_job" may start: (the dashboard's id, its service, a warning to show).
@@ -130,7 +139,7 @@ const ORDINARY: &[&str] = &[
     "gone", "being", "been", "asked", "used", "safe", "secure", "secret", "something", "nothing",
     "anything", "protected", "encrypted", "hashed", "written", "printed", "given", "sent",
     "removed", "log", "sign", "get", "access", "open", "enter", "continue", "login", "use",
-    "jellyfin", "immich", "nextcloud", "navidrome", "sonarr", "radarr", "prowlarr", "seerr",
+    "jellyfin", "immich", "nextcloud", "navidrome", "sonarr", "radarr", "bazarr", "prowlarr", "seerr",
     "qbittorrent", "tailscale", "nekoserver", "neko", "dashboard", "server", "nas", "app",
     "apps", "account", "admin", "user", "root", "wifi", "router",
 ];
@@ -260,8 +269,8 @@ static PATTERNS: std::sync::LazyLock<Vec<(regex::Regex, &str)>> = std::sync::Laz
             // "Auth" or "Session" (log lines say "Auth: Auth-Success", "SessionManager:
             // Sending..."): their secret values are caught by Bearer, cookies, the
             // random-string rule and NekoServer's own saved secrets. A value in quotes is
-            // taken out up to its closing quote (or the line's end): a passphrase of several
-            // words ("password: \"correct horse battery\"") lost only its first word before.
+            // taken out up to its closing quote (or the line's end), so a passphrase of
+            // several words ("password: \"correct horse battery\"") goes whole.
             (
                 r#"(?i)\b([a-z0-9_.-]*(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|private[_-]?key|access[_-]?key)[a-z0-9_.-]*)("?\s*[=:]\s*)(?:"[^"\n]*"?|'[^'\n]*'?|\x{201c}[^\x{201d}\n]*\x{201d}?|[^\s",;&]+)"#,
                 "$1$2<removed>",
@@ -295,9 +304,11 @@ static SECRET_NAME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new
     regex::Regex::new(r"(?i)(pass|secret|key|token|salt|api)").unwrap()
 });
 
-/// NekoServer's own secrets, to take out of anything the model sees: every saved app
-/// password and login, every secret value in an app's private Compose .env, and the
-/// addresses with a key in them (the phone alerts' topic and token, the outage monitor).
+/// NekoServer's own secrets, to take out of anything the model sees: everything kept in
+/// its secrets folders (the app logins, the dashboard PIN, the shared folders' password,
+/// the download VPN's login, the keys it keeps, a Family Nest's pairing), every secret
+/// value in an app's private Compose .env, and the addresses with a key in them (the
+/// phone alerts' topic and token, the outage monitor).
 pub fn known_secrets(cfg: &Value, data: &Path) -> Vec<String> {
     let private = ["notifications", "heartbeat"].map(|k| common::shared("private_settings", k));
     known_secrets_with(cfg, data, &private.map(Path::new))
@@ -305,13 +316,25 @@ pub fn known_secrets(cfg: &Value, data: &Path) -> Vec<String> {
 
 fn known_secrets_with(cfg: &Value, data: &Path, private: &[&Path]) -> Vec<String> {
     let mut found = vec![];
-    let logins = common::json(&data.join("secrets/accounts/credentials.json"), 128_000);
-    for entry in logins["apps"].as_object().into_iter().flatten() {
-        for key in ["password", "username"] {
-            if let Some(v) = entry.1[key].as_str() {
-                found.push(v.to_string());
+    // Every file in the folders where secrets are kept, not a list of the secrets: one
+    // kept there later is taken out too, without anyone having to name it here.
+    for folder in common::shared_list(&["secrets", "folders"]) {
+        saved_secrets(&data.join(folder), SECRETS_DEPTH, &mut found);
+    }
+    // The logins' stores name their secrets by what they are for, not by a name that says
+    // secret: each app's login, and every one of the server's own secrets beside them
+    // (the dashboard PIN, the shared folders' password, and any added there later).
+    for store in ["accounts", "newer_accounts"] {
+        let logins = common::json(&data.join(common::shared("secrets", store)), 128_000);
+        for entry in logins["apps"].as_object().into_iter().flatten() {
+            for key in ["password", "username"] {
+                if let Some(v) = entry.1[key].as_str() {
+                    found.push(v.to_string());
+                }
             }
         }
+        let others = logins["others"].as_object().into_iter().flatten();
+        found.extend(others.filter_map(|(_, v)| v.as_str()).map(str::to_string));
     }
     for env in std::fs::read_dir(data.join("compose"))
         .into_iter()
@@ -319,16 +342,7 @@ fn known_secrets_with(cfg: &Value, data: &Path, private: &[&Path]) -> Vec<String
         .flatten()
     {
         let text = std::fs::read_to_string(env.path().join(".env")).unwrap_or_default();
-        for line in text.lines() {
-            // Only the values whose name says secret: the rest (DB_USERNAME=postgres, the
-            // folders, the timezone, the image version) are what a log line names and a
-            // person needs to read.
-            if let Some((key, value)) = line.split_once('=') {
-                if SECRET_NAME.is_match(key) {
-                    found.push(value.trim().trim_matches('"').to_string());
-                }
-            }
-        }
+        found.extend(secret_lines(&text));
     }
     for (section, key) in [
         ("notifications", "endpoint"),
@@ -354,6 +368,67 @@ fn known_secrets_with(cfg: &Value, data: &Path, private: &[&Path]) -> Vec<String
     found
 }
 
+/// How many folders down the secrets folders are read (the logins' store is one down),
+/// and the largest file read there: a secret is short, a bigger file is something else.
+const SECRETS_DEPTH: usize = 3;
+const SECRET_FILE_BYTES: usize = 64_000;
+
+/// The secrets in the files of `folder` and of the folders in it, `depth` levels down: in
+/// a JSON file the text values whose name says secret, in a file of one line the line (a
+/// key, the VPN's login), in any other file each line name=value whose name says secret
+/// (a WireGuard file's keys). Links are not followed.
+fn saved_secrets(folder: &Path, depth: usize, found: &mut Vec<String>) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let (path, Ok(kind)) = (entry.path(), entry.file_type()) else {
+            continue;
+        };
+        if kind.is_dir() && depth > 0 {
+            saved_secrets(&path, depth - 1, found);
+        }
+        if !kind.is_file() {
+            continue;
+        }
+        let Ok(bytes) = common::bytes(&path, SECRET_FILE_BYTES) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        match serde_json::from_str::<Value>(&text) {
+            // Only an object or a list: a key of digits alone reads as a JSON number.
+            Ok(value) if value.is_object() || value.is_array() => named_secrets(&value, found),
+            _ if lines.len() == 1 => found.push(lines[0].trim().to_string()),
+            _ => found.extend(secret_lines(&text)),
+        }
+    }
+}
+
+/// The text values in `value`, at any depth, whose name says secret.
+fn named_secrets(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::Object(fields) => {
+            for (name, v) in fields {
+                match v.as_str() {
+                    Some(text) if SECRET_NAME.is_match(name) => found.push(text.to_string()),
+                    _ => named_secrets(v, found),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| named_secrets(v, found)),
+        _ => {}
+    }
+}
+
+/// The values of the lines name=value in `text` whose name says secret. Only those: the
+/// rest (DB_USERNAME=postgres, the folders, the timezone, the image version, a WireGuard
+/// file's address) are what a log line names and a person needs to read.
+fn secret_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(name, _)| SECRET_NAME.is_match(name))
+        .map(|(_, value)| value.trim().trim_matches('"').to_string())
+        .collect()
+}
+
 /* ---------- what the model is given ---------- */
 
 /// The assistant is set up here: chosen in setup, and its model named in its report.
@@ -367,8 +442,8 @@ pub fn model(cfg: &Value, data: &Path) -> Option<String> {
 
 /// How many threads the model may answer with: the processor share setup gave it ("cpus"
 /// in its report, half the cores). Ollama would otherwise start one per core, and with
-/// only half of them allowed its threads wait for each other at every step: on the 0.49.0
-/// gate the answers crawled at a fraction of their speed.
+/// only half of them allowed its threads wait for each other at every step, which makes
+/// answers many times slower.
 pub fn threads(data: &Path) -> u64 {
     let report = common::json(&data.join(REPORT), 64000);
     let cpus = &report["cpus"];
@@ -380,7 +455,7 @@ pub fn threads(data: &Path) -> u64 {
 
 /// Ollama's own store on the app SSD: compose/assistant.yaml mounts
 /// appdata/assistant/models as /root/.ollama, and Ollama keeps its models in "models"
-/// there (found on the 0.49.0 gate).
+/// there.
 const STORE: &str = "appdata/assistant/models/models";
 /// A download that has written nothing for this long is not running any more (cut off:
 /// no network, a restart, the download stopped).
@@ -442,9 +517,15 @@ pub fn model_missing(data: &Path, model: &str, have: Option<&[String]>) -> Optio
         return None;
     }
     Some(if downloading(&data.join(STORE)) {
-        format!("its model {model} is still downloading; ask again once it is in")
+        filled(
+            "Its AI model {model} is still downloading. Ask again when the download is done",
+            &[("model", &Technical(&model))],
+        )
     } else {
-        format!("its model {model} is not downloaded yet; run  sudo bash install.sh  again (it needs the internet)")
+        filled(
+            "Its AI model {model} is not downloaded yet. Run setup again while your server is online: sudo bash install.sh",
+            &[("model", &Technical(&model))],
+        )
     })
 }
 
@@ -478,7 +559,7 @@ pub fn item_id(value: &Value) -> Option<&str> {
 /// looked for.
 pub const NO_READINGS: &str =
     "The dashboard's readings could not be read, so how the server is now is not known. \
-Say that you cannot see the readings; do not say that nothing needs attention.";
+Say that you cannot see the readings; do not say that there are no alerts.";
 /// Readings older than this are not "now" (the collector writes them every minute).
 const FRESH_SECONDS: f64 = 300.0;
 /// Readings stamped further ahead of the clock than this have no known age (the
@@ -491,16 +572,37 @@ say that you do not know how old they are):";
 /// Said in place of the attention list when the readings have none (a file from another
 /// writer, or half a one): nobody looked, so it is not "nothing needs attention".
 pub const NO_ATTENTION_LIST: &str =
-    "What needs attention is not in these readings: do not say that nothing needs attention.";
+    "The alerts are not in these readings: do not say that there are no alerts.";
 
 /// How long ago, in the largest unit that fits: "12 minutes", "3 hours", "2 days".
 fn ago(seconds: f64) -> String {
     let (n, unit) = match seconds {
-        s if s < 7200.0 => ((s / 60.0).round(), "minute"),
-        s if s < 172_800.0 => ((s / 3600.0).round(), "hour"),
-        s => ((s / 86_400.0).round(), "day"),
+        s if s < 7200.0 => ((s / 60.0).round(), &common::MINUTES),
+        s if s < 172_800.0 => ((s / 3600.0).round(), &common::HOURS),
+        s => ((s / 86_400.0).round(), &common::DAYS),
     };
-    format!("{n:.0} {unit}{}", if n == 1.0 { "" } else { "s" })
+    counted(n.max(0.0) as u64, unit, &[])
+}
+/// A state as the dashboard words it, for the model to say the same (the id itself for
+/// one the dashboard has no word for).
+fn state_word(state: &str) -> &str {
+    match state {
+        "critical" => "urgent",
+        "pass" => "completed",
+        "fail" => "failed",
+        "stale" => "overdue",
+        "partial" => "finished only in part",
+        "running" => "running",
+        "disabled" => "off",
+        "mounted" => "connected",
+        "missing" => "not connected",
+        "wrong_drive" => "different drive detected",
+        "unavailable" => "not responding",
+        "exited" | "dead" => "stopped",
+        "created" => "not started",
+        "unhealthy" => "failed its health check",
+        other => other,
+    }
 }
 
 /// The readings for the model, under a line that says when they were taken: "now" only
@@ -528,10 +630,10 @@ pub fn summary(status: &Value, now: f64) -> String {
 }
 
 /// When a backup last worked and when it runs next, as the model is told them: "last
-/// success 3 days ago, next run in 4 days". Without them "When were my photos last backed
-/// up?", the first thing a household asks, had no answer but "I do not know" (or a
-/// made-up one), though the dashboard shows both (deep check 510). A time further ahead
-/// than the clock allows is left out: its age is not known.
+/// success 3 days ago, next run in 4 days". Without them the model cannot answer "When
+/// were my photos last backed up?", the first thing a household asks, though the dashboard
+/// shows both. A time further ahead than the clock allows is left out: its age is not
+/// known.
 fn backup_times(row: &Value, now: f64) -> String {
     let mut said = vec![];
     match row["last_success"].as_f64() {
@@ -544,7 +646,13 @@ fn backup_times(row: &Value, now: f64) -> String {
             }
         )),
         Some(_) => {}
-        None => said.push("no success yet".to_string()),
+        None => said.push(match row["earlier"]["at"].as_f64() {
+            Some(t) if t <= now + AHEAD_SECONDS => format!(
+                "the last one, {} ago, is not on the drive in use now",
+                ago(now - t)
+            ),
+            _ => "no success yet".to_string(),
+        }),
     }
     if let Some(t) = row["timer"]["next_run_at"].as_f64().filter(|t| *t > now) {
         said.push(format!("next run in {}", ago(t - now)));
@@ -552,7 +660,7 @@ fn backup_times(row: &Value, now: f64) -> String {
     if said.is_empty() {
         String::new()
     } else {
-        format!("; {}", said.join(", "))
+        format!("; {}", listed(said, How::Plain))
     }
 }
 
@@ -573,30 +681,29 @@ fn readings(status: &Value, now: f64) -> String {
     if !status["alerts"].is_array() {
         lines.push(NO_ATTENTION_LIST.into());
     } else if attention.is_empty() {
-        lines.push("Nothing needs attention.".into());
+        lines.push("No active alerts.".into());
     }
-    // The urgent ones first: a small model answers in the order it reads, and with ten
-    // things wrong it began with the phone alerts (deep check 622).
+    // The urgent ones first: a small model answers in the order it reads, so with many
+    // things wrong it would otherwise start with whatever comes first (the phone alerts).
     attention.sort_by_key(|a| a["level"] != "critical");
     for (n, a) in attention.iter().enumerate() {
         // With the alert's own words of what happened and what to do: with its title
-        // alone, "What should I do?" had no answer but a made-up one (deep checks 631,
-        // 639). The first few only, so the backups, drives and apps still fit.
+        // alone, the model can only make up an answer to "What should I do?". The first
+        // few only, so the backups, drives and apps still fit.
         let detail = Some(text(&a["detail"]))
             .filter(|d| n < DETAILED_ALERTS && !d.trim().is_empty())
             .map(|d| format!(": {}", common::shortened(d.trim(), DETAIL_CHARS)))
             .unwrap_or_default();
         lines.push(format!(
-            "Needs attention: {} ({}){detail}",
+            "Alert: {} ({}){detail}",
             text(&a["title"]),
-            text(&a["level"])
+            state_word(&text(&a["level"]))
         ));
     }
     for b in rows("backups") {
         let id = text(&b["id"]);
-        // The upgrade runs only when the person starts it: one never started is no backup
-        // that "never succeeded" (deep check 636: "Is everything backed up?" was answered
-        // with it).
+        // The upgrade runs only when the person starts it: one never started is not a
+        // backup that "never succeeded" (it would spoil "Is everything backed up?").
         if id == "upgrade" && b["last_success"].is_null() && b["last_attempt"].is_null() {
             continue;
         }
@@ -606,8 +713,8 @@ fn readings(status: &Value, now: f64) -> String {
         } else {
             "Backup"
         };
-        // Waiting for a drive that is away: its time to run comes, and it does not run
-        // (deep check 612: "next run in 6 hours" was all the model was told).
+        // Waiting for a drive that is away: its time to run comes, and it does not run,
+        // so the model must be told that, not only "next run in 6 hours".
         let blocked = b["blocked"]
             .as_str()
             .map(|why| format!("; {why}"))
@@ -616,7 +723,7 @@ fn readings(status: &Value, now: f64) -> String {
             "{kind} {}{}: {}{}{}{blocked}",
             text(&b["name"]),
             if kind == "Job" { " (not a backup)" } else { "" },
-            text(&b["status"]),
+            state_word(&text(&b["status"])),
             b["reason"]
                 .as_str()
                 .map(|r| format!(" ({r})"))
@@ -634,7 +741,7 @@ fn readings(status: &Value, now: f64) -> String {
         lines.push(format!(
             "Drive {}: {}, {free} free",
             text(&s["name"]),
-            text(&s["status"]),
+            state_word(&text(&s["status"])),
         ));
     }
     if let Some(pc) = this_pc(&status["metrics"]) {
@@ -644,9 +751,9 @@ fn readings(status: &Value, now: f64) -> String {
         lines.push(format!(
             "App {}: {}{}{}",
             text(&a["name"]),
-            text(&a["state"]),
+            state_word(&text(&a["state"])),
             match a["health"].as_str() {
-                Some(h @ ("unhealthy" | "starting")) => format!(", {h}"),
+                Some(h @ ("unhealthy" | "starting")) => format!(", {}", state_word(h)),
                 _ => String::new(),
             },
             app_use(&a),
@@ -655,8 +762,8 @@ fn readings(status: &Value, now: f64) -> String {
     common::shortened(&lines.join("\n"), SUMMARY_CHARS)
 }
 
-/// How busy the PC is, as Home shows it: "What's using the processor?" and "Why is it so
-/// slow?" had nothing to go on but the low-memory alert (deep check 640).
+/// How busy the PC is, as Home shows it, so the model can answer "What's using the
+/// processor?" and "Why is it so slow?".
 fn this_pc(m: &Value) -> Option<String> {
     let mut said = vec![];
     if let Some(cpu) = m["cpu_percent"].as_f64() {
@@ -672,7 +779,7 @@ fn this_pc(m: &Value) -> Option<String> {
     if let Some(t) = m["temperature"].as_f64() {
         said.push(format!("processor temperature {t:.0} °C"));
     }
-    (!said.is_empty()).then(|| format!("This PC: {}", said.join(", ")))
+    (!said.is_empty()).then(|| format!("This server: {}", listed(said, How::Plain)))
 }
 
 /// What an app's containers use together, as Your apps shows it. Docker counts the
@@ -728,8 +835,8 @@ pub enum Source {
 /// Making a question ready (is the model there, the log lines of what is asked about)
 /// takes at most this long in all. The web service waits 15 seconds for it
 /// (serve::CONTROL_WAIT): three commands of 15 seconds each could pass that, and the
-/// page then said "unavailable" for a question that was ready a second later (the review
-/// of 0.49.0). What is not in by then is left out, and the model is told so (LOG_LATE).
+/// page would say "unavailable" for a question ready a second later. What is not in by
+/// then is left out, and the model is told so (LOG_LATE).
 pub const PREPARE: Duration = Duration::from_secs(8);
 /// The longest ollama_models may take (its connection, its request, its answer).
 pub const MODELS_WAIT: Duration = Duration::from_secs(5);
@@ -751,7 +858,7 @@ fn log_lines_with(source: &Source, until: Instant, probe: Probe) -> Option<Strin
     // None when it is not in time: none left, so it is not run; or it ran until its time
     // limit ended it. That is told apart from a command that failed or printed nothing,
     // because a limit of whole seconds ends a moment before `until`, where a look at the
-    // clock alone would call it "no log" (the review of the 0.50.0 fixes).
+    // clock alone would call it "no log".
     let timed = |args: &[&str]| -> Option<(i32, String)> {
         let limit = until.saturating_duration_since(Instant::now()).as_secs();
         if limit == 0 {
@@ -815,10 +922,7 @@ pub fn offered(cfg: &Value, status: &Value, data: &Path) -> Vec<(String, String)
             format!("restart {}", app_name(app)),
         ));
     }
-    out.push((
-        "update_check".into(),
-        "look for new app versions now".into(),
-    ));
+    out.push(("update_check".into(), "check for app updates now".into()));
     for app in apps::installed(cfg) {
         if waiting_update(data, app).is_some() {
             out.push((
@@ -842,15 +946,15 @@ pub fn offered(cfg: &Value, status: &Value, data: &Path) -> Vec<(String, String)
 }
 
 /// What the guides say about the things a household asks most that no reading answers,
-/// in their words (deep checks 634, 635, 637, 638 and 648: with nothing to go on the model
-/// could only say it did not know, or make steps up). Each line is checked against its
-/// guide (the_guides_say_what_neko_is_told).
+/// in their words: with nothing to go on, the model can only say it does not know, or
+/// make steps up. Each line is checked against its guide
+/// (the_guides_say_what_neko_is_told).
 pub const GUIDES: &[&str] = &[
     "A photo or video deleted by mistake: first look in Immich's Trash (in the menu of the app or the website), which keeps it for 30 days; Restore puts it back. Older than that, or emptied from the Trash: in a terminal on the server, sudo bash install.sh --recover, then 1. Restore something from a backup, then Photos and videos (Immich) (RECOVERY.md).",
-    "A Nextcloud file deleted by mistake: first look in Nextcloud's Deleted files (in Files, at the bottom left); older: plug in the USB drive, then the recovery menu as above, Nextcloud files (RECOVERY.md).",
+    "A Nextcloud file deleted by mistake: first look in Nextcloud's Deleted files (in Files, at the bottom left); older: plug in the USB backup drive, then the recovery menu as above, Nextcloud files (RECOVERY.md).",
     "Films, shows and music are not backed up: one deleted is found again in Radarr (films), Sonarr (shows) or Lidarr (music), or copied again from where it came from.",
     "Someone else in the family gets a login of their own in each app, never yours: in Immich, Administration, Users, Create user; in Nextcloud, your picture at the top right, then Accounts; in Jellyfin, Dashboard, Users, + with administrator off (for a child, Parental control) (README.md, \"Someone else in the family\").",
-    "The apps update by themselves one night a week; the dashboard's Updates page, Apps, has Update now. NekoServer itself: the Updates page, NekoServer, Upgrade NekoServer (with the PIN); or in a terminal in the NekoServer-All/nekoserver folder: git pull, then sudo bash install.sh (README.md, \"Updating to a newer release\").",
+    "The apps update automatically one night a week; the dashboard's Updates page, App updates, has Update now. NekoServer itself: the Updates page, NekoServer upgrade, has Upgrade NekoServer (with the PIN); or in a terminal in the NekoServer-All/nekoserver folder: git pull, then sudo bash install.sh (README.md, \"Updating to a newer release\"). Linux itself: the Updates page, Linux updates, shows what is waiting.",
     "A film on a TV: LG, Samsung and Roku TVs cannot reach the server (they have no Tailscale app): plug in a box or stick that has one, or connect the server to the TV with an HDMI cable. Casting from the phone does not work: use the Jellyfin app on the TV or stick, with the Jellyfin address ending in :8443 (GATEWAY.md, \"On a TV\").",
     "A new hard drive or a NAS folder for films, shows or music: connect it (for a NAS, mount its shared folder on the server), then on the dashboard's Media folders page (with the PIN): Add a folder, choose what is in it, type its path or press Pick a folder, choose Use it where it is, and tick New downloads go there to save new ones on it. The page says in plain words why a folder can't be used (DASHBOARD.md, \"Media folders\").",
     "The dashboard's Help page has step-by-step guides.",
@@ -883,9 +987,9 @@ pub fn messages(
          For a question that is not about this server or its apps, say in one sentence that you can only help with \
          the server. You cannot run commands or change anything yourself.\n\
          What the guides say:\n{guides}\n\
-         If one of these fixes would help, end your answer with exactly one line \"ACTION: <id>\" naming it, and \
+         If one of these fixes would help, end your answer with exactly one line \"{ACTION_MARKER} <id>\" naming it, and \
          nothing else on that line; otherwise write no ACTION line:\n{list}\n\
-         If the problem looks like a bug in NekoServer itself, end with a part that starts \"BUG REPORT:\": what \
+         If the problem looks like a bug in NekoServer itself, end with a part that starts \"{BUG_REPORT_MARKER}\": what \
          failed, what the log shows, and a fix you suggest in words."
     );
     let mut user = format!("{}\n\n{}", redact(question, known), redact(summary, known));
@@ -920,9 +1024,9 @@ pub fn earlier(value: &Value) -> Option<(String, String)> {
 }
 
 /// `messages` with the question before and its answer in front of the new question, so
-/// a follow-up ("And how do I do that?", "What does that mean?") is understood: each
-/// question was sent alone, and the model never knew what "that" was (deep check 642).
-/// Their secrets are taken out as everything else's.
+/// a follow-up ("And how do I do that?", "What does that mean?") is understood: sent
+/// alone, the model would not know what "that" is. Their secrets are taken out as
+/// everything else's.
 pub fn follow_up(mut messages: Value, earlier: (&str, &str), known: &[String]) -> Value {
     if let Some(list) = messages.as_array_mut() {
         let at = list.len().saturating_sub(1);
@@ -973,25 +1077,34 @@ pub fn repair(
     };
     match kind {
         "update_check" if name.is_empty() => Ok(made(
-            "Looks for new versions of your apps now (the daily check). It changes nothing; the Updates page shows what it finds.".into(),
+            "Checks for app updates now, as the daily check does. It installs nothing. The Updates page shows what it finds.".into(),
             "",
         )),
         "restart_app" => installed()
             .map(|app| {
                 made(
-                    format!("Restarts {}: its containers stop and start again, as Restart app on Your apps does. Its data stays as it is.", app_name(app)),
+                    filled(
+                        "Restarts {app}. Its containers stop and start again, as restarting it on the Apps page does. Its data stays as it is.",
+                        &[("app", &app_name(app))],
+                    ),
                     "",
                 )
             })
-            .ok_or_else(|| "That app is not installed on this server".to_string()),
+            .ok_or_else(|| "This app is not installed on your server".to_string()),
         "update_app" => {
-            let app = installed().ok_or("That app is not installed on this server")?;
+            let app = installed().ok_or("This app is not installed on your server")?;
             let (version, sig) = waiting_update(data, app)
-                .ok_or("No new version of that app is waiting; Check for updates looks again")?;
+                .ok_or("No new version of this app is waiting. Press Check for updates on the Updates page to check again")?;
             Ok(Repair {
                 sig,
                 ..made(
-                    format!("Updates {} to {version} now: a snapshot first, then the update, then a check; if the check fails, it is undone.", app_name(app)),
+                    filled(
+                        "Updates {app} to {version} now. NekoServer saves a snapshot first, then updates the app and checks it. If the check fails, NekoServer puts the previous version back.",
+                        &[
+                            ("app", &app_name(app)),
+                            ("version", &Technical(&version)),
+                        ],
+                    ),
                     "The app is unavailable for a few minutes while it updates.",
                 )
             })
@@ -1000,9 +1113,12 @@ pub fn repair(
             let (job, _, warning) = JOBS
                 .iter()
                 .find(|j| j.0 == name && job_runs_here(status, name))
-                .ok_or("That backup does not run on this server")?;
+                .ok_or("This backup does not run on your server")?;
             Ok(made(
-                format!("Runs the backup \"{}\" now, as its timer would. The Backups page shows how it ends.", job_name(job)),
+                filled(
+                    "Runs the backup \"{backup}\" now, as it runs at its usual time. The Backups page shows the result.",
+                    &[("backup", &job_name(job))],
+                ),
                 warning,
             ))
         }
@@ -1011,35 +1127,36 @@ pub fn repair(
 }
 
 /// Why a backup cannot be started now, or None: setup is running, an upgrade or a drive
-/// move is under way, an interrupted job waits to be finished, or another NekoServer job
+/// move is under way, a job is at work or waits to be finished, or another NekoServer job
 /// is running (each job holds its own lock while it runs).
+/// Why a backup cannot start while setup runs (`job_blocked`); the page's refusal adds
+/// when to try again (control.rs).
+pub(crate) const SETUP_RUNNING: &str = "Setup is running.";
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
     if common::setup_running() {
-        return Some("Setup is running; try again once it has finished".into());
+        return Some(SETUP_RUNNING.into());
     }
     if held(operation_lock) {
-        return Some("A NekoServer upgrade or a move to a new drive is under way".into());
+        return Some("A NekoServer upgrade or a move to a new drive is running.".into());
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return Some(format!("{job} is still waiting to be finished"));
+    if let Some(job) = apps::waits_for(apps::Change::Apps(None), &apps::journals()) {
+        return Some(job);
     }
     collect::JOBS
         .iter()
         .find(|j| active(&format!("{}.service", j.2)))
-        .map(|j| format!("{} is running now", j.1))
+        .map(|j| filled("{job} is running now.", &[("job", &j.1)]))
 }
 
 /// Another program holds this lock file now (tried without waiting, let go at once).
 pub(crate) fn held(path: &Path) -> bool {
-    use std::os::unix::io::AsRawFd;
     let Ok(file) = std::fs::File::open(path) else {
         return false;
     };
-    let fd = file.as_raw_fd();
-    // SAFETY: flock on a descriptor this function owns; released before it returns.
-    let got = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    // The standard library's lock is flock(2) on Linux, as the other programs take it.
+    let got = file.try_lock().is_ok();
     if got {
-        unsafe { libc::flock(fd, libc::LOCK_UN) };
+        let _ = file.unlock();
     }
     !got
 }
@@ -1075,7 +1192,7 @@ fn waiting_update(data: &Path, app: &str) -> Option<(String, String)> {
 
 /// Said when the version waiting is no longer the one the card described.
 pub const NEWER_ARRIVED: &str =
-    "A newer version arrived meanwhile, so nothing was installed; ask again";
+    "A newer version arrived in the meantime, so nothing was installed. Ask again";
 
 /// The signature "update_app" passes to "Update now": the one the card showed (`shown`,
 /// sent back with Approve), and only while that is still the version waiting (`now`,
@@ -1106,10 +1223,10 @@ fn chars(text: &str) -> String {
 }
 
 /* ---------- the answer, asked for in the background ---------- */
-// The dashboard's web service has a few workers, each held for at most a few seconds
-// (the audit of 0.45.6). An answer takes minutes on a processor, so it is never waited
-// for on a connection: one thread outside the workers asks Ollama and keeps the answer
-// so far here, and the page asks for it about once a second (progress).
+// The dashboard's web service has a few workers, each held for at most a few seconds,
+// so none is tied up by a slow request. An answer takes minutes on a processor, so it is
+// never waited for on a connection: one thread outside the workers asks Ollama and keeps
+// the answer so far here, and the page asks for it about once a second (progress).
 
 /// One question at a time (Ollama answers one at a time too, OLLAMA_NUM_PARALLEL=1).
 static ASKING: AtomicBool = AtomicBool::new(false);
@@ -1132,11 +1249,11 @@ impl Drop for Turn {
 
 /// Said when a second question comes while Neko answers one. The one under way is often
 /// the person's own, asked on a page they closed or reloaded (the only way to stop an
-/// answer): "ask again once it has answered" pointed to an answer nobody would see.
+/// answer), so "ask again once it has answered" would point to an answer nobody sees.
 pub fn busy() -> String {
-    format!(
-        "Neko is still answering another question; ask again in a moment (a question from a page that was closed or reloaded stops within {} seconds)",
-        LIMITS.abandon.as_secs()
+    filled(
+        "Neko is still answering another question. Ask again in a moment. A question from a page that was closed or reloaded stops within {seconds} seconds",
+        &[("seconds", &LIMITS.abandon.as_secs())],
     )
 }
 /// How long an answer is kept for the page after it has ended.
@@ -1165,19 +1282,6 @@ fn asks() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, As
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// A random id for an ask: 32 hex characters from the kernel's random numbers.
-fn new_id() -> std::result::Result<String, String> {
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .map_err(|e| format!("no random numbers ({e})"))?;
-    use std::fmt::Write as _;
-    Ok(bytes.iter().fold(String::new(), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    }))
-}
-
 /// Start answering in the background (the turn is held until the answer has ended) and
 /// return the ask's id. `owner` is who may read it.
 #[allow(clippy::too_many_arguments)]
@@ -1191,7 +1295,13 @@ pub fn begin(
     repairs: Vec<(String, String)>,
     limits: Limits,
 ) -> std::result::Result<String, String> {
-    let id = new_id()?;
+    // A random id: 32 hex characters from the kernel's random numbers.
+    let id = crate::control::random_hex(16).map_err(|e| {
+        filled(
+            "NekoServer couldn't make a random number: {error}",
+            &[("error", &e)],
+        )
+    })?;
     {
         let mut all = asks();
         all.retain(|_, a| a.ended.is_none_or(|t| t.elapsed() < KEEP_AFTER));
@@ -1241,7 +1351,7 @@ pub fn begin(
                 a.ended = a.ended.or(Some(Instant::now()));
             }
         })
-        .map_err(|e| format!("could not start ({e})"))?;
+        .map_err(|e| filled("It couldn't start: {error}", &[("error", &e)]))?;
     Ok(id)
 }
 
@@ -1276,7 +1386,7 @@ fn failed_words(why: &str) -> String {
     } else {
         NOT_AVAILABLE
     };
-    format!("{start}: {why}")
+    sentences([start, why])
 }
 
 /// The answer is still wanted: not ended (its time limit ends it in progress), and its
@@ -1298,9 +1408,9 @@ enum Waited {
 /// most `limit`, and giving up as soon as `keep` says the answer is not wanted any more.
 /// The connection's read time limit is short, so `keep` is asked about once a second.
 /// Read piece by piece, so the limit holds while bytes come without a line's end too:
-/// with read_until, an answer sent a byte at a time never let a read time out, and it
-/// kept "one question at a time" taken long after the page said it was stopped (seen
-/// with a stand-in assistant: every later question was "busy").
+/// with read_until, an answer sent a byte at a time never lets a read time out, and it
+/// would keep "one question at a time" taken long after the page stopped it, so every
+/// later question would be "busy".
 fn next_line(
     reader: &mut BufReader<std::io::Take<TcpStream>>,
     line: &mut Vec<u8>,
@@ -1368,8 +1478,8 @@ pub fn stream(
     piece: &mut dyn FnMut(&str),
 ) -> std::result::Result<String, String> {
     // No thinking aloud first: Qwen3.5 thinks before it answers unless told not to, and
-    // on a small processor that took the whole time limit before the first word (the
-    // 0.49.0 gate). Its thinking would not be shown either.
+    // on a small processor that can take the whole time limit before the first word.
+    // Its thinking would not be shown either.
     let body = json!({"model": model, "messages": messages, "stream": true, "think": false,
         "options": {"num_predict": ANSWER_TOKENS, "num_thread": threads}})
     .to_string();
@@ -1385,7 +1495,7 @@ pub fn stream(
         }
         // A model that keeps printing never lets a read time out, which is where
         // next_line asks `keep`: so it is asked here too, about once a second, and an
-        // answer nobody waits for is stopped while it streams (the review of 0.49.0).
+        // answer nobody waits for is stopped while it streams.
         if asked.elapsed() >= tick {
             asked = Instant::now();
             if !keep() {
@@ -1413,18 +1523,18 @@ pub fn stream(
 }
 
 /// Said when an answer passes its time limit (Limits.total, or a pause too long).
-const TOO_LONG: &str = "the answer took too long, so it was stopped";
+const TOO_LONG: &str = "The answer took too long, so it was stopped";
 /// Said when the assistant closes the connection without a word (it was restarting, or
 /// its runner ended).
 const HUNG_UP: &str =
-    "the AI assistant hung up without answering (it may be restarting); ask again in a minute";
+    "The AI model ended the connection without answering. It may be restarting. Ask again in a minute";
 
 /// Why no line came, in words; `slow` is what to say when the wait was too long.
 fn why_none(why: Waited, slow: &str) -> String {
     match why {
         Waited::TooLong => slow.to_string(),
-        Waited::NotWanted => "the page stopped asking for the answer, so it was stopped".into(),
-        Waited::Broken => "the AI assistant stopped answering (out of memory, perhaps)".into(),
+        Waited::NotWanted => "The page stopped waiting for the answer, so it was stopped".into(),
+        Waited::Broken => "The AI model stopped answering. It may have run out of memory".into(),
     }
 }
 
@@ -1439,9 +1549,9 @@ fn asked_ollama(
 ) -> std::result::Result<BufReader<std::io::Take<TcpStream>>, String> {
     let at = address
         .parse::<SocketAddr>()
-        .map_err(|_| "its address is not one".to_string())?;
+        .map_err(|_| "The address of the AI model's program is not valid".to_string())?;
     let mut ollama = TcpStream::connect_timeout(&at, Duration::from_secs(3)).map_err(|_| {
-        "the AI assistant does not answer (it may be stopped, or still starting)".to_string()
+        "The AI model's program (Ollama) is not responding. It may be stopped, or still starting".to_string()
     })?;
     let _ = ollama.set_write_timeout(Some(Duration::from_secs(5)));
     let _ = ollama.set_read_timeout(Some(tick));
@@ -1449,19 +1559,19 @@ fn asked_ollama(
     let request = format!("POST /api/chat HTTP/1.0\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
     ollama
         .write_all(request.as_bytes())
-        .map_err(|_| "the AI assistant did not take the question".to_string())?;
+        .map_err(|_| "The AI model's program (Ollama) did not accept the question".to_string())?;
     let mut reader = BufReader::new(ollama.take(4_000_000));
     let mut line = vec![];
-    let slow_start = "the AI assistant took too long to start answering";
+    let slow_start = "The AI model took too long to start answering";
     match next_line(&mut reader, &mut line, limits.first, keep) {
-        // Hung up at once: not slow (seen with a stand-in assistant, it was said to be).
+        // Hung up at once: that is not "too slow", so it is not said to be.
         Ok(0) => return Err(HUNG_UP.into()),
         Ok(_) => {}
         Err(why) => return Err(why_none(why, slow_start)),
     }
     let status = String::from_utf8_lossy(&line).to_string();
     let code = status.split_whitespace().nth(1).unwrap_or("");
-    let stopped = "the AI assistant stopped answering";
+    let stopped = "The AI model stopped answering";
     loop {
         line.clear();
         match next_line(&mut reader, &mut line, limits.next, keep) {
@@ -1511,44 +1621,47 @@ fn answer_line(
 }
 
 /// Said when the answer stopped before Ollama marked it as finished.
-pub const CUT_OFF: &str = "it stopped before it ended; ask again";
+pub const CUT_OFF: &str = "It stopped before the end. Ask again";
 
 /// Said when the answer reached the length an answer may have (ANSWER_TOKENS) before the
 /// model had finished it.
 pub const LENGTH_LIMIT: &str =
-    "it reached its length limit before it ended; ask again about one thing at a time";
+    "It reached its length limit before the end. Ask about one thing at a time";
 
 /// Said when the model could not have the memory it needs: free memory comes back when
 /// the apps need less, and a smaller model needs less (ASSISTANT.md, "Changing your mind").
-pub const MEMORY: &str = "the model needs more memory than is free for it now, so it was stopped; ask again in a while, when your apps need less. If it keeps happening, choose a smaller model (ASSISTANT.md, \"Changing your mind\")";
+pub const MEMORY: &str = "The AI model needs more memory than is free right now, so it was stopped. Ask again later, when your apps use less. If it keeps happening, choose a smaller model (see ASSISTANT.md, \"Changing your mind\")";
 
 /// Ollama's error in words a person can act on.
 fn plain_error(said: &str) -> String {
     let lower = said.to_lowercase();
     if lower.contains("not found") {
-        "its model is not there yet (it may still be downloading; setup run again fetches it)"
+        "Its AI model is not there yet. It may still be downloading. Running setup again also downloads it"
             .into()
     } else if lower.contains("memory") || lower.contains("killed") {
-        // What to do, as a person can (deep check 646): it said only that it was stopped.
+        // Say what a person can do about it, not only that it was stopped.
         MEMORY.into()
     } else if lower.contains("while running the model") || lower.contains("unexpectedly stopped") {
-        // Its runner was ended under it: on the 0.49.0 gate the kernel took the memory
-        // back for the apps (the model goes first), and Ollama said only "unexpected".
-        "the model was stopped while it answered, most likely because your apps needed the memory; ask again in a while".into()
+        // Its runner was ended under it: most often the kernel takes the memory back for
+        // the apps (the model goes first), and Ollama then says only "unexpected".
+        "The AI model was stopped while it answered, probably because your apps needed the memory. Ask again later".into()
     } else {
-        format!("it said \"{}\"", chars(&redact(said, &[])))
+        filled(
+            "The error: {error}",
+            &[("error", &chars(&redact(said, &[])))],
+        )
     }
 }
 
 /// The repair the answer's last ACTION line names, or None: only an exact id from the
 /// list given (anything else in the answer is ignored).
 pub fn suggested(answer: &str, offered: &[(String, String)]) -> Option<String> {
-    // Small models dress the line up: "**ACTION: restart_app:jellyfin:**" (the 0.49.0 gate).
+    // Small models dress the line up: "**ACTION: restart_app:jellyfin:**".
     let dressing = |c: char| c.is_whitespace() || matches!(c, '*' | '_' | '`' | '"' | '.' | ':');
     let named = answer
         .lines()
         .rev()
-        .find_map(|l| l.trim_start_matches(dressing).strip_prefix("ACTION:"))?
+        .find_map(|l| l.trim_start_matches(dressing).strip_prefix(ACTION_MARKER))?
         .trim_matches(dressing);
     offered
         .iter()
@@ -1557,17 +1670,17 @@ pub fn suggested(answer: &str, offered: &[(String, String)]) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::net::TcpListener;
 
     #[test]
     fn busy_says_when_to_ask_again() {
-        // Seen on the dashboard: an answer stopped by reloading the page, then the next
-        // question was told to wait "once it has answered", for an answer nobody would see.
+        // An answer stopped by reloading the page: the next question must not be told to
+        // wait "once it has answered", for an answer nobody will see.
         let said = busy();
         assert!(!said.contains("once it has answered"), "{said}");
-        assert!(said.contains("ask again in a moment"), "{said}");
+        assert!(said.contains("Ask again in a moment"), "{said}");
         assert!(
             said.contains(&format!("within {} seconds", LIMITS.abandon.as_secs())),
             "{said}"
@@ -1637,12 +1750,9 @@ mod tests {
         let known = vec!["envsecret-555".to_string()];
         let m = messages(
             "Why did my backup fail? My mail is me@example.org",
-            "Needs attention: Host and user snapshot (critical)",
-            Some(("Host and user snapshot: failed", &log_with_secrets())),
-            &[(
-                "update_check".into(),
-                "look for new app versions now".into(),
-            )],
+            "Alert: Server settings backup (urgent)",
+            Some(("Server settings backup: failed", &log_with_secrets())),
+            &[("update_check".into(), "check for app updates now".into())],
             &known,
         );
         let sent = m.to_string();
@@ -1657,8 +1767,8 @@ mod tests {
         assert!(sent.contains("<removed>"));
     }
 
-    /// The partner of the planted-secret test: real lines from the apps' logs on the test
-    /// machine keep the words a person needs to understand them.
+    /// The partner of the planted-secret test: real lines from the apps' logs keep the
+    /// words a person needs to understand them.
     #[test]
     fn the_words_that_explain_a_problem_stay() {
         let lines = [
@@ -1690,10 +1800,9 @@ mod tests {
         );
     }
 
-    /// Review of the 0.50.0 fixes: the bug report said "passwords and keys removed", but
-    /// a password written out in a sentence stayed in the question.
-    /// Deep check plan 39: the redaction knew only English words for a password, so
-    /// "Passwort: X" and "הסיסמה היא X" (Hebrew, "the password is X") reached the model.
+    /// The bug report says "passwords and keys removed", so a password written out in a
+    /// sentence must go too, in any of the languages the redaction knows: "Passwort: X"
+    /// and "הסיסמה היא X" (Hebrew, "the password is X") never reach the model.
     #[test]
     fn a_password_named_in_another_language_is_taken_out() {
         // Made up here from pieces: not a saved login, not shaped like a key.
@@ -1759,7 +1868,7 @@ mod tests {
                 "my passphrase is <removed> and Immich refuses it".into(),
             ),
             // The settings form with a passphrase in quotes: all of it goes, not only its
-            // first word (seen asking the real service: "<removed> pony staple" stayed).
+            // first word (never "<removed> pony staple").
             (
                 format!("the admin password: \"{phrase}\" fails"),
                 "the admin password: <removed> fails".into(),
@@ -1805,7 +1914,8 @@ mod tests {
 
     #[test]
     fn an_apps_env_gives_up_its_secrets_and_keeps_the_rest() {
-        let root = std::env::temp_dir().join(format!("neko-assist-env-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-assist-env-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("compose/immich")).unwrap();
         std::fs::write(
@@ -1878,7 +1988,7 @@ mod tests {
 
     #[test]
     fn a_secret_that_holds_another_is_taken_out_whole() {
-        // The review of 0.51.0: the shorter was replaced first and the longer's rest stayed.
+        // Replacing the shorter first would leave the rest of the longer one in.
         let known = ["Moss-Lark".to_string(), "Moss-Lark-Fern-Oak".to_string()];
         for order in [known.clone(), [known[1].clone(), known[0].clone()]] {
             let said = redact("signed in with Moss-Lark-Fern-Oak, then Moss-Lark", &order);
@@ -1893,12 +2003,13 @@ mod tests {
         assert_eq!(shown, "[Nest] 24  - 11/10/2026 ERROR no space");
     }
 
-    /// The deep check: the ntfy address and the outage monitor's address were looked for in
-    /// the settings, where setup never keeps them, so Ask Neko could hand them to the model.
-    /// They are read from setup's root-only files; a file not there adds nothing.
+    /// The ntfy address and the outage monitor's address are not in the settings (setup
+    /// never keeps them there), so they are read from setup's root-only files to keep them
+    /// away from the model; a file not there adds nothing.
     #[test]
     fn the_alert_and_heartbeat_addresses_are_read_from_their_own_files() {
-        let root = std::env::temp_dir().join(format!("neko-assist-private-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-assist-private-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let alerts = root.join("notifications.json");
@@ -1943,7 +2054,8 @@ mod tests {
 
     #[test]
     fn known_secrets_come_from_the_logins_the_env_files_and_the_settings() {
-        let root = std::env::temp_dir().join(format!("neko-assist-known-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-assist-known-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("secrets/accounts")).unwrap();
         std::fs::create_dir_all(root.join("compose/immich")).unwrap();
@@ -1987,61 +2099,201 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Every secret NekoServer saves as text is taken out by its value wherever it shows
+    /// up (a question, a log line), also where no rule would know it for one: the app
+    /// logins, the server's own secrets kept beside them (the dashboard PIN, the shared
+    /// folders' password, and one added there later), the download VPN's login and file,
+    /// the keys NekoServer keeps for Jellyfin and TMDB, a file put in the secrets folder
+    /// later, and a Family Nest's pairing. Each file is where the code that keeps it puts
+    /// it (shared.json). The values have no shape a rule would catch on its own.
+    #[test]
+    fn every_saved_secret_is_taken_out_by_its_value() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-assist-saved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |place: &str, text: &str| {
+            let path = root.join(place);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let in_folder = |section: &str, key: &str| {
+            format!(
+                "{}/{}",
+                common::shared(section, "folder"),
+                common::shared(section, key)
+            )
+        };
+        let pass = ["pass", "word"].concat();
+        let mut login =
+            json!({"username": "neko_ab12cd", "state": "verified", "allow_create": true});
+        login[&pass] = json!("Pw-from-the-store");
+        write(
+            "secrets/accounts/credentials.json",
+            &json!({"format": 1, "mode": "per-app", "apps": {"jellyfin": login},
+                "others": {"dashboard_pin": "48151623", "shared_folders": "LemonTreeHarbour",
+                           "added_later": "QuietMeadowLane"}})
+            .to_string(),
+        );
+        let newer = json!({"username": "neko_ef34gh", "state": "verified", "allow_create": false});
+        write(
+            common::shared("secrets", "newer_accounts"),
+            &json!({"format": 1, "mode": "per-app", "apps": {"bazarr": newer}}).to_string(),
+        );
+        write(&in_folder("download_vpn", "user"), "vpnuser-kestrel\n");
+        write(&in_folder("download_vpn", "password"), "OrchidValley-pw\n");
+        write(
+            &in_folder("download_vpn", "wireguard"),
+            "[Interface]\nPrivateKey = WgPrivateKeyWithoutDigits+abc=\nAddress = 10.2.0.2/32\n",
+        );
+        write(
+            "secrets/jellyfin-readiness.key",
+            "abcdefabcdefabcdefabcdefabcdef12\n",
+        );
+        write(
+            &in_folder("streaming_key", "file"),
+            "fedcbafedcbafedcbafedcbafedcba34\n",
+        );
+        write("secrets/added-later/token", "SilverBirchRoad\n");
+        let mut pairing = json!({"address": "100.64.0.7", "host_name": "grandma", "port": 8765,
+            "user": "slot-ab12", "key": "NestRepositoryKey-xyz", "quota_gb": 100, "from": "Grandma's house"});
+        pairing[&pass] = json!("NestSlotPassword-xyz");
+        write(
+            &format!("{}/private/client.json", common::shared("nest", "folder")),
+            &pairing.to_string(),
+        );
+        let known = known_secrets_with(&json!({}), &root, &[]);
+        let missed: Vec<&str> = [
+            ("an app's password", "Pw-from-the-store"),
+            ("an app's login", "neko_ab12cd"),
+            ("a newer app's login", "neko_ef34gh"),
+            ("the dashboard PIN", "48151623"),
+            ("the shared folders' password", "LemonTreeHarbour"),
+            ("a server secret added later", "QuietMeadowLane"),
+            ("the download VPN's user", "vpnuser-kestrel"),
+            ("the download VPN's password", "OrchidValley-pw"),
+            ("the WireGuard file's key", "WgPrivateKeyWithoutDigits+abc="),
+            (
+                "Jellyfin's key for NekoServer",
+                "abcdefabcdefabcdefabcdefabcdef12",
+            ),
+            ("the TMDB key", "fedcbafedcbafedcbafedcbafedcba34"),
+            ("a secret file added later", "SilverBirchRoad"),
+            ("a Family Nest's password", "NestSlotPassword-xyz"),
+            ("a Family Nest's repository key", "NestRepositoryKey-xyz"),
+        ]
+        .into_iter()
+        .filter(|(_, value)| redact(&format!("it said {value} here"), &known).contains(value))
+        .map(|(what, _)| what)
+        .collect();
+        assert!(missed.is_empty(), "reached the model: {missed:?}");
+        assert!(known.iter().all(|k| !k.contains("10.2.0.2")), "{known:?}");
+        // What is beside them and is no secret stays readable.
+        let line = "verified per-app slot for Grandma's house at 100.64.0.7, Address = 10.2.0.2/32";
+        assert_eq!(redact(line, &known), line);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Ask Neko takes out what is in the secrets folders (known_secrets reads them whole),
+    /// so every place shared.json keeps a secret on the app SSD must lie in one of them:
+    /// the logins' store, the download VPN's folder, the TMDB key's (now and before) and
+    /// Family Nest's private folder, and any other place it names in a folder called
+    /// secrets or private. A secret kept somewhere else would reach the model: it fails here.
+    #[test]
+    fn secrets_are_kept_where_neko_reads() {
+        fn texts(v: &Value, out: &mut Vec<String>) {
+            match v {
+                Value::String(s) => out.push(s.clone()),
+                Value::Object(m) => m.values().for_each(|v| texts(v, out)),
+                Value::Array(a) => a.iter().for_each(|v| texts(v, out)),
+                _ => {}
+            }
+        }
+        let mut places: Vec<String> = [
+            common::shared("secrets", "accounts"),
+            common::shared("download_vpn", "folder"),
+            common::shared("streaming_key", "folder"),
+            common::shared("streaming_key", "old"),
+        ]
+        .map(str::to_string)
+        .into();
+        places.push(format!("{}/private", common::shared("nest", "folder")));
+        let mut all = vec![];
+        texts(&common::SHARED, &mut all);
+        places.extend(all.into_iter().filter(|t| {
+            !t.starts_with('/')
+                && !t.contains(' ')
+                && t.split('/')
+                    .any(|part| part == "secrets" || part == "private")
+        }));
+        let folders = common::shared_list(&["secrets", "folders"]);
+        for place in &places {
+            assert!(
+                folders
+                    .iter()
+                    .any(|f| place == f || place.starts_with(&format!("{f}/"))),
+                "{place} keeps a secret where Ask Neko does not read: add its folder to \"folders\" under \"secrets\" in shared.json"
+            );
+        }
+        assert!(places.len() > 5, "{places:?}");
+    }
+
     #[test]
     fn the_summary_names_what_needs_attention_the_backups_drives_and_apps() {
         let status = json!({"version": "0.49.0",
-            "alerts": [{"id": "backup:host", "title": "Host and user snapshot failed", "level": "critical"}],
-            "backups": [{"id": "host", "name": "Host and user snapshot", "status": "fail", "reason": "No space left"}],
-            "storage": [{"name": "Media HDD", "status": "mounted", "total": 20_000_000_000u64, "used": 8_000_000_000u64}],
+            "alerts": [{"id": "backup:host", "title": "Server settings backup failed", "level": "critical"}],
+            "backups": [{"id": "host", "name": "Server settings backup", "status": "fail", "reason": "No space left"}],
+            "storage": [{"name": "Media drive", "status": "mounted", "total": 20_000_000_000u64, "used": 8_000_000_000u64}],
             "applications": [{"name": "Jellyfin", "state": "running", "health": "unhealthy"}]});
         let s = readings(&status, 1_800_000_000.0);
         assert!(s.contains("NekoServer 0.49.0"));
-        assert!(s.contains("Needs attention: Host and user snapshot failed (critical)"));
-        assert!(s.contains("Backup Host and user snapshot: fail (No space left)"));
-        assert!(s.contains("Drive Media HDD: mounted, 12.0 GB free"));
-        assert!(s.contains("App Jellyfin: running, unhealthy"));
+        assert!(s.contains("Alert: Server settings backup failed (urgent)"));
+        assert!(s.contains("Backup Server settings backup: failed (No space left)"));
+        assert!(s.contains("Drive Media drive: connected, 12.0 GB free"));
+        assert!(s.contains("App Jellyfin: running, failed its health check"));
     }
 
-    /// Deep check 510 (Ask Neko: "When were my photos last backed up?"): the model was
-    /// given each backup's state only, never when it last worked or runs next, so it could
-    /// only say it did not know, or make a time up.
+    /// "When were my photos last backed up?": the model is told when each backup last
+    /// worked and runs next, not only its state, so it need not say it does not know or
+    /// make a time up.
     #[test]
     fn the_summary_says_when_each_backup_last_worked_and_runs_next() {
         let now = 1_800_000_000.0;
         let status = json!({"backups": [
             {"name": "Photo archive", "status": "pass", "last_success": now - 3.0 * 86_400.0,
              "timer": {"next_run_at": now + 4.0 * 86_400.0}},
-            {"name": "USB copy (photos and files)", "status": "fail", "reason": "Plug it in", "last_success": null,
+            {"name": "Weekly USB copy", "status": "fail", "reason": "Plug it in", "last_success": null,
              "timer": {"next_run_at": now + 5.0 * 3600.0}},
-            {"name": "Host and user snapshot", "status": "pass", "last_success": now + 7200.0}]});
+            {"name": "Server settings backup", "status": "pass", "last_success": now + 7200.0}]});
         let s = readings(&status, now);
         assert!(
-            s.contains("Backup Photo archive: pass; last success 3 days ago, next run in 4 days"),
+            s.contains(
+                "Backup Photo archive: completed; last success 3 days ago, next run in 4 days"
+            ),
             "{s}"
         );
         assert!(
-            s.contains("Backup USB copy (photos and files): fail (Plug it in); no success yet, next run in 5 hours"),
+            s.contains(
+                "Backup Weekly USB copy: failed (Plug it in); no success yet, next run in 5 hours"
+            ),
             "{s}"
         );
         // Stamped by a clock that was ahead: no age is made up for it.
         assert!(
-            s.contains("Backup Host and user snapshot: pass\n")
-                || s.ends_with("Backup Host and user snapshot: pass"),
+            s.contains("Backup Server settings backup: completed\n")
+                || s.ends_with("Backup Server settings backup: completed"),
             "{s}"
         );
     }
 
-    /// Deep checks 612 and 636, with the real collector on loop drives: with the HDD away
-    /// every backup read "pass; next run in 6 hours" (the collector's "it can't run until
-    /// the HDD is back" was left out), and "Is everything backed up?" was answered from
-    /// the app updates and an upgrade never started ("no success yet"), all called
-    /// backups.
+    /// With the HDD away, a backup says it can't run until the HDD is back, not just
+    /// "pass; next run in 6 hours". The app updates and an upgrade never started are not
+    /// called backups, so they cannot spoil "Is everything backed up?".
     #[test]
     fn the_summary_says_which_backups_wait_and_which_jobs_are_no_backups() {
         let now = 1_800_000_000.0;
-        let waiting = "The Media HDD is missing, so this backup can't run until it is back.";
+        let waiting = "The media drive is not connected, so this backup can't run until it is connected again.";
         let status = json!({"backups": [
-            {"id": "host", "name": "Host and user snapshot", "status": "pass", "last_success": now - 3600.0,
+            {"id": "host", "name": "Server settings backup", "status": "pass", "last_success": now - 3600.0,
              "timer": {"next_run_at": now + 6.0 * 3600.0}, "blocked": waiting},
             {"id": "updates", "name": "Weekly app updates", "status": "pass", "last_success": now - 3600.0},
             {"id": "maintenance", "name": "Monthly check and snapshot", "status": "pass", "last_success": now - 3600.0},
@@ -2049,27 +2301,29 @@ mod tests {
              "last_success": null, "last_attempt": null}]});
         let s = readings(&status, now);
         assert!(
-            s.contains(&format!("Backup Host and user snapshot: pass; last success 60 minutes ago, next run in 6 hours; {waiting}")),
+            s.contains(&format!("Backup Server settings backup: completed; last success 60 minutes ago, next run in 6 hours; {waiting}")),
             "{s}"
         );
         assert!(
-            s.contains("Job Weekly app updates (not a backup): pass"),
+            s.contains("Job Weekly app updates (not a backup): completed"),
             "{s}"
         );
         assert!(!s.contains("Backup Weekly app updates"), "{s}");
         // The monthly run makes a snapshot: a backup.
-        assert!(s.contains("Backup Monthly check and snapshot: pass"), "{s}");
+        assert!(
+            s.contains("Backup Monthly check and snapshot: completed"),
+            "{s}"
+        );
         assert!(!s.contains("NekoServer upgrade"), "{s}");
         // An upgrade that ran is said, as a job.
         let ran = json!({"backups": [{"id": "upgrade", "name": "NekoServer upgrade", "status": "fail",
             "reason": "Failed: download", "last_success": null, "last_attempt": now - 60.0}]});
         assert!(readings(&ran, now)
-            .contains("Job NekoServer upgrade (not a backup): fail (Failed: download)"));
+            .contains("Job NekoServer upgrade (not a backup): failed (Failed: download)"));
     }
 
-    /// Deep checks 622, 631 and 639, with the real collector on loop drives: the model was
-    /// given each alert's title only ("Media HDD is almost full"), never what to do, and
-    /// with ten things wrong the list began with the phone alerts, the urgent ones after.
+    /// The model gets each alert's own words of what to do, not only its title ("Media drive
+    /// is almost full"), and with many things wrong the urgent ones come first.
     #[test]
     fn the_summary_says_what_to_do_about_the_urgent_things_first() {
         let now = 1_800_000_000.0;
@@ -2077,56 +2331,61 @@ mod tests {
             json!({"id": id, "name": name, "status": "fail",
             "reason": "Failed while writing the snapshot: No space left on device.", "last_success": now - 3.0 * 86_400.0})
         };
-        // The readings of deep check 622, with the collector's own alerts for them.
+        // Readings with many things wrong, with the collector's own alerts for them.
         let mut status = json!({"generated_at": now,
             "notifications": {"status": "fail"},
             "battery": {"discharging": true, "percent": 23.0},
             "tailscale": {"state": "NeedsLogin", "signed_in_before": true},
             "metrics": {"memory_percent": 98.0},
-            "storage": [{"id": "media_hdd", "name": "Media HDD", "status": "mounted", "used_percent": 98.0,
+            "storage": [{"id": "media_hdd", "name": "Media drive", "status": "mounted", "used_percent": 98.0,
                 "total": 4e12, "used": 3.92e12}],
             "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": "exited", "health": "unknown"},
                 {"id": "immich", "name": "Immich", "state": "running", "health": "unhealthy"},
                 {"id": "seerr", "name": "Seerr", "state": "restarting", "health": "unknown"}],
-            "backups": [fail("host", "Host and user snapshot"), fail("applications", "Media application snapshot"),
+            "backups": [fail("host", "Server settings backup"), fail("applications", "Media application snapshot"),
                 fail("database", "Immich database"), fail("archive", "Photo archive")]});
         status["alerts"] = collect::alerts(&status);
         assert!(status["alerts"].as_array().unwrap().len() >= 10);
-        assert_eq!(
-            status["alerts"][0]["level"], "warning",
-            "the collector's own order"
+        let levels: Vec<&Value> = status["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| &a["level"])
+            .collect();
+        assert!(
+            levels
+                .windows(2)
+                .any(|w| w[0] == "warning" && w[1] == "critical"),
+            "the collector's own order is not by urgency"
         );
         let s = summary(&status, now);
-        let attention: Vec<&str> = s
-            .lines()
-            .filter(|l| l.starts_with("Needs attention:"))
-            .collect();
+        let attention: Vec<&str> = s.lines().filter(|l| l.starts_with("Alert:")).collect();
         let urgent = attention
             .iter()
-            .take_while(|l| l.contains("(critical)"))
+            .take_while(|l| l.contains("(urgent)"))
             .count();
         assert!(
-            attention[urgent..]
-                .iter()
-                .all(|l| !l.contains("(critical)")),
+            attention[urgent..].iter().all(|l| !l.contains("(urgent)")),
             "{s}"
         );
         assert!(urgent >= 5, "{s}");
         // What to do, in the alert's own words.
         assert!(
-            s.contains("Needs attention: Media HDD is almost full (critical): "),
+            s.contains("Alert: Media drive is almost full (urgent): "),
             "{s}"
         );
         assert!(s.contains("sudo tailscale up"), "{s}");
         // And the rest still fits.
-        assert!(s.contains("Drive Media HDD: mounted, 80.0 GB free"), "{s}");
+        assert!(
+            s.contains("Drive Media drive: connected, 80.0 GB free"),
+            "{s}"
+        );
         assert!(s.contains("App Seerr: restarting"), "{s}");
-        assert!(s.contains("Backup Photo archive: fail"), "{s}");
+        assert!(s.contains("Backup Photo archive: failed"), "{s}");
     }
 
-    /// Deep check 640 ("What's using the CPU?"): the readings have the PC's processor,
-    /// memory and temperature and each app's use, as Home and Your apps show them; the
-    /// model was given none of it.
+    /// "What's using the CPU?": the model is given the PC's processor, memory and
+    /// temperature and each app's use, as Home and Your apps show them.
     #[test]
     fn the_summary_says_how_busy_the_pc_and_each_app_is() {
         let status = json!({
@@ -2138,7 +2397,7 @@ mod tests {
                 {"name": "Seerr", "state": "exited", "health": "unknown", "cpu_percent": null, "memory_used": null}]});
         let s = readings(&status, 0.0);
         assert!(
-            s.contains("This PC: processor 87% busy, memory 61% used (9.5 of 15.6 GB), processor temperature 79 °C"),
+            s.contains("This server: processor 87% busy, memory 61% used (9.5 of 15.6 GB), processor temperature 79 °C"),
             "{s}"
         );
         assert!(
@@ -2149,15 +2408,15 @@ mod tests {
         );
         assert!(s.contains("App Immich: running, using 0% processor"), "{s}");
         assert!(
-            s.contains("App Seerr: exited\n") || s.ends_with("App Seerr: exited"),
+            s.contains("App Seerr: stopped\n") || s.ends_with("App Seerr: stopped"),
             "{s}"
         );
         // Nothing read: no line made up.
-        assert!(!readings(&json!({"metrics": {"cpu_percent": null}}), 0.0).contains("This PC"));
+        assert!(!readings(&json!({"metrics": {"cpu_percent": null}}), 0.0).contains("This server:"));
     }
 
-    /// Review of 0.49.0: an unreadable status file became {} and the model was told
-    /// "Nothing needs attention"; an old snapshot was handed over as "The dashboard now".
+    /// An unreadable status file (read as {}) never tells the model "Nothing needs
+    /// attention", and old readings are never handed over as "The dashboard now".
     #[test]
     fn missing_or_old_readings_are_never_passed_off_as_current() {
         let now = 1_800_000_000.0;
@@ -2165,14 +2424,14 @@ mod tests {
         for none in [json!({}), json!(null), json!({"version": "0.50.0"})] {
             let s = summary(&none, now);
             assert_eq!(s, NO_READINGS, "{none}");
-            assert!(!s.contains("Nothing needs attention.\n"));
+            assert!(!s.contains("No active alerts.\n"));
         }
         let taken =
             |age: f64| json!({"version": "0.50.0", "generated_at": now - age, "alerts": []});
         // Fresh: "now", and with nothing in the list, nothing needs attention.
         let fresh = summary(&taken(40.0), now);
         assert!(
-            fresh.starts_with("The dashboard now:\nNekoServer 0.50.0\nNothing needs attention."),
+            fresh.starts_with("The dashboard now:\nNekoServer 0.50.0\nNo active alerts."),
             "{fresh}"
         );
         // Old: how old, never "now".
@@ -2200,8 +2459,8 @@ mod tests {
         );
     }
 
-    /// Review of the 0.50.0 fixes: readings stamped in the future read as "now" for
-    /// ever, and readings without an "alerts" list said "Nothing needs attention".
+    /// Readings stamped in the future are never "now", and readings without an "alerts"
+    /// list never say "Nothing needs attention".
     #[test]
     fn readings_from_the_future_or_without_a_list_are_not_passed_off_as_sound() {
         let now = 1_800_000_000.0;
@@ -2218,10 +2477,7 @@ mod tests {
                 "{s}"
             );
             // The readings themselves are still handed over.
-            assert!(
-                s.contains("NekoServer 0.50.0\nNothing needs attention."),
-                "{s}"
-            );
+            assert!(s.contains("NekoServer 0.50.0\nNo active alerts."), "{s}");
         }
         assert!(summary(&taken(59.0), now).starts_with("The dashboard now:"));
         // No "alerts" list at all (not the collector's own file, or half of one): what
@@ -2233,21 +2489,21 @@ mod tests {
         ] {
             let s = summary(&odd, now);
             assert!(s.contains(NO_ATTENTION_LIST), "{odd}: {s}");
-            assert!(!s.contains("Nothing needs attention."), "{odd}: {s}");
+            assert!(!s.contains("No active alerts."), "{odd}: {s}");
         }
         // An empty list is the collector saying that nothing does.
         let none = summary(&json!({"generated_at": now, "alerts": []}), now);
-        assert!(none.contains("Nothing needs attention.") && !none.contains(NO_ATTENTION_LIST));
+        assert!(none.contains("No active alerts.") && !none.contains(NO_ATTENTION_LIST));
     }
 
-    /// Review of 0.49.0: the summary read a drive's "free", which the collector never
-    /// gives (it gives "total" and "used"), so every drive was "? free".
+    /// The collector gives a drive's "total" and "used", never "free": the summary works
+    /// out what is free from those two.
     #[test]
     fn a_drives_free_space_is_worked_out_from_the_collectors_own_row() {
         // The row as the collector makes it, filled in as it fills a mounted drive.
         let mut row = collect::drive_row(
             "media_hdd",
-            "Media HDD",
+            "Media drive",
             Path::new("/mnt/nekoserver-media"),
             &json!("mounted"),
         );
@@ -2255,25 +2511,28 @@ mod tests {
         assert!(row.get("free").is_none(), "the collector gives no \"free\"");
         let not_mounted = readings(&json!({"storage": [row.clone()]}), 0.0);
         assert!(
-            not_mounted.contains("Drive Media HDD: mounted, ? free"),
+            not_mounted.contains("Drive Media drive: connected, ? free"),
             "{not_mounted}"
         );
         row["total"] = json!(2_000_000_000_000u64);
         row["used"] = json!(1_487_500_000_000u64);
         let s = readings(&json!({"storage": [row]}), 0.0);
-        assert!(s.contains("Drive Media HDD: mounted, 512.5 GB free"), "{s}");
+        assert!(
+            s.contains("Drive Media drive: connected, 512.5 GB free"),
+            "{s}"
+        );
         // A reading that makes no sense (more used than there is) is never a negative.
         let odd =
             json!({"storage": [{"name": "SSD", "status": "mounted", "total": 10, "used": 20}]});
-        assert!(readings(&odd, 0.0).contains("Drive SSD: mounted, 0.0 GB free"));
+        assert!(readings(&odd, 0.0).contains("Drive SSD: connected, 0.0 GB free"));
     }
 
     #[test]
     fn an_item_names_the_log_that_explains_it() {
         let status = json!({"alerts": [
-            {"id": "backup:host", "title": "Host and user snapshot", "detail": "failed"},
+            {"id": "backup:host", "title": "Server settings backup", "detail": "failed"},
             {"id": "app:jellyfin", "title": "Jellyfin needs attention", "detail": "exited"},
-            {"id": "mount:media_hdd", "title": "Media HDD", "detail": "missing"}]});
+            {"id": "mount:media_hdd", "title": "Media drive", "detail": "missing"}]});
         assert_eq!(
             item(&status, "backup:host").unwrap().1,
             Source::Unit("nekoserver-host-backup.service".into())
@@ -2286,7 +2545,7 @@ mod tests {
         assert!(item(&status, "app:unknown").is_none());
         assert_eq!(
             item(&status, "backup:host").unwrap().0,
-            "Host and user snapshot: failed"
+            "Server settings backup: failed"
         );
     }
 
@@ -2329,6 +2588,7 @@ mod tests {
                 "restart_app:jellyfin",
                 "restart_app:immich",
                 "restart_app:sonarr",
+                "restart_app:bazarr",
                 "update_check",
                 "run_job:applications",
                 "run_job:host"
@@ -2364,12 +2624,12 @@ mod tests {
         }
     }
 
-    /// Review of 0.49.0: Approve took the newest version waiting when it was pressed,
-    /// not the one the card had named.
+    /// Approve installs the version the card named, never a newer one found meanwhile.
     #[test]
     fn approve_installs_only_the_version_the_card_showed() {
         let (cfg, status) = installed();
-        let data = std::env::temp_dir().join(format!("neko-assist-update-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-assist-update-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let waiting = |versions: &[(&str, &str)]| {
             let list: Vec<Value> = versions
@@ -2409,14 +2669,12 @@ mod tests {
 
     #[test]
     fn a_backup_is_refused_while_another_job_runs_or_a_lock_is_held() {
-        let lock = std::env::temp_dir().join(format!("neko-assist-lock-{}", std::process::id()));
+        let lock =
+            crate::testkit::temp_dir().join(format!("neko-assist-lock-{}", std::process::id()));
         std::fs::write(&lock, "").unwrap();
         assert_eq!(job_blocked(&lock, &|_| false), None);
         let busy = job_blocked(&lock, &|unit| unit == "nekoserver-photo-backup.service");
-        assert_eq!(
-            busy.as_deref(),
-            Some("USB copy (photos and files) is running now")
-        );
+        assert_eq!(busy.as_deref(), Some("Weekly USB copy is running now."));
         let held_open = std::fs::File::open(&lock).unwrap();
         use std::os::unix::io::AsRawFd;
         assert_eq!(
@@ -2427,7 +2685,7 @@ mod tests {
         let said = job_blocked(&lock, &|_| false);
         assert_eq!(
             said.as_deref(),
-            Some("A NekoServer upgrade or a move to a new drive is under way")
+            Some("A NekoServer upgrade or a move to a new drive is running.")
         );
         drop(held_open);
         assert_eq!(job_blocked(&lock, &|_| false), None);
@@ -2448,7 +2706,7 @@ mod tests {
             suggested("ACTION: `update_check`.", &offered).as_deref(),
             Some("update_check")
         );
-        // Dressed up in Markdown, as a small model wrote it on the 0.49.0 gate.
+        // Dressed up in Markdown, as small models write it.
         assert_eq!(
             suggested(
                 "**ACTION: restart_app:jellyfin:**  \nJellyfin stopped.",
@@ -2479,16 +2737,20 @@ mod tests {
         );
         let system = m[0]["content"].as_str().unwrap();
         assert!(system.contains("- update_check: look now"));
-        assert!(system.contains("ACTION: <id>"));
-        assert!(system.contains("BUG REPORT:"));
+        assert!(system.contains("exactly one line \"ACTION: <id>\""));
+        assert!(system.contains("starts \"BUG REPORT:\""));
+        // The markers are a protocol the dashboard reads too: their bytes are pinned.
+        assert_eq!(
+            (ACTION_MARKER, BUG_REPORT_MARKER),
+            ("ACTION:", "BUG REPORT:")
+        );
         assert!(system.contains("cannot run commands"));
         assert!(!system.contains("restart_app"));
     }
 
-    /// Deep checks 634, 635, 637, 638 and 648: "How do I get a deleted photo back?", "How
-    /// do I add a family member?", "How do I update NekoServer?", "Why is the TV not
-    /// playing this film?" had nothing in the prompt to answer from, so a correct answer
-    /// was not possible. The guides' own steps are given now, and each one is checked
+    /// "How do I get a deleted photo back?", "How do I add a family member?", "How do I
+    /// update NekoServer?", "Why is the TV not playing this film?": no reading answers
+    /// these, so the guides' own steps are given to the model, and each one is checked
     /// against its guide here, so the two cannot drift apart.
     #[test]
     fn the_guides_say_what_neko_is_told() {
@@ -2544,7 +2806,7 @@ mod tests {
                     ":8443",
                 ],
             ),
-            // Deep check 848: "how do I add a drive?" had nothing to answer from.
+            // "How do I add a drive?"
             (
                 "DASHBOARD.md",
                 &[
@@ -2566,7 +2828,9 @@ mod tests {
         assert!(guide("RECOVERY.md").contains("sudo bash install.sh --recover"));
         let dashboard = guide("DASHBOARD.md");
         for word in [
-            "**NekoServer**",
+            "**App updates**",
+            "**NekoServer upgrade**",
+            "**Linux updates**",
             "**Upgrade NekoServer** (with the PIN)",
             "**Update now**",
             "Step-by-step guides",
@@ -2586,9 +2850,9 @@ mod tests {
         assert!(system.contains("not about this server"), "{system}");
     }
 
-    /// Deep check 641: a question in Hebrew, Spanish or German came with English
-    /// instructions and English readings, and nothing said which language to answer in, so
-    /// a small model answered in English.
+    /// A question in Hebrew, Spanish or German comes with English instructions and English
+    /// readings, so the model must be told to answer in the question's language, or a small
+    /// model answers in English.
     #[test]
     fn the_model_is_told_to_answer_in_the_questions_language() {
         let m = messages("¿Está bien mi servidor?", "", None, &[], &[]);
@@ -2657,18 +2921,25 @@ mod tests {
         let asked = server.join().unwrap();
         assert!(asked.starts_with("POST /api/chat HTTP/1.0"), "{asked}");
         assert!(asked.contains(r#""model":"qwen3.5:4b""#) && asked.contains(r#""stream":true"#));
-        // Asked to answer at once, without thinking aloud first (the 0.49.0 gate).
+        // Asked to answer at once, without thinking aloud first.
         assert!(asked.contains(r#""think":false"#), "{asked}");
-        // With the threads of its processor share, never one per core (the 0.49.0 gate).
+        // With the threads of its processor share, never one per core.
         assert!(asked.contains(r#""num_thread":2"#), "{asked}");
     }
 
-    /// Review of 0.49.0: making a question ready ran up to three commands of 15 seconds
-    /// each, past the web service's 15-second wait: "unavailable" at 15 s, ready at 16 s.
+    /// Making a question ready runs up to three commands; together they must end inside
+    /// the web service's 15-second wait, or the page says "unavailable" a moment before
+    /// the question is ready.
     #[test]
     fn making_a_question_ready_ends_inside_the_web_services_wait() {
         // Everything it may take, with room to spare under the web service's wait.
         assert!(PREPARE + MODELS_WAIT + Duration::from_secs(1) < crate::serve::CONTROL_WAIT);
+        // The app SSD's check and the look at the models come first, inside PREPARE.
+        let ssd_check = Duration::from_secs(crate::backup::FINDMNT_WAIT);
+        assert!(ssd_check + MODELS_WAIT <= PREPARE);
+        let source = include_str!("control.rs");
+        let asking = &source[source.find("fn assistant(").unwrap()..];
+        assert!(asking.find("+ assist::PREPARE").unwrap() < asking.find("guarded_ssd").unwrap());
         let app = Source::App("jellyfin".into());
         let given = std::cell::RefCell::new(vec![]);
         // docker answers after `slow`; each call notes the time limit it was given.
@@ -2726,7 +2997,7 @@ mod tests {
             None
         );
         assert!(given.borrow().is_empty());
-        // A command that failed in time is "no log", as before.
+        // A command that failed in time is "no log".
         let failed = |_: &[&str], _: u64| (1, String::new());
         let later = Instant::now() + PREPARE;
         assert_eq!(
@@ -2746,9 +3017,8 @@ mod tests {
         );
     }
 
-    /// Review of the 0.50.0 fixes: a command ended by its time limit (whole seconds, so
-    /// a moment before the deadline) was passed off as "no log", and the model was not
-    /// told that the log is missing.
+    /// A command ended by its time limit (whole seconds, so a moment before the deadline)
+    /// is "not in time", never "no log", and the model is told that the log is missing.
     #[test]
     fn a_log_command_that_runs_out_of_time_is_late_not_empty() {
         // As common::probe ends a command: after its limit, with a failure and no output.
@@ -2780,8 +3050,8 @@ mod tests {
         );
     }
 
-    /// Review of 0.49.0: a connection closed before "done": true gave Ok(answer), so half
-    /// an answer was shown as a whole one, and a repair could be read from it.
+    /// A connection closed before "done": true is not a whole answer: it is not shown as
+    /// one, and no repair is read from it.
     #[test]
     fn an_answer_that_closes_before_done_is_cut_off_not_complete() {
         let body = [
@@ -2829,14 +3099,14 @@ mod tests {
         wait_until(|| asks().get(&id).is_some_and(|a| a.ended.is_some()));
         wait_until(|| Turn::take().is_some());
         let cut = progress(&id, "local").unwrap();
-        assert_eq!(cut["failed"], format!("{ANSWER_CUT}: {CUT_OFF}"), "{cut}");
+        assert_eq!(cut["failed"], format!("{ANSWER_CUT}. {CUT_OFF}"), "{cut}");
         assert_eq!(cut["done"], false, "{cut}");
         assert_eq!(cut["repair"], Value::Null, "{cut}");
         assert_eq!(cut["text"], said);
     }
 
-    /// Review of 0.49.0: `keep` was asked only when a read timed out, so an answer that
-    /// streamed steadily could not be stopped by the page leaving.
+    /// `keep` is asked while an answer streams steadily too, not only when a read times
+    /// out, so the page leaving stops it.
     #[test]
     fn a_steadily_streaming_answer_stops_when_the_page_leaves() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2876,7 +3146,7 @@ mod tests {
         );
         let took = start.elapsed();
         assert!(
-            result.unwrap_err().contains("stopped asking"),
+            result.unwrap_err().contains("stopped waiting"),
             "took {took:?}"
         );
         assert!(pieces > 5, "it was streaming: {pieces}");
@@ -2887,7 +3157,8 @@ mod tests {
 
     #[test]
     fn the_threads_are_its_processor_share() {
-        let data = std::env::temp_dir().join(format!("neko-assist-threads-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-assist-threads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(data.join("reports")).unwrap();
         assert_eq!(threads(&data), 1); // no report: one, never all of them
@@ -2917,7 +3188,7 @@ mod tests {
             .unwrap()
             .to_string();
         let why = collect(&free, &LIMITS).0.unwrap_err();
-        assert!(why.contains("does not answer"), "{why}");
+        assert!(why.contains("is not responding"), "{why}");
     }
 
     #[test]
@@ -2950,10 +3221,10 @@ mod tests {
         // As Ollama says it when the model does not fit at all: what to do is said too.
         let (address, _) = fake_ollama(Some("HTTP/1.0 500 Internal Server Error\r\n\r\n{\"error\":\"model requires more system memory (5.5 GiB) than is available (3.1 GiB)\"}".into()));
         let why = collect(&address, &LIMITS).0.unwrap_err();
-        assert!(why.contains("ask again in a while"), "{why}");
+        assert!(why.contains("Ask again later"), "{why}");
         assert!(why.contains("choose a smaller model"), "{why}");
         assert!(include_str!("../../ASSISTANT.md").contains("## Changing your mind"));
-        // Killed by the kernel for the apps' sake, as on the 0.49.0 gate.
+        // Killed by the kernel for the apps' sake.
         let (address, _) = fake_ollama(Some(format!(
             "HTTP/1.0 200 OK\r\n\r\n{body}\n{{\"error\":\"an error was encountered while running the model: unexpected EOF\"}}\n"
         )));
@@ -2989,9 +3260,8 @@ mod tests {
         assert!(why.contains("too long"), "{why}");
     }
 
-    /// Seen asking the real service with a stand-in assistant that sent its answer a byte
-    /// at a time with no line's end: no read ever timed out, so its time limit was never
-    /// looked at and the answer held "one question at a time" until the stand-in stopped.
+    /// An answer sent a byte at a time with no line's end never lets a read time out: its
+    /// time limit must still end it, or it holds "one question at a time" for good.
     #[test]
     fn an_answer_that_never_ends_its_line_is_stopped_in_time() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3021,17 +3291,20 @@ mod tests {
         assert!(took < Duration::from_secs(4), "{took:?}");
     }
 
-    /// Seen with a stand-in assistant that closed the connection at once: Neko said it
-    /// "took too long to start answering", though it had answered nothing in no time.
+    /// An assistant that closes the connection at once did not "take too long to start
+    /// answering": it is said to have hung up.
     #[test]
     fn an_assistant_that_hangs_up_at_once_is_not_called_slow() {
         let (address, _) = fake_ollama(Some(String::new()));
         let why = collect(&address, &LIMITS).0.unwrap_err();
-        assert!(why.contains("hung up without answering"), "{why}");
+        assert!(
+            why.contains("ended the connection without answering"),
+            "{why}"
+        );
     }
 
-    /// The asks share one slot: these tests take it in turn.
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// The asks share one slot: these tests take it in turn (and serve.rs's route test).
+    pub(crate) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn wait_until(mut ended: impl FnMut() -> bool) {
         let start = Instant::now();
@@ -3072,27 +3345,26 @@ mod tests {
         wait_until(|| Turn::take().is_some());
     }
 
-    /// Hyper-V check K5: an answer cut off part-way began "Neko is not available right
-    /// now", though Neko had answered. Only a reason with no answer says that.
+    /// An answer cut off part-way does not begin "Ask Neko is not available right now", since
+    /// Neko did answer. Only a reason with no answer says that.
     #[test]
     fn a_cut_off_answer_says_it_was_cut_off() {
         assert_eq!(
             failed_words(LENGTH_LIMIT),
-            "Neko's answer was cut off: it reached its length limit before it ended; ask again about one thing at a time"
+            "Neko's answer was cut off. It reached its length limit before the end. Ask about one thing at a time"
         );
         assert_eq!(
             failed_words(CUT_OFF),
-            "Neko's answer was cut off: it stopped before it ended; ask again"
+            "Neko's answer was cut off. It stopped before the end. Ask again"
         );
         assert_eq!(
             failed_words(TOO_LONG),
-            format!("Neko is not available right now: {TOO_LONG}")
+            format!("Ask Neko is not available right now. {TOO_LONG}")
         );
     }
 
-    /// Review of the 0.50.0 fixes: an answer that Ollama ended at its token limit
-    /// ("done": true, "done_reason": "length") counted as whole: a repair was read from
-    /// it and a bug report made from half a report.
+    /// An answer that Ollama ended at its token limit ("done": true, "done_reason":
+    /// "length") is not whole: no repair is read from it, and no bug report made from it.
     #[test]
     fn an_answer_ended_by_the_length_limit_is_not_whole() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -3124,7 +3396,7 @@ mod tests {
         assert_eq!(cut["repair"], Value::Null, "{cut}");
         assert_eq!(
             cut["failed"],
-            format!("{ANSWER_CUT}: {LENGTH_LIMIT}"),
+            format!("{ANSWER_CUT}. {LENGTH_LIMIT}"),
             "{cut}"
         );
         // The page still gets what came, to show it marked as cut off.
@@ -3205,7 +3477,7 @@ mod tests {
             asked.elapsed()
         );
         let why = asks().get(&id).and_then(|a| a.failed.clone()).unwrap();
-        assert!(why.contains("stopped asking"), "{why}");
+        assert!(why.contains("stopped waiting"), "{why}");
         // The connection to Ollama is closed: its stand-in reads the end at once.
         let _ = server.join();
         wait_until(|| Turn::take().is_some());
@@ -3213,7 +3485,8 @@ mod tests {
 
     #[test]
     fn a_model_not_downloaded_says_so_and_never_downloading_for_ever() {
-        let data = std::env::temp_dir().join(format!("neko-assist-models-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-assist-models-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let store = data.join(STORE);
         std::fs::create_dir_all(store.join("blobs")).unwrap();
@@ -3221,7 +3494,7 @@ mod tests {
         // Ollama has nothing and nothing is being written: not downloaded (cut off).
         let said = model_missing(&data, "qwen3.5:4b", Some(&none)).unwrap();
         assert!(
-            said.contains("not downloaded yet") && said.contains("needs the internet"),
+            said.contains("not downloaded yet") && said.contains("while your server is online"),
             "{said}"
         );
         // An unfinished download file written a moment ago: still downloading.

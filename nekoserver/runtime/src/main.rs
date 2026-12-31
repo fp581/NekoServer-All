@@ -3,29 +3,38 @@ mod apps;
 mod array_health;
 mod assist;
 mod backup;
+mod backup_here;
 mod cards;
 mod cardset;
+mod clean_stop;
 mod collect;
 mod common;
 mod control;
+mod download_vpn;
 mod drive_return;
 mod drives;
+mod fan_programs;
 mod fans;
 mod heartbeat;
+mod home_address;
 mod host_snapshot;
 mod inventory;
 mod ledger;
 mod live;
 #[cfg(test)]
 mod lying_drive;
+mod mac_fan;
 mod maintenance;
 mod media;
 mod media_folders;
 mod music_backup;
+mod name_lookup;
 mod nas_watch;
+mod nest;
 mod nextcloud_nightly;
 mod notify;
 mod openrgb;
+mod origin;
 mod os_policy;
 mod preferences;
 mod serve;
@@ -33,19 +42,24 @@ mod shared_folders;
 mod startup;
 mod storage;
 mod streaming_sync;
+mod system_check;
+mod system_update;
+#[cfg(test)]
+mod testkit;
 mod updates;
 mod usb_app_settings;
+mod words;
 use common::{Error, Result};
+use nest::kit;
 use std::{collections::BTreeMap, env, path::PathBuf};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Default)]
 pub struct Args(pub BTreeMap<String, String>);
 impl Args {
     pub fn get(&self, key: &str) -> Result<&str> {
-        self.0
-            .get(key)
-            .map(String::as_str)
-            .ok_or_else(|| Error::new("Missing required option"))
+        self.0.get(key).map(String::as_str).ok_or_else(|| {
+            Error::new("An option this command needs is missing. Run it with --help")
+        })
     }
     pub fn path(&self, key: &str) -> Result<PathBuf> {
         Ok(PathBuf::from(self.get(key)?))
@@ -61,7 +75,9 @@ impl Args {
     }
     pub fn number(&self, key: &str, default: u64) -> Result<u64> {
         match self.0.get(key) {
-            Some(v) => v.parse().map_err(|_| Error::new("Invalid numeric option")),
+            Some(v) => v
+                .parse()
+                .map_err(|_| Error::new("An option of this command must be a whole number")),
             None => Ok(default),
         }
     }
@@ -75,30 +91,46 @@ fn main() {
             println!("{}", common::sanitize(&e.to_string()));
             return;
         }
-        let stage = common::current_stage();
-        let reason = common::sanitize(&e.to_string());
-        // A reason that already ends a sentence (or was cut with "…") gets no second full stop.
-        let stop = if reason.ends_with(['.', '…', '!', '?']) {
-            ""
-        } else {
-            "."
-        };
-        eprintln!(
-            "NekoServer runtime failed{}: {reason}{stop} No success recorded.",
-            if stage.is_empty() {
-                String::new()
-            } else {
-                format!(" while {stage}")
-            },
-        );
+        for line in failure_lines(&common::current_stage(), &e) {
+            eprintln!("{line}");
+        }
         std::process::exit(1)
     }
 }
+/// How the line that names a failure's id begins (backup::reason_id). A format setup reads,
+/// never reworded.
+const REASON_ID_LINE: &str = "NekoServer runtime reason id: ";
+/// What a failed run says on its error output. Its last line is the reason, framed as
+/// setup reads it (native_runtime.py reason_of): the step it was at, when there is one,
+/// goes on a line of its own before it, so it never ends up inside setup's reason.
+fn failure_lines(stage: &str, e: &Error) -> Vec<String> {
+    let reason = common::sanitize(&e.to_string());
+    // A reason that already ends a sentence (or was cut with "…") gets no second full stop.
+    let stop = if reason.ends_with(['.', '…', '!', '?']) {
+        ""
+    } else {
+        "."
+    };
+    let mut lines = vec![];
+    if !stage.is_empty() {
+        lines.push(format!("NekoServer runtime failed at this step: {stage}."));
+    }
+    // The reason's id for setup (native_runtime.py reason_id_of), never on the last line,
+    // which an older setup reads as the reason.
+    if let Some(id) = backup::reason_id(e) {
+        lines.push(format!("{REASON_ID_LINE}{id}"));
+    }
+    lines.push(format!(
+        "NekoServer runtime failed: {reason}{stop} No success recorded."
+    ));
+    lines
+}
 /// What runtime/build.py looks for in the binary it copies: the mark it gave this build
 /// (NEKOSERVER_BUILD_MARK), so a binary another build put in a shared build folder is
-/// never copied as this one (deep check plan 210). `--build-mark` shows it.
+/// never copied as this one. `--build-mark` shows it.
 const BUILD_MARK: Option<&str> = option_env!("NEKOSERVER_BUILD_MARK");
 fn entry() -> Result<()> {
+    // nosemgrep: rust.lang.security.args.args - set by setup or systemd (root); not set-user-ID, so a caller gains no rights
     let mut argv = env::args().skip(1);
     let mode = argv.next().unwrap_or_default();
     if mode == "--build-mark" {
@@ -121,15 +153,13 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, archive, copy, preservation, weekly, database, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, maintenance, maintenance-resume, update-check, update-apps, check-compose, check-drives, job-states, jellyfin-streaming-sync\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit, jellyfin-streaming-sync\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
         "storage-guard" | "gateway-guard" | "drive-return" | "nas-watch" | "heartbeat"
-        | "hdd-policy" | "host-snapshot" | "host-resume" | "immich-resume" | "cloud-resume"
-        | "seal-passwords" => {
-            vec!["config"]
-        }
+        | "home-address" | "hdd-policy" | "host-snapshot" | "host-resume" | "immich-resume"
+        | "cloud-resume" | "seal-passwords" | "system-check" | "job-states" => vec!["config"],
         "music-backup"
         | "app-snapshot"
         | "app-resume"
@@ -139,9 +169,13 @@ fn entry() -> Result<()> {
         | "cards"
         | "jellyfin-streaming-sync" => vec!["config"],
         "update-apps" => vec!["config", "app"],
+        "system-update" => vec!["config", "kind"],
         "check-compose" => vec!["config", "app", "model", "upload", "database"],
         "check-drives" => vec!["config", "drives", "writable"],
-        "job-states" => vec!["config"],
+        "download-vpn" => vec!["config", "file", "login"],
+        "name-lookup" => vec![],
+        "nest" => vec!["config", "job"],
+        "nest-kit" => vec!["kit", "find"],
         "notify" => vec!["config", "snapshot", "state", "runtime", "test"],
         "media-health" => vec!["config", "output", "checking"],
         "serve" => vec![
@@ -152,10 +186,16 @@ fn entry() -> Result<()> {
             "control",
             "prefs",
         ],
-        "control" => vec!["restore", "set-pin", "no-lights", "no-fans", "config"],
+        "control" => vec![
+            "restore",
+            "await-drives",
+            "set-pin",
+            "no-lights",
+            "lights-missing",
+            "no-fans",
+            "config",
+        ],
         "collect" => vec!["config", "output", "state"],
-        "archive" => vec!["source", "archive", "min-age", "apply"],
-        "copy" => vec!["source", "dest", "uuid", "apply"],
         "preservation" => vec![
             "config",
             "data",
@@ -175,8 +215,11 @@ fn entry() -> Result<()> {
             "data",
             "cloud",
         ],
-        "database" => vec!["compose", "env", "dest", "apply"],
-        _ => return Err(Error::new("Unknown command")),
+        _ => {
+            return Err(Error::new(
+                "NekoServer doesn't know this command. Run nekoserver-runtime --help",
+            ))
+        }
     };
     let mut a = Args::default();
     while let Some(arg) = argv.next() {
@@ -193,14 +236,16 @@ fn entry() -> Result<()> {
         }
         let key = arg
             .strip_prefix("--")
-            .ok_or_else(|| Error::new("Invalid option"))?;
+            .ok_or_else(|| Error::new("Each option of this command starts with --"))?;
         if !allowed.contains(&key) || a.0.contains_key(key) {
-            return Err(Error::new("Unknown or repeated option"));
+            return Err(Error::new(
+                "This command doesn't know an option you gave, or you gave it twice",
+            ));
         }
-        let value = if key == "apply"
-            || key == "db-backup"
+        let value = if key == "db-backup"
             || key == "test"
             || key == "restore"
+            || key == "await-drives"
             || key == "set-pin"
             || key == "no-lights"
             || key == "no-fans"
@@ -211,9 +256,11 @@ fn entry() -> Result<()> {
         } else {
             let v = argv
                 .next()
-                .ok_or_else(|| Error::new("Missing option value"))?;
+                .ok_or_else(|| Error::new("An option of this command has no value after it"))?;
             if v.starts_with("--") {
-                return Err(Error::new("Missing option value"));
+                return Err(Error::new(
+                    "An option of this command has no value after it",
+                ));
             }
             v
         };
@@ -223,10 +270,15 @@ fn entry() -> Result<()> {
         "maintenance" => maintenance::run(&a, false),
         "maintenance-resume" => maintenance::run(&a, true),
         "update-check" => maintenance::check_updates(&a),
+        "system-update" => system_update::run(&a),
+        "system-check" => system_check::run(&a),
         "update-apps" => maintenance::update_apps(&a),
         "check-compose" => maintenance::check_compose(&a),
         "check-drives" => backup::check_drives(&a),
+        "download-vpn" => download_vpn::keep_command(&a),
         "job-states" => collect::job_states(&a),
+        "nest" => nest::run(&a),
+        "nest-kit" => kit::read_command(&a),
         "hdd-policy" => os_policy::run(&a),
         "music-backup" => music_backup::run(&a),
         "cards" => cards::job::run(&a),
@@ -235,7 +287,9 @@ fn entry() -> Result<()> {
         "gateway-guard" => startup::run(&a, true),
         "drive-return" => drive_return::run(&a),
         "nas-watch" => nas_watch::run(&a),
+        "name-lookup" => name_lookup::run(),
         "heartbeat" => heartbeat::run(&a),
+        "home-address" => home_address::run(&a),
         "host-snapshot" => host_snapshot::run(&a),
         "host-resume" => host_snapshot::resume_command(&a),
         "app-snapshot" => app_snapshot::run(&a),
@@ -245,43 +299,44 @@ fn entry() -> Result<()> {
         "serve" => serve::run(&a),
         "control" => control::run(&a),
         "collect" => collect::run(&a),
-        "archive" => {
-            backup::archive(
-                &a.path("source")?,
-                &a.path("archive")?,
-                a.flag("apply"),
-                a.number("min-age", 600)?,
-                // Manual runs are rare: compare every existing copy by checksum.
-                backup::Check::Full,
-            )?;
-            Ok(())
-        }
-        "copy" => {
-            if a.flag("apply") {
-                backup::validate_external(&a.path("dest")?, a.get("uuid")?)?;
-            }
-            backup::copy_tree(
-                &a.path("source")?,
-                &a.path("dest")?,
-                a.flag("apply"),
-                backup::Check::Full,
-            )?;
-            Ok(())
-        }
         "preservation" => backup::preservation(&a),
         "immich-resume" => backup::immich_resume(&a),
         "cloud-resume" => backup::cloud_resume(&a),
         "seal-passwords" => backup::seal_passwords(&a),
         "weekly" => backup::weekly(&a),
-        "database" => {
-            backup::database(
-                &a.path("compose")?,
-                &a.path("env")?,
-                &a.path("dest")?,
-                a.flag("apply"),
-            )?;
-            Ok(())
-        }
         _ => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    /// The step a run was at goes on its own line: setup reads the last line's reason
+    /// between "NekoServer runtime failed: " and " No success recorded." (it got the
+    /// whole frame when a step was named: "NekoServer runtime failed at this step: …").
+    #[test]
+    fn the_step_a_run_failed_at_stays_out_of_setups_reason() {
+        let e = Error::new("Drive check failed: the media drive is not connected");
+        assert_eq!(
+            failure_lines("checking the drives", &e),
+            [
+                "NekoServer runtime failed at this step: checking the drives.",
+                "NekoServer runtime failed: Drive check failed: the media drive is not connected. No success recorded."
+            ]
+        );
+        assert_eq!(
+            failure_lines("", &Error::new("Run it as root.")),
+            ["NekoServer runtime failed: Run it as root. No success recorded."]
+        );
+        // A failure setup knows a fix for names its id, before the reason's own line.
+        let gone = common::Error::of(common::ErrorKind::DriveMissing, "Reworded");
+        assert_eq!(
+            failure_lines("", &gone),
+            [
+                "NekoServer runtime reason id: drive_missing",
+                "NekoServer runtime failed: Reworded. No success recorded."
+            ]
+        );
     }
 }

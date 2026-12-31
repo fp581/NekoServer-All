@@ -18,9 +18,11 @@ services:
       start_period: 30s
     restart: unless-stopped
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     networks:
       - neko-media
+    cap_drop:
+      - ALL
 networks:
   neko-media:
     external: true

@@ -1,0 +1,10 @@
+[Unit]
+Description=NekoServer subtitles: stops Bazarr when an older release is put back
+After=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=-/bin/sh -c "grep -qsE 'phase.: *.going_back' /etc/nekoserver-backups/upgrade.json && exec docker compose -f /srv/nekoserver/compose/bazarr/compose.yaml -p neko-bazarr down"
+[Install]
+WantedBy=multi-user.target

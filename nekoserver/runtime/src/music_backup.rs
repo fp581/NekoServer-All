@@ -2,6 +2,7 @@
 use crate::{
     backup,
     common::{self, Error, Result},
+    words::{counted, filled, listed_first, Forms, Technical},
     Args,
 };
 use serde_json::json;
@@ -22,7 +23,8 @@ fn inventory(
 ) -> Result<()> {
     common::safe(current)?;
     // Named: a music folder that is gone (the library moved, a folder removed while it
-    // was listed) failed the backup with "No such file or directory" and no name.
+    // was listed) would otherwise fail the backup with "No such file or directory" and no
+    // name.
     for entry in fs::read_dir(current).map_err(|e| common::at(e, current))? {
         let path = entry.map_err(|e| common::at(e, current))?.path();
         common::safe(&path)?;
@@ -30,23 +32,23 @@ fn inventory(
         if meta.is_dir() {
             inventory(root, &path, rows, waiting)?;
         } else if meta.is_file() {
-            let rel = path
-                .strip_prefix(root)
-                .map_err(|_| Error::new("Invalid music path"))?;
+            let rel = path.strip_prefix(root).map_err(|_| {
+                Error::new("NekoServer couldn't tell where a music file belongs in the backup")
+            })?;
             let name = rel
                 .to_str()
-                .ok_or_else(|| Error::new("Music path must be UTF-8"))?;
+                .ok_or_else(|| Error::new("A music file has a name that is not valid text (UTF-8), so the backup can't record it. Rename it"))?;
             // A file dated far ahead (a wrong clock) is backed up: its date may never come.
             let modified = meta.mtime() as f64 + meta.mtime_nsec() as f64 / 1e9;
             if common::settling(modified, SETTLE) {
                 waiting.push(name.to_string());
                 continue;
             }
-            // With its date (whole seconds), so a restore gives it back: the music came
-            // back dated the day of the restore (deep check 675), as "recently added".
+            // With its date (whole seconds), so a restore gives it back. Otherwise the music
+            // comes back dated the day of the restore, as "recently added".
             rows.push(json!({"path":name,"size":meta.len(),"sha256":common::digest(&path)?,"mtime":meta.mtime()}));
         } else {
-            return Err(Error::new("Music symlink or special file refused"));
+            return Err(Error::new("The music backup stopped because it found a link or a special file. It copies only normal files and folders"));
         }
     }
     Ok(())
@@ -56,8 +58,8 @@ fn inventory(
 /// file changed during the run waits now, so it shows as changed. A file that was not
 /// there at all then came in during the run: it waits for the next run too (added to
 /// `waiting`). Explorer, a Mac's Finder and cp -a give a copied file its original's date,
-/// so an album copied into the Music share during the run looked settled, and the whole
-/// night failed with "Music library changed" (deep check 766).
+/// so an album copied into the Music share during the run looks settled; without this
+/// the whole night would fail with "Music library changed".
 fn listed_again(
     sources: &[(String, PathBuf)],
     rows: &[serde_json::Value],
@@ -81,7 +83,7 @@ fn listed_again(
     waiting.extend(arrived);
     Ok(after)
 }
-/// Where the person's own music folders are listed in a snapshot (G7, 0.50.0): under
+/// Where the person's own music folders are listed in a snapshot: under
 /// this folder and the folder's name, apart from the library's own files.
 const OWN: &str = "your-own";
 /// What is copied: the library (no prefix), then each of the person's own music folders
@@ -100,7 +102,7 @@ fn sources(cfg: &serde_json::Value, library: PathBuf) -> Result<Vec<(String, Pat
                 .components()
                 .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
         if !plain || path.parent().is_none_or(|up| common::safe(up).is_err()) {
-            return Err(Error::new("Invalid music folder to back up"));
+            return Err(Error::new("The settings name a music folder that the music backup can't use. Run setup again: sudo bash install.sh"));
         }
         // Only a folder setup mounts under library/existing (existing_media.mount_point).
         let under_existing = path
@@ -109,7 +111,7 @@ fn sources(cfg: &serde_json::Value, library: PathBuf) -> Result<Vec<(String, Pat
             && path.file_name().and_then(std::ffi::OsStr::to_str) == Some(slot);
         // Any slot of music: "music", "music-new", "music-2" ... (existing_media.slot_of).
         if !crate::media_folders::is_slot("music", slot) || !under_existing {
-            return Err(Error::new("Invalid music folder to back up"));
+            return Err(Error::new("The settings name a music folder that the music backup can't use. Run setup again: sudo bash install.sh"));
         }
         found.push((format!("{OWN}/{slot}/"), path));
     }
@@ -122,9 +124,9 @@ fn sources(cfg: &serde_json::Value, library: PathBuf) -> Result<Vec<(String, Pat
 fn own_folders_there(sources: &[(String, PathBuf)], there: &dyn Fn(&Path) -> bool) -> Result<()> {
     for (_, path) in sources.iter().filter(|(prefix, _)| !prefix.is_empty()) {
         if !there(path) {
-            return Err(Error::new(&format!(
-                "Your own music folder (shown at {}) did not answer: its network share is off or not connected. The music backup waits for it; the last backup stays the newest one",
-                path.display()
+            return Err(Error::new(&filled(
+                "Your own music folder ({folder}) is not responding: its network share is off or not connected. The music backup waits for it, and your last music backup stays the newest one",
+                &[("folder", &Technical(path.display()))],
             )));
         }
         // It answers: now it may be looked at, and it must not be a link to elsewhere.
@@ -151,7 +153,7 @@ fn listing(sources: &[(String, PathBuf)]) -> Result<(Vec<serde_json::Value>, Vec
             let name = row["path"].as_str().unwrap_or("").to_string();
             if prefix.is_empty() && name.starts_with(&format!("{OWN}/")) {
                 return Err(Error::new(
-                    "A music folder named your-own is in the library",
+                    "Your music library has a folder named your-own. NekoServer uses this name for your own music folders, so rename that folder",
                 ));
             }
             row["path"] = json!(format!("{prefix}{name}"));
@@ -169,7 +171,7 @@ fn file_of(sources: &[(String, PathBuf)], path: &str) -> Result<PathBuf> {
         .rev()
         .find(|(prefix, _)| !prefix.is_empty() && path.starts_with(prefix.as_str()))
         .or_else(|| sources.first())
-        .ok_or_else(|| Error::new("Music source missing"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't find the folder of a music file"))?;
     Ok(root.join(&path[prefix.len()..]))
 }
 pub fn run(a: &Args) -> Result<()> {
@@ -178,8 +180,8 @@ pub fn run(a: &Args) -> Result<()> {
         data,
         media,
         ..
-    } = backup::open_job(a, 64000)?;
-    let _lock = backup::coordinate(&config, &data, &media)?;
+    } = backup::recorded(a, "music", backup::open_job(a, 64000))?;
+    let _lock = backup::recorded(a, "music", backup::coordinate(&config, &data, &media))?;
     backup::execute(Some(&data), "music", &config, || {
         backup::no_unfinished_update()?;
         // A HDD that drops out mid-run stops it (see common::expect_drive).
@@ -196,21 +198,23 @@ pub fn run(a: &Args) -> Result<()> {
             backup::guard(&config, &data, &media)?;
             let hash = row["sha256"]
                 .as_str()
-                .ok_or_else(|| Error::new("Hash missing"))?;
+                .ok_or_else(|| Error::new("A music file's checksum is missing from the list"))?;
             let path = row["path"]
                 .as_str()
-                .ok_or_else(|| Error::new("Path missing"))?;
+                .ok_or_else(|| Error::new("A music file's name is missing from the list"))?;
             let target = common::safe(&root.join("objects").join(&hash[..2]).join(hash))?;
             backup::verified_copy(&file_of(&from, path)?, &target, true, 0o600)?;
             if common::digest(&target)? != hash
                 || Some(fs::metadata(&target)?.len()) != row["size"].as_u64()
             {
-                return Err(Error::new("Music changed or backup verification failed"));
+                return Err(Error::new("A copied music file didn't match the original, or the file changed meanwhile, so this backup was not finished"));
             }
         }
         // Refuse a partial catalogue if a download/import changed the source during copying.
         if listed_again(&from, &rows, &mut waiting)? != rows {
-            return Err(Error::new("Music library changed during backup"));
+            return Err(Error::new(
+                "The music library changed during the backup, so this backup was not finished",
+            ));
         }
         backup::guard(&config, &data, &media)?;
         let snapshots = root.join("snapshots");
@@ -221,19 +225,22 @@ pub fn run(a: &Args) -> Result<()> {
             std::process::id()
         ));
         if target.exists() {
-            return Err(Error::new("Snapshot already exists"));
+            return Err(Error::new("A music backup with this name already exists"));
         }
         common::atomic_json(
             &target,
             &json!({"format":"neko-music-backup-v1","created_at":common::now(),"files":rows,"waiting":waiting}),
         )?;
         if !waiting.is_empty() {
-            println!(
-                "Music: {} changed in the last 10 minutes or added during this backup (still being added?) and {} for the next backup: {}",
-                common::plural(waiting.len(), "file", "files"),
-                if waiting.len() == 1 { "waits" } else { "wait" },
-                waiting.iter().take(10).cloned().collect::<Vec<_>>().join(", ")
+            let said = counted(
+                waiting.len(),
+                &Forms::new(
+                    "Music backup: {count} file waits for the next backup, because it changed in the last 10 minutes or was added during this backup: {files}",
+                    "Music backup: {count} files wait for the next backup, because they changed in the last 10 minutes or were added during this backup: {files}",
+                ),
+                &[("files", &listed_first(waiting.as_slice(), 10))],
             );
+            println!("{said}");
         }
         Ok(())
     })
@@ -243,7 +250,7 @@ mod tests {
     use super::*;
     #[test]
     fn the_persons_own_music_folder_is_listed_apart_and_copied_from_where_it_is() {
-        let top = std::env::temp_dir().join(format!("neko-music-own-{}", std::process::id()));
+        let top = crate::testkit::temp_dir().join(format!("neko-music-own-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         let library = top.join("library/music");
         let own = top.join("library/existing/music");
@@ -280,7 +287,7 @@ mod tests {
         let elsewhere =
             json!({"music_extra": [{"slot": "music", "path": top.join("library/music")}]});
         assert!(sources(&elsewhere, library.clone()).is_err());
-        // 0.52: a second music folder has a slot of its own; another kind's never passes.
+        // A second music folder has a slot of its own; another kind's never passes.
         let second = top.join("library/existing/music-2");
         let more = json!({"music_extra": [{"slot": "music-2", "path": second}]});
         assert_eq!(
@@ -297,7 +304,7 @@ mod tests {
             .to_string();
         assert!(said.contains("Your own music folder"), "{said}");
         assert!(
-            said.contains("the last backup stays the newest one"),
+            said.contains("your last music backup stays the newest one"),
             "{said}"
         );
         // A link in place of the folder is refused once it answers; ".." never passes.
@@ -319,7 +326,7 @@ mod tests {
     }
     #[test]
     fn a_file_still_being_added_waits_instead_of_failing_the_backup() {
-        let root = std::env::temp_dir().join(format!("neko-music-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-music-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("Album")).unwrap();
         let day = std::time::Duration::from_secs(86400);
@@ -376,12 +383,12 @@ mod tests {
     }
     #[test]
     fn an_album_copied_in_with_its_old_dates_during_the_run_waits_instead_of_failing_it() {
-        // Deep check 766: Windows Explorer, a Mac's Finder, cp -a and rsync -a give a copied
-        // file its original's date (seen with Samba 4.19: the data, then the dates, leave
-        // mtime in 2019 and ctime now). An album copied into the Music share while the
-        // nightly backup ran was taken for settled, so the second listing found files the
-        // first had not, and the whole night failed with "Music library changed".
-        let root = std::env::temp_dir().join(format!("neko-music-copied-{}", std::process::id()));
+        // Windows Explorer, a Mac's Finder, cp -a and rsync -a give a copied file its
+        // original's date (over Samba the data, then the dates, arrive: mtime in 2019 and
+        // ctime now). An album copied into the Music share while the nightly backup runs
+        // must wait for the next run, not fail the night with "Music library changed".
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-music-copied-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("Album")).unwrap();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(5 * 365 * 86400);

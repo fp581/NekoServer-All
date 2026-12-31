@@ -1,12 +1,12 @@
-//! Step 4: the standalone restore tool (the release's neko_restore.py, on every card as
+//! The standalone restore tool (the release's neko_restore.py, on every card as
 //! NekoBackup/tools/neko-restore.py) against what the engine writes.
 //!
 //! - The engine and the tool read records the same way: every fixture under
 //!   tests/fixtures/cardset/records is accepted by both (valid-*) or refused by both
-//!   (hostile-*). Two readers held to one set of cases, as integration report C6 says.
+//!   (hostile-*): two readers held to one set of cases.
 //! - A card the engine wrote is listed, checked and restored by the tool copied onto it,
-//!   with no catalogue: A32's "from one volume with the documented tool".
-//! - A damaged file is never restored (A33); a taken place is never overwritten (A34).
+//!   with no catalogue: one card and the documented tool are enough.
+//! - A damaged file is never restored; a taken place is never overwritten.
 use super::commit;
 use super::format::Record;
 use super::testkit::{bytes, cands, card, put, records, run, source, Scratch, MIB};
@@ -134,7 +134,7 @@ fn text(out: &Output) -> String {
 
 #[test]
 fn a_card_is_listed_checked_and_restored_by_the_tool_on_it() {
-    // A32: nothing but the card and Python: no catalogue, no NekoServer, no network.
+    // Nothing but the card and Python: no catalogue, no NekoServer, no network.
     let w = written("tool-restore");
     let info = tool(&w, &["info"]);
     assert!(info.status.success(), "{}", text(&info));
@@ -202,7 +202,7 @@ fn a_damaged_file_is_never_restored_and_a_taken_place_never_overwritten() {
     let mut damaged = fs::read(&payload_path).unwrap();
     damaged[100] ^= 0xff;
     fs::write(&payload_path, &damaged).unwrap();
-    // A33: verify says so; restore leaves no output of it, not even a temporary file.
+    // Verify says so; restore leaves no output of it, not even a temporary file.
     let verify = tool(&w, &["verify"]);
     assert_eq!(verify.status.code(), Some(1), "{}", text(&verify));
     assert!(text(&verify).contains("damaged  2002/deep/er/clip.mp4"));
@@ -214,7 +214,7 @@ fn a_damaged_file_is_never_restored_and_a_taken_place_never_overwritten() {
     let folder = w.dest.join("2002/deep/er");
     let left: Vec<_> = fs::read_dir(&folder).unwrap().flatten().collect();
     assert!(left.is_empty(), "no unverified output: {left:?}");
-    // A34: a file already at the place stays as it was.
+    // A file already at the place stays as it was.
     fs::create_dir_all(w.dest.join("2001")).unwrap();
     fs::write(w.dest.join("2001/beach.jpg"), b"mine").unwrap();
     let out = tool(
@@ -241,7 +241,7 @@ fn a_damaged_file_is_never_restored_and_a_taken_place_never_overwritten() {
             "2001/beach.jpg",
         ],
     );
-    // The search ignores case (deep check 488), so its twin 2001/Beach.JPG comes along
+    // The search ignores case, so its twin 2001/Beach.JPG comes along
     // and is skipped: on this folder it would take beach.jpg's place.
     assert!(
         text(&out).contains("restored    2001/beach.jpg -> 2001/beach.jpg")
@@ -257,8 +257,8 @@ fn a_damaged_file_is_never_restored_and_a_taken_place_never_overwritten() {
 
 #[test]
 fn of_two_versions_the_engine_wrote_the_tool_restores_the_newest() {
-    // The review of 0.51.0: a file edited between two runs has two versions on the card,
-    // and the tool restored the first one under the file's name.
+    // A file edited between two runs has two versions on the card; the tool must restore
+    // the newest under the file's name, not the first.
     let s = Scratch::new("tool-versions");
     let src = source(&s, "photos", 1);
     put(&src, "docs/plan.txt", b"first draft");

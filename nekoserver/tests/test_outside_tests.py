@@ -1,13 +1,11 @@
-"""The two tests the setup window's extras page offers (wizard specification P06, checks
-T28, T29, T36): one test message to the phone-alert topic and one test check-in to the
-outage monitor. Every answer a server can give is told apart, a person's own observation
-is never claimed, and the topic address, its token and the ping address reach no log,
-no progress event, no command line and no result.
+"""The two tests the setup window's extras page offers: one test message to the
+phone-alert topic and one test check-in to the outage monitor. Every answer a server can
+give is told apart, a person's own observation is never claimed, and the topic address,
+its token and the ping address reach no log, no progress event, no command line and no
+result. No request leaves this computer: the server is a fake with open(), and the one
+real socket is a local one that proves a redirect is not followed."""
 
-No request leaves this computer: the server is a fake with open(), and the one real
-socket is a local one that proves a redirect is not followed.
-"""
-
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import http.server
 import io
@@ -349,7 +347,7 @@ class NoRedirectFollowedTests(unittest.TestCase):
 
 
 class SecretsStayOutTests(unittest.TestCase):
-    """T36: the topic address, its token and the ping address are in no log, no progress
+    """The topic address, its token and the ping address are in no log, no progress
     event, nothing printed, no command line and no result, whatever the server answers."""
 
     ANSWERS = (200, 401, 403, 404, 500, 302) + tuple(error for error, _ in NO_ANSWER)
@@ -499,10 +497,9 @@ class NoGateTests(unittest.TestCase):
 
 
 class GateRunCTests(unittest.TestCase):
-    """Gate run C12 (VM3): a busy server (429) was told as a wrong topic, a server error
-    (500) as a wrong address, the finishing screen's retry of "Phone alerts" said PASS with
-    no request sent, and the retry of "Server heartbeat" sent its check-in to the alerts
-    address and said PASS on a 429."""
+    """Each kind of answer is told apart: a busy server (429) is not a wrong topic, a server
+    error (500) is not a wrong address, and the finishing screen's retries send a real
+    request to their own address and never say PASS on a 429."""
 
     KINDS = ('wrong_address', 'busy', 'server_error', 'timed_out', 'unreachable')
 
@@ -525,10 +522,10 @@ class GateRunCTests(unittest.TestCase):
         for module in (notifications, heartbeat):
             said = {kind: module.TEST_SAID[kind] for kind in self.KINDS}
             self.assertEqual(len(set(said.values())), len(said), module.__name__)
-            self.assertIn('Try again in a few minutes', said['busy'])
-            self.assertIn('Their server has a problem right now', said['server_error'])
+            self.assertIn('Retry this step in a few minutes', said['busy'])
+            self.assertIn('has a problem now', said['server_error'])
             for kind in ('timed_out', 'unreachable'):
-                self.assertIn('network problem', said[kind])
+                self.assertIn('Check that this server is connected to the internet', said[kind])
             # Only a wrong address asks for the address again.
             self.assertIn('enter it again', said['wrong_address'])
             for kind, words in module.TEST_SAID.items():
@@ -542,7 +539,7 @@ class GateRunCTests(unittest.TestCase):
             missing = Path(folder) / 'missing.json'
             address = 'https://alerts.example/' + notifications.new_topic_name()
             private.write_text(json.dumps({'endpoint': address}))
-            self.assertFalse(outside_request.untested(private))  # saved before 0.50.0: it stands
+            self.assertFalse(outside_request.untested(private))  # saved without a test result: it stands
             self.assertEqual(outside_request.kept_test(private, endpoint=address), {})
             outside_request.mark_tested(private, 'busy')
             self.assertTrue(outside_request.untested(private))
@@ -628,7 +625,7 @@ class FinishRetryTests(unittest.TestCase):
         state, server = self.retry(notifications, 503)
         self.assertEqual(len(server.requests), 1)
         self.assertEqual(state['status'], 'needs_setup')
-        self.assertIn('Try again in a few minutes', state['reason'])
+        self.assertIn('Retry this step in a few minutes', state['reason'])
 
     def test_the_heartbeat_retry_goes_to_the_heartbeat_address(self):
         self.save(notifications.PRIVATE_CONFIG, {'endpoint': self.topic, 'token': self.token, 'tested': True})
@@ -637,7 +634,7 @@ class FinishRetryTests(unittest.TestCase):
         self.assertEqual((server.only.get_method(), server.only.full_url), ('GET', self.ping))
         self.assertNotEqual(server.only.full_url, self.topic)
         self.assertEqual(state['status'], 'needs_setup')
-        self.assertIn('Try again in a few minutes', state['reason'])
+        self.assertIn('Retry this step in a few minutes', state['reason'])
         state, server = self.retry(heartbeat, 200)
         self.assertEqual(server.only.full_url, self.ping)
         self.assertEqual(state['status'], 'complete')
@@ -677,9 +674,8 @@ class FinishRetryTests(unittest.TestCase):
         self.assertEqual(state['status'], 'complete')
 
     def test_a_test_that_did_not_arrive_asks_for_the_address_again(self):
-        """0.51.2 user check: a typo in the topic name (typed hidden) went through. The
-        alert server takes any topic name, the person answered "no, it did not arrive",
-        and the step was done: setup again never asked for the address again."""
+        """The alert server takes any topic name, so a typo (typed hidden) goes through: when
+        the person answers "no, it did not arrive", setup asks for the address again."""
         alerts = self.files[notifications.PRIVATE_CONFIG]
         typo = self.topic[:-1] + ('x' if self.topic[-1] != 'x' else 'y')
         notifications.guided_setup.interactive.return_value = True

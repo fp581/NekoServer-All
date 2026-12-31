@@ -10,6 +10,7 @@ the apps need, and  python3 host.py repair  to undo repository settings an older
 NekoServer left that stop the package manager working (install.sh runs it first).
 """
 
+from translatable import as_given, counted, filled, listed, technical
 import contextlib
 import fcntl
 import hashlib
@@ -28,17 +29,18 @@ import urllib.request
 from pathlib import Path
 from types import MappingProxyType
 
+import known_fixes
 import setup_progress
-from neko_common import atomic_write, stop_on_hangup
+from neko_common import OWN_FILE_MARK, atomic_write, stop_on_hangup
 
 OS_RELEASE = '/etc/os-release'
 # Every system package the apps need outside their containers, by NekoServer's names.
+# Samba and Caddy are installed by their own steps, only when shared folders or the home
+# gateway are wanted (modules/samba.py, gateway_tools.caddy_account).
 APP_PACKAGES = (
     'docker',
     'docker-compose',
     'tailscale',
-    'caddy',
-    'samba',
     'hdparm',
     'smartmontools',
     'qrencode',
@@ -72,114 +74,6 @@ def os_release(path=OS_RELEASE):
 
 def _words(release, key):
     return release.get(key, '').lower().split()
-
-
-# ---------- the updates waiting, read-only (the Updates page, System tab) ----------
-
-
-def apt_updates(text):
-    """`apt-get -s dist-upgrade`: "Inst libc6 [2.36-9] (2.36-9+deb12u4 Debian-Security:12/...)"."""
-    found = []
-    for line in text.splitlines():
-        match = re.match(r'^Inst (\S+) (?:\[([^\]]+)\] )?\((\S+) ([^)]*)\)', line)
-        if match:
-            found.append(
-                {'name': match[1], 'from': match[2] or '', 'to': match[3], 'security': 'security' in match[4].lower()}
-            )
-    return found
-
-
-def dnf_updates(text):
-    """`dnf -q check-update`: "kernel.x86_64   6.11.4-301.fc41   updates" (no current version).
-    dnf4 puts a long name on a line of its own and its version and source on the next,
-    indented one (the review of 0.47.0: those updates were left out of the count)."""
-    found = []
-    wrapped = None  # a name alone on its line, waiting for its version
-    for line in text.splitlines():
-        parts = line.split()
-        if wrapped and line.startswith(' ') and len(parts) == 2:
-            parts, wrapped = [wrapped, *parts], None
-        elif len(parts) == 1 and '.' in parts[0] and not line.startswith(' '):
-            wrapped = parts[0]
-            continue
-        else:
-            wrapped = None
-            if line.startswith(' '):
-                continue
-        if len(parts) == 3 and '.' in parts[0] and parts[0] != 'Obsoleting':
-            found.append({'name': parts[0].rsplit('.', 1)[0], 'from': '', 'to': parts[1], 'security': None})
-    return found
-
-
-def zypper_updates(text):
-    """`zypper list-updates`: "v | repo | name | current | available | arch"."""
-    found = []
-    for line in text.splitlines():
-        cells = [c.strip() for c in line.split('|')]
-        if len(cells) >= 6 and cells[0] == 'v':
-            found.append({'name': cells[2], 'from': cells[3], 'to': cells[4], 'security': None})
-    return found
-
-
-def pacman_updates(text):
-    """`checkupdates` (pacman-contrib, which reads a copy of the package lists): "pkg 1.0-1 -> 1.1-1"."""
-    found = []
-    for line in text.splitlines():
-        match = re.match(r'^(\S+) (\S+) -> (\S+)$', line.strip())
-        if match:
-            found.append({'name': match[1], 'from': match[2], 'to': match[3], 'security': None})
-    return found
-
-
-# A package's name from its full RPM name in an advisory list:
-# "openssl-libs-1:3.2.4-1.fc42.x86_64" -> "openssl-libs".
-RPM_NAME = re.compile(r'^(.+)-(?:\d+:)?[^-:]+-[^-]+\.(?:x86_64|aarch64|noarch|i686|ppc64le|s390x|armv7hl|riscv64)$')
-
-
-def dnf_security(text):
-    """`dnf updateinfo list --security --updates` (dnf4, and dnf5's alias of
-    `advisory list`): one advisory and package per line; the names of the packages."""
-    return {match[1] for line in text.splitlines() for word in line.split() if (match := RPM_NAME.match(word))}
-
-
-def arch_security(text):
-    """`arch-audit -u` (Arch's security tracker): "Package openssl is affected by
-    CVE-... Update to 3.4.1-1!"; the names of the packages a fixed version is out for."""
-    return {match[1] for line in text.splitlines() if (match := re.match(r'^Package (\S+) is affected by', line))}
-
-
-# Per family: the read-only query of which waiting updates fix a security issue, how to
-# read it, and why it may not be known. Debian and Ubuntu say so in the update list itself
-# (the repository's name); openSUSE's list of security patches names patches, not the
-# packages in it, so there it is not known.
-SECURITY_QUERIES = {
-    'fedora': (['dnf', '-q', 'updateinfo', 'list', '--security', '--updates'], (0,), dnf_security, None),
-    'rhel': (['dnf', '-q', 'updateinfo', 'list', '--security', '--updates'], (0,), dnf_security, None),
-    'arch': (
-        ['arch-audit', '-u'],
-        (0, 1),
-        arch_security,
-        'install arch-audit to see which updates fix a security issue (sudo pacman -S arch-audit)',
-    ),
-}
-SECURITY_UNKNOWN = {'suse': 'openSUSE lists security patches, not the packages in them'}
-
-
-# Per family: the read-only query of the updates waiting (the System tab,
-# system_updates.py), the exit codes that mean "it answered", how to read it, and what
-# to say when the query tool is missing. Never an install, a removal or a refresh.
-UPDATE_QUERIES = {
-    'debian': (['apt-get', '-s', '-o', 'Debug::NoLocking=true', 'dist-upgrade'], (0,), apt_updates, None),
-    'fedora': (['dnf', '-q', 'check-update'], (0, 100), dnf_updates, None),
-    'rhel': (['dnf', '-q', 'check-update'], (0, 100), dnf_updates, None),
-    'suse': (['zypper', '--non-interactive', '--no-refresh', 'list-updates'], (0,), zypper_updates, None),
-    'arch': (
-        ['checkupdates'],
-        (0, 2),
-        pacman_updates,
-        'install pacman-contrib to see the waiting updates (sudo pacman -S pacman-contrib)',
-    ),
-}
 
 
 # A package being set up together with this one: it meets any version asked of it.
@@ -221,13 +115,14 @@ CLOCK = re.compile(
     re.IGNORECASE,
 )
 CLOCK_HINT = (
-    " (this PC's clock looks wrong: check the date and time with  timedatectl, and let the network "
-    'set them:  sudo timedatectl set-ntp true)'
+    " The error looks like this server's clock is wrong, which makes downloads fail. Check the date and time "
+    'with  timedatectl , and let the network set them with  sudo timedatectl set-ntp true .'
 )
 
 
 def clock_hint(text):
-    """CLOCK_HINT when a message is what a wrong clock causes, otherwise ''."""
+    """CLOCK_HINT (a whole sentence, after a space) when a message is what a wrong clock
+    causes, otherwise ''."""
     return CLOCK_HINT if CLOCK.search(text or '') else ''
 
 
@@ -235,9 +130,16 @@ def _output(result):
     return (result.stdout or '') + '\n' + (result.stderr or '')
 
 
-def _up_to(seconds):
-    """The end of a "waiting for it to finish" line: how long it waits at most."""
-    return '(up to ' + str(seconds // 60) + ' minutes)...'
+# The second sentence of a "waiting for it to finish" line: how long setup waits at most.
+WAIT_UP_TO = {
+    'one': 'Setup waits up to {count} minute for it to finish...',
+    'other': 'Setup waits up to {count} minutes for it to finish...',
+}
+
+
+def _waiting(situation, seconds):
+    """A "waiting for it to finish" line: `situation` (a whole sentence), then how long."""
+    return filled('{situation} {wait}', situation=situation, wait=counted(seconds // 60, WAIT_UP_TO))
 
 
 def _last_line(result):
@@ -264,25 +166,117 @@ def _cause(result):
 # then installs nothing, and its own advice leaves out sudo.
 DPKG_INTERRUPTED = re.compile(r'dpkg was interrupted', re.IGNORECASE)
 INTERRUPTED_UPDATE = (
-    'an earlier installation or system update was cut off before it finished (the PC turned off during '
-    'an automatic update, say), and nothing can be installed until it is finished. Finish it with  '
-    'sudo dpkg --configure -a  , then run  sudo bash install.sh  again'
+    'An earlier installation or Linux update stopped before it finished (for example, the server turned off '
+    'during an automatic update), and nothing can be installed until it is finished. Finish it with  '
+    'sudo dpkg --configure -a , then run  sudo bash install.sh  again.'
 )
+# What to do after a package manager failed: its cause is known (no package source answered)
+# or only in its own words, which follow.
+SOURCES_UNREACHABLE = (
+    'A package source could not be reached, so some packages could not be downloaded. Check the internet connection (and '
+    'the proxy, if this network uses one), then run  sudo bash install.sh  again.'
+)
+FIX_WHAT_IT_SAYS = 'Fix the problem {program} reports, then run  sudo bash install.sh  again.'
+THEIR_WORDS = '{program} said: {said}'
+
+# Packages an earlier installation left half set up that dpkg could not finish
+# (Debian.finish_configuring): what happened, by the number dpkg tried to set up, then the
+# two ways out, by the number of this installation's own.
+UNFINISHED_PACKAGES = {
+    'one': (
+        'dpkg could not finish setting up {chosen}, which an earlier installation left unfinished. Nothing can be '
+        'installed until it is finished, and its services stay switched off.'
+    ),
+    'other': (
+        'dpkg could not finish setting up {chosen}, which an earlier installation left unfinished. Nothing can be '
+        'installed until they are finished, and their services stay switched off.'
+    ),
+}
+UNFINISHED_WAYS_OUT = {
+    'one': (
+        'Fix the problem dpkg reports and run setup again. Or, if you no longer need {ours}, remove it with  '
+        '{command}  and run setup again.'
+    ),
+    'other': (
+        'Fix the problem dpkg reports and run setup again. Or, if you no longer need {ours}, remove them with  '
+        '{command}  and run setup again.'
+    ),
+}
+
+
+def _program(result):
+    """The name of the program that gave this result ("apt-get"), for "apt-get said: ..."."""
+    args = result.args if isinstance(result.args, (list, tuple)) else [result.args]
+    return technical(Path(str(args[0])).name) if args else technical('the package manager')
+
+
+def _their_words(result):
+    """The program's own words about what went wrong, set apart and last (with a sentence
+    on the clock before them when a wrong clock is what they show)."""
+    words = filled(THEIR_WORDS, program=_program(result), said=technical(_cause(result)))
+    return filled('{clock} {words}', clock=clock_hint(_output(result)).strip(), words=words).strip()
 
 
 def _reason(result):
-    """Why the package manager failed, for the error setup stops with: its cause (with a
-    word on the clock when that is what went wrong), and for a package source that was
-    never reached, what to do."""
-    said, cause = _output(result), _cause(result)
-    if DPKG_INTERRUPTED.search(said):
+    """What to do after the package manager failed, for the error setup stops with, then
+    its own words: an interrupted earlier installation and a package source never reached
+    are said plainly; anything else, in the program's words after "Fix the problem"."""
+    if DPKG_INTERRUPTED.search(_output(result)):
         return INTERRUPTED_UPDATE
-    if _gave_up_fetching(result):
-        return (
-            f'the package source could not be reached ({cause}). Check the internet connection '
-            '(and the proxy, if this network uses one), then run  sudo bash install.sh  again' + clock_hint(said)
-        )
-    return cause + clock_hint(said)
+    advice = SOURCES_UNREACHABLE if _gave_up_fetching(result) else filled(FIX_WHAT_IT_SAYS, program=_program(result))
+    return filled('{advice} {words}', advice=advice, words=_their_words(result))
+
+
+def _packages(names):
+    """Package names as a list in a sentence ("docker, tailscale and qrencode")."""
+    return listed([technical(name) for name in names])
+
+
+# An installation that ran out of time, by its minutes.
+INSTALL_TOO_LONG = {
+    'one': 'Installing {packages} did not finish within {count} minute, so setup stopped. Run setup again.',
+    'other': 'Installing {packages} did not finish within {count} minutes, so setup stopped. Run setup again.',
+}
+
+
+def install_failed(names, result):
+    """The error for an installation the package manager refused or could not finish."""
+    return filled(
+        'Setup could not install {packages}, so this part of setup stops here. {reason}',
+        packages=_packages(names),
+        reason=_reason(result),
+    )
+
+
+# Services the new packages started that setup could not switch off again, by their number.
+NOT_SWITCHED_OFF = {
+    'one': (
+        'Setup installed {units} but could not switch it off again. NekoServer starts it itself once its drive '
+        'is ready, so it must stay off until then. Switch it off with  {command} , then run setup again.'
+    ),
+    'other': (
+        'Setup installed {units} but could not switch them off again. NekoServer starts them itself once their '
+        'drive is ready, so they must stay off until then. Switch them off with  {command} , then run setup again.'
+    ),
+}
+
+
+def not_unmasked(units, result):
+    """The error for start blocks (masks) setup set before installing and could not lift."""
+    return filled(
+        'Setup could not lift the start block it put on {units} while installing. Until it is lifted, {units} '
+        'cannot start. {reason}',
+        units=listed([technical(unit) for unit in units]),
+        reason=_reason(result),
+    )
+
+
+# A package installation that stopped half way leaves a note (Family.journal) for the next run.
+UNREADABLE_NOTE = (
+    'Setup cannot read its note of an earlier package installation that stopped half way, so it cannot tidy '
+    'that installation up and this part of setup stops here. Run setup again; if this comes back, the note is damaged. The note: '
+    '{note}'
+)
 
 
 # A package source that did not answer: a mirror hiccup, a download cut off, the network
@@ -299,6 +293,21 @@ RETRIES = 3  # attempts in all
 # apt's last line when the downloads failed: it says only that, and advice that does not help.
 GAVE_UP_FETCHING = re.compile(r'unable to fetch some archives', re.IGNORECASE)
 RETRY_PAUSE = 20  # seconds between them
+# Said before each new attempt, by the pause's seconds.
+SOURCE_RETRY = {
+    'one': 'A package source did not answer. Setup tries again in {count} second (attempt {attempt} of {tries})... {words}',
+    'other': (
+        'A package source did not answer. Setup tries again in {count} seconds (attempt {attempt} of {tries})... '
+        '{words}'
+    ),
+}
+SITE_RETRY = {
+    'one': '{site} did not answer. Setup tries again in {count} second (attempt {attempt} of {tries})... The error: {reason}',
+    'other': (
+        '{site} did not answer. Setup tries again in {count} seconds (attempt {attempt} of {tries})... The error: '
+        '{reason}'
+    ),
+}
 
 
 # Another program holds the package manager's lock (automatic updates, PackageKit, a
@@ -332,8 +341,8 @@ def stale_lists(result):
 
 
 def no_source_answered(result):
-    """apt says "Hit:" or "Get:" for each source that answered: none means none did
-    (deep check 296: that was still "Some package sources could not be reached")."""
+    """apt says "Hit:" or "Get:" for each source that answered: none means none did,
+    which is worse than "Some package sources could not be reached"."""
     return not re.search(r'^(Hit|Get):', _output(result), re.MULTILINE)
 
 
@@ -359,6 +368,27 @@ APT_WAIT = ['-o', 'DPkg::Lock::Timeout=600']
 
 # The package managers: never killed when they run out of time (run_command).
 PACKAGE_TOOLS = frozenset({'pacman', 'apt-get', 'dpkg', 'dnf', 'zypper'})
+# The commands that download, by program: the arguments that make a run of it a download. A
+# package manager's trial run (`apt-get -s install`) downloads nothing.
+DOWNLOADS = MappingProxyType(
+    {
+        'docker': frozenset(('pull', '--pull')),
+        'apt-get': frozenset(('update', 'install')),
+        'dnf': frozenset(('install', 'repoquery')),
+        'zypper': frozenset(('install', 'search')),
+        'pacman': frozenset(('-S',)),
+    }
+)
+TRIAL_RUN = '-s'
+
+
+def downloads(command):
+    """Whether a command (its words, or one text as subprocess.TimeoutExpired.cmd may be) is
+    a download, so that a slow connection can be why it did not finish in time."""
+    program, *arguments = [str(word) for word in command] if isinstance(command, (list, tuple)) else [str(command)]
+    return bool(DOWNLOADS.get(Path(program).name, frozenset()) & set(arguments)) and TRIAL_RUN not in arguments
+
+
 # How long a package manager asked to stop (as Ctrl+C asks) gets before it is asked
 # again with SIGTERM; after that it is waited for however long it takes.
 STOP_GRACE = 300
@@ -405,7 +435,12 @@ def _stop_patiently(process, grace=None):
     if process.poll() is not None:
         return process.communicate()
     with contextlib.suppress(OSError):  # the terminal may be gone (an SSH connection that dropped)
-        print('Asking ' + Path(str(process.args[0])).name + ' to stop; waiting until it has stopped safely...')
+        print(
+            filled(
+                'Asking {program} to stop, and waiting until it has stopped...',
+                program=technical(Path(str(process.args[0])).name),
+            )
+        )
     process.send_signal(signal.SIGINT)
     try:
         return process.communicate(timeout=STOP_GRACE if grace is None else grace)
@@ -418,7 +453,7 @@ def _fetch(url, timeout=60):
     """A repository signing key (at most 64 KB) from its maker's https address."""
     if not url.startswith('https://'):
         raise RuntimeError('Repository keys are only downloaded over https')
-    with urllib.request.urlopen(url, timeout=timeout) as response:
+    with urllib.request.urlopen(url, timeout=timeout) as response:  # nosec B310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected - https only (checked two lines above); a maker's signing-key address fixed in this code
         return response.read(65536)
 
 
@@ -436,48 +471,77 @@ def _why(exc):
 # that answers in its place says 403 through the proxy's tunnel).
 REFUSED = re.compile(r'tunnel connection failed|proxy|403|forbidden', re.IGNORECASE)
 # No name server answered at all (EAI_AGAIN), as with systemd-resolved switched off while
-# /etc/resolv.conf still points to it (deep check 266). A filter that blocks one site
-# answers "Name or service not known" instead, which stays with the causes above.
+# /etc/resolv.conf still points to it. A filter that blocks one site answers "Name or
+# service not known" instead, which stays with the causes above.
 NO_NAME_SERVICE = re.compile(r'temporary failure in name resolution', re.IGNORECASE)
 NO_NAME_SERVICE_WORDS = (
-    ' Here no name server (DNS) answered when the site\'s name was looked up: if the PC is connected '
-    'but no site opens in a browser, its network settings name no working DNS server; on Ubuntu, '
-    'systemd-resolved may be switched off (sudo systemctl enable --now systemd-resolved starts it).'
+    "No name server (DNS) answered when setup looked up the site's name. If this server is connected but no "
+    'site opens in a browser, its network settings name no working DNS server. On Ubuntu, systemd-resolved may '
+    'be switched off:  sudo systemctl enable --now systemd-resolved  starts it.'
 )
+REFUSED_WORDS = (
+    'A proxy, firewall or filter on your network refused the connection (a router or parental filter, an '
+    'ad-blocker such as Pi-hole, a VPN). Allow that site there, or ask whoever runs your network.'
+)
+LIKELY_CAUSES = (
+    'Something on your network may block that site (a proxy, a router or parental filter, an ad-blocker such as '
+    'Pi-hole, a VPN), the site may be down for a while, or this server may be offline right now.'
+)
+# The first sentence for a maker's site that could not be reached, by what setup was
+# downloading from it, and by the number of tries.
+KEY_UNREACHABLE = {
+    'one': "Setup could not reach {site} ({maker}'s site) to download the key that checks {maker}'s packages.",
+    'other': (
+        "Setup could not reach {site} ({maker}'s site) to download the key that checks {maker}'s packages, after "
+        '{count} tries.'
+    ),
+}
+LIST_UNREACHABLE = {
+    'one': "Setup could not reach {site} ({maker}'s site) to download the list of {maker}'s packages.",
+    'other': (
+        "Setup could not reach {site} ({maker}'s site) to download the list of {maker}'s packages, after {count} tries."
+    ),
+}
+UNREACHABLE_NEXT = 'Check that https://{site} opens in a browser on this server, then run  sudo bash install.sh  again.'
 
 
-def unreachable(maker, url, what, reason, tries):
-    """The words for a site that could not be reached: which site, the likely causes and
-    what to do. Never "check your internet" alone: on a PC that has just downloaded its
-    packages, the internet works, and a filter or proxy blocking that one site is likelier."""
-    site = _site(url)
-    tried = f', after {tries} tries' if tries > 1 else ''
+def unreachable(maker, url, first, reason, tries):
+    """The words for a site that could not be reached: which site (`first`, the forms of the
+    first sentence), the likely causes, what to do, then the error itself. Never "check your
+    internet" alone: on a server that has just downloaded its packages, the internet works,
+    and a filter or proxy blocking that one site is likelier."""
+    site = technical(_site(url))
+    sentences = [counted(tries, first, site=site, maker=maker)]
     if REFUSED.search(reason):
-        causes = (
-            ' A proxy, firewall or filter on your network refused it (a router or parental filter, an ad-blocker '
-            'such as Pi-hole, a VPN): allow that site there, or ask whoever runs your network.'
-        )
+        sentences.append(REFUSED_WORDS)
     else:
-        causes = (
-            ' Likely causes: something on your network blocks that site (a proxy, a router or parental filter, '
-            'an ad-blocker such as Pi-hole, a VPN), the site is down for a while, or this PC is offline right now.'
-        )
+        sentences.append(LIKELY_CAUSES)
         if NO_NAME_SERVICE.search(reason):
-            # (An offline PC says the same: the causes above stay.)
-            causes += NO_NAME_SERVICE_WORDS
-    return (
-        f'Could not reach {site} ({maker}\'s site) to download {what}{tried} ({reason}).{causes} Check that '
-        f'https://{site} opens in a browser on this PC, then run  sudo bash install.sh  again.' + clock_hint(reason)
-    )
+            # (An offline server says the same: the causes above stay.)
+            sentences.append(NO_NAME_SERVICE_WORDS)
+    sentences.append(filled(UNREACHABLE_NEXT, site=site) + clock_hint(reason))
+    sentences.append(filled('The error: {reason}', reason=technical(reason)))
+    return ' '.join(sentences)
+
+
+# A maker's site that answered with an error of its own (it is up but failing).
+ANSWERED_BADLY = {
+    'one': (
+        "{site} ({maker}'s site) answered with an error, so setup could not download what it needs from it. The "
+        'site has a problem for now. Try again later: run  sudo bash install.sh  again. The error: HTTP {code} for '
+        '{url}'
+    ),
+    'other': (
+        "{site} ({maker}'s site) answered with an error {count} times, so setup could not download what it needs "
+        'from it. The site has a problem for now. Try again later: run  sudo bash install.sh  again. The error: '
+        'HTTP {code} for {url}'
+    ),
+}
 
 
 def answered_badly(maker, url, code, tries):
-    """The words for a site that answered with an error of its own (it is up but failing)."""
-    tried = f' {tries} times' if tries > 1 else ''
-    return (
-        f'{_site(url)} ({maker}\'s site) answered with an error{tried} (HTTP {code} for {url}): the site has a '
-        'problem for now. Try again later with  sudo bash install.sh .'
-    )
+    """The words for a site that answered with an error of its own."""
+    return counted(tries, ANSWERED_BADLY, site=technical(_site(url)), maker=maker, code=code, url=technical(url))
 
 
 class Family:
@@ -495,6 +559,9 @@ class Family:
     # settle() switches off again (NekoServer starts them itself)
     autostarted = MappingProxyType({})
     settings = ()  # this family's own host settings, kept in host backups
+    # The packages with the tools setup adds NekoServer's SELinux rules with
+    # (selinux_policy.py); none: SELinux is not set up on this family
+    selinux_packages = ()
     journal = None  # where an unfinished installation is recorded, for families
     # whose packages need tidying afterwards (settle)
     root = Path('/')  # where system files are (a folder in tests)
@@ -520,15 +587,13 @@ class Family:
             if not failed(result) or attempt == RETRIES:
                 return result
             self.say(
-                'The package source did not answer ('
-                + _cause(result)
-                + '); trying again in '
-                + str(RETRY_PAUSE)
-                + ' seconds ('
-                + str(attempt + 1)
-                + ' of '
-                + str(RETRIES)
-                + ')...'
+                counted(
+                    RETRY_PAUSE,
+                    SOURCE_RETRY,
+                    attempt=attempt + 1,
+                    tries=RETRIES,
+                    words=_their_words(result),
+                )
             )
             self.sleep(RETRY_PAUSE)
             attempt += 1
@@ -556,26 +621,27 @@ class Family:
                 if attempt == self.download_tries or clock_hint(reason):
                     raise
             self.say(
-                _site(url)
-                + ' did not answer ('
-                + reason
-                + '); trying again in '
-                + str(RETRY_PAUSE)
-                + ' seconds ('
-                + str(attempt + 1)
-                + ' of '
-                + str(self.download_tries)
-                + ')...'
+                counted(
+                    RETRY_PAUSE,
+                    SITE_RETRY,
+                    site=technical(_site(url)),
+                    attempt=attempt + 1,
+                    tries=self.download_tries,
+                    reason=technical(reason),
+                )
             )
             self.sleep(RETRY_PAUSE)
-        raise RuntimeError('Nothing was downloaded from ' + url)  # (download_tries below 1)
+        raise RuntimeError(filled('Nothing was downloaded from {url}.', url=technical(url)))  # (download_tries below 1)
 
     def _wait_for_other(self, result, waited):
         """One pause while another program uses the package manager (said once)."""
         if not waited:
             self.say(
-                'Another program is installing or updating packages (' + _reason(result) + '); waiting for it '
-                'to finish ' + _up_to(LOCK_WAIT)
+                filled(
+                    '{waiting} {words}',
+                    waiting=_waiting('Another program is installing or updating packages.', LOCK_WAIT),
+                    words=_their_words(result),
+                )
             )
         self.sleep(RETRY_PAUSE)
         return waited + RETRY_PAUSE
@@ -603,9 +669,11 @@ class Family:
 
     @classmethod
     def reboot_pending(cls, root='/'):
-        """An earlier update needs a restart before services are changed. (Arch's
-        new-kernel check runs in install.sh, right after its system update.)"""
-        return False
+        """An earlier update needs a restart before services are changed: the running
+        kernel's modules are gone (a new kernel replaced them, as on Arch), so a module
+        not loaded yet can no longer be loaded (as system_check.rs restart_needed)."""
+        modules = Path(root) / 'usr/lib/modules'
+        return modules.is_dir() and not (modules / os.uname().release).is_dir()
 
     def _call(self, argv, timeout, **extra):
         extra.setdefault('env', environment())
@@ -631,6 +699,22 @@ class Family:
 
     def protect(self, before):
         """Just before installing: keep the new services from starting until settle()."""
+
+    def mask_new(self, before):
+        """The services new with this install (prepare's new_units) masked: they can't
+        start, not even after a restart, until settle() has switched them off."""
+        new = before.get('new_units', [])
+        if new:
+            result = self._call(['systemctl', 'mask', '--quiet', *new], 60)
+            if result.returncode:
+                raise RuntimeError(
+                    filled(
+                        'Setup could not keep {units} from starting while their packages install, so it stops '
+                        'before installing them. {reason}',
+                        units=listed([technical(unit) for unit in new]),
+                        reason=_reason(result),
+                    )
+                )
 
     def wait_until_idle(self):
         """After an installation was cut off: wait until the package tools have stopped."""
@@ -695,7 +779,7 @@ class Family:
             ):
                 raise ValueError
         except (OSError, ValueError, KeyError, TypeError):
-            raise RuntimeError('Unreadable record of an unfinished package installation: ' + str(record)) from None
+            raise RuntimeError(filled(UNREADABLE_NOTE, note=technical(str(record)))) from None
         self.settle(packages, before)
         record.unlink()
 
@@ -703,7 +787,13 @@ class Family:
         """Install the packages that aren't installed yet; nothing else on the system is
         upgraded. Raises RuntimeError with the package manager's reason on failure."""
         if not self.ready():
-            raise RuntimeError(self.label + ' package manager (' + self.manager + ') not found')
+            raise RuntimeError(
+                filled(
+                    'The package manager of {family} ({manager}) was not found, so setup cannot install anything.',
+                    family=self.label,
+                    manager=technical(self.manager),
+                )
+            )
         with self.locked():
             self._reconcile()
             missing = [name for name in wanted if not self.installed(name)]
@@ -731,12 +821,9 @@ class Family:
         except subprocess.TimeoutExpired as exc:
             self._after_interruption()
             # The time actually waited (a family may allow more than asked).
-            raise RuntimeError(
-                'Installing '
-                + ', '.join(missing)
-                + ' did not finish within '
-                + str(int(exc.timeout or timeout) // 60)
-                + ' minutes; run setup again'
+            raise known_fixes.KnownFailure(
+                counted(int(exc.timeout or timeout) // 60, INSTALL_TOO_LONG, packages=_packages(missing)),
+                'download_timeout',
             ) from None
         except BaseException:
             self._after_interruption()
@@ -744,7 +831,7 @@ class Family:
         # Packages can be installed even when the whole command failed: tidy them first.
         self._reconcile()
         if result.returncode:
-            raise RuntimeError('Installing ' + ', '.join(missing) + ' failed: ' + _reason(result))
+            raise RuntimeError(install_failed(missing, result))
 
     def existing_units(self, units):
         """The services that are already there before installing (a Docker someone runs,
@@ -755,7 +842,14 @@ class Family:
     def unit_states(self, units):
         result = self._call(['systemctl', 'show', *units, '--property=Id,LoadState,UnitFileState,ActiveState'], 60)
         if result.returncode:
-            raise RuntimeError('systemd could not report on ' + ', '.join(units) + ': ' + _reason(result))
+            raise RuntimeError(
+                filled(
+                    'Setup could not ask systemd about {units}, so it cannot tell which of these services are '
+                    'installed or running. {reason}',
+                    units=listed([technical(unit) for unit in units]),
+                    reason=_reason(result),
+                )
+            )
         states = {}
         for block in result.stdout.split('\n\n'):
             fields = {
@@ -784,13 +878,15 @@ class Family:
             or states.get(unit, {}).get('ActiveState') not in ('inactive', 'failed')
         ]
         if result.returncode or still:
+            left = still or present
+            said = counted(
+                len(left),
+                NOT_SWITCHED_OFF,
+                units=listed([technical(unit) for unit in left]),
+                command=technical('sudo systemctl disable --now ' + ' '.join(left)),
+            )
             raise RuntimeError(
-                'Could not switch off '
-                + ', '.join(still or present)
-                + ' after installing'
-                + (': ' + _reason(result) if result.returncode else '')
-                + '. NekoServer starts these itself once their drive is ready; switch them '
-                'off (sudo systemctl disable --now ' + ' '.join(still or present) + ') and run setup again.'
+                filled('{said} {words}', said=said, words=_their_words(result)) if result.returncode else said
             )
 
     def unmask(self, units):
@@ -798,7 +894,7 @@ class Family:
         if units:
             result = self._call(['systemctl', 'unmask', '--quiet', *units], 60)
             if result.returncode:
-                raise RuntimeError('Could not unmask ' + ', '.join(units) + ': ' + _reason(result))
+                raise RuntimeError(not_unmasked(units, result))
 
     def _after_interruption(self):
         """Tidy up once the package tools have stopped. If that isn't possible now, the
@@ -806,6 +902,29 @@ class Family:
         with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError):
             self.wait_until_idle()
             self._reconcile()
+
+
+# Read in setup's log by the upgrade (upgrade.py OLD_ARCH_NEW_PACKAGES) of releases that
+# know no other sign of it: a format between releases, never reworded or translated.
+ARCH_NEW_PACKAGES = (
+    'On Arch new packages come only with a full system update, which the dashboard never does. '
+    'Run  sudo bash install.sh  in a terminal: it updates the system first.'
+)
+
+
+# pacman still locked after Arch.wait, by its minutes.
+PACMAN_STILL_LOCKED = {
+    'one': (
+        'pacman is still locked after {count} minute, so setup stopped. Usually another installation is running: '
+        'let it finish, then run setup again. If nothing is installing, a pacman that stopped half way left its '
+        'lock: remove it with  sudo rm {lock} , run  sudo pacman -Syu , then run setup again.'
+    ),
+    'other': (
+        'pacman is still locked after {count} minutes, so setup stopped. Usually another installation is running: '
+        'let it finish, then run setup again. If nothing is installing, a pacman that stopped half way left its '
+        'lock: remove it with  sudo rm {lock} , run  sudo pacman -Syu , then run setup again.'
+    ),
+}
 
 
 class Arch(Family):
@@ -844,22 +963,17 @@ class Arch(Family):
             if self.lock_holders() == []:
                 lock.unlink(missing_ok=True)
                 self.say(
-                    "pacman's lock (" + PACMAN_LOCK + ') was left by a pacman that was cut off (no program has '
-                    'it open): removed.'
+                    filled(
+                        "An earlier pacman stopped half way and left its lock file behind. No program has it open, "
+                        'so setup removed it: {lock}',
+                        lock=technical(PACMAN_LOCK),
+                    )
                 )
                 return
             if waited >= self.wait:
-                raise RuntimeError(
-                    f'pacman is still locked ({PACMAN_LOCK}) after {self.wait // 60} minutes: '
-                    'another installation is running. Let it finish, then run setup again. If '
-                    'nothing is installing, the lock is left from one that was cut off: remove it '
-                    f'(sudo rm {PACMAN_LOCK}), run  sudo pacman -Syu, then setup again.'
-                )
+                raise RuntimeError(counted(self.wait // 60, PACMAN_STILL_LOCKED, lock=technical(PACMAN_LOCK)))
             if not waited:
-                self.say(
-                    'Another package installation is running (pacman is locked); waiting for it to finish '
-                    + _up_to(self.wait)
-                )
+                self.say(_waiting('Another package installation is running (pacman is locked).', self.wait))
             self.sleep(5)
             waited += 5
 
@@ -876,13 +990,14 @@ class Arch(Family):
 
     def _install(self, names, timeout):
         if os.environ.get('NEKOSERVER_KEEP_SYSTEM'):
-            # A NekoServer upgrade from the dashboard never updates the system, and Arch
+            # An upgrade or an add from the dashboard never updates the system, and Arch
             # installs new packages safely only with a full update (install.sh says the same).
             raise RuntimeError(
-                'This release needs packages this system does not have yet ('
-                + ', '.join(names)
-                + '). On Arch they come only with a full system update, which a NekoServer upgrade from the '
-                'dashboard does not do. Run  sudo bash install.sh  in a terminal: it updates the system first.'
+                filled(
+                    'NekoServer needs packages this system does not have yet: {packages}. {frozen}',
+                    packages=_packages(names),
+                    frozen=ARCH_NEW_PACKAGES,
+                )
             )
         self.wait_until_idle()
         return self._call(['pacman', '-S', '--needed', '--noconfirm', *names], timeout)
@@ -902,10 +1017,11 @@ def _open_files(fds):
 class Repository:
     """A maker's apt repository: where it is, its signing key and its source line."""
 
-    MARKER = '# Managed by NekoServer\n'
+    MARKER = OWN_FILE_MARK + '\n'
 
-    def __init__(self, name, address, key_url, key_path, line):
+    def __init__(self, name, address, key_url, key_path, line, maker=None):
         self.name, self.address, self.key_url, self.key_path, self.line = name, address, key_url, key_path, line
+        self.maker = maker or name  # the maker's name as people read it ("Docker")
 
     def listing(self, key, system, codename):
         return self.line.format(key=key, address=self.address, os=system, codename=codename)
@@ -917,6 +1033,7 @@ DOCKER = Repository(
     'https://download.docker.com/linux/{os}/gpg',
     '/etc/apt/keyrings/docker.asc',
     'deb [arch=amd64 signed-by={key}] {address}{os} {codename} stable\n',
+    maker='Docker',
 )
 TAILSCALE = Repository(
     'tailscale',
@@ -925,6 +1042,7 @@ TAILSCALE = Repository(
     # Under /etc/apt/keyrings, so host backups keep it with the list.
     '/etc/apt/keyrings/tailscale-archive-keyring.gpg',
     'deb [signed-by={key}] {address}{os} {codename} main\n',
+    maker='Tailscale',
 )
 # Debian's samba package writes an example smb.conf; NekoServer writes its own.
 SAMBA_CONFIG = '/etc/samba/smb.conf'
@@ -935,14 +1053,15 @@ PACKAGE_LOCK = '/run/nekoserver-packages.lock'
 PACMAN_LOCK = '/var/lib/pacman/db.lck'
 # Where snapd mounts installed snaps: Ubuntu's folder, and other systems'.
 SNAP_FOLDERS = ('/snap', '/var/lib/snapd/snap')
-# Tried on Ubuntu: the snap's Docker takes over /run/docker.sock at once, and after it is
-# removed there is no socket until Docker is restarted.
+# On Ubuntu the snap's Docker takes over /run/docker.sock at once, and after it is removed
+# there is no socket until Docker is restarted.
 SNAP_DOCKER = (
-    'Docker is installed here as a snap. Its Docker takes over the socket every docker command uses '
-    '(/run/docker.sock), so NekoServer\'s backups, updates and setup would reach it instead of the '
-    'Docker that runs your apps. NekoServer uses Docker\'s official packages and does not mix them: if '
-    'nothing else uses the snap\'s containers, remove it (sudo snap remove docker), restart Docker if it '
-    'is installed (sudo systemctl restart docker.socket docker), then run setup again.'
+    'Docker is installed on this server as a snap, so this part of setup stops here. The snap takes over the connection '
+    "every docker command uses (/run/docker.sock), so NekoServer's backups, updates and setup would reach the "
+    "snap's Docker instead of the one that runs your apps. NekoServer uses only Docker's official packages and "
+    "does not mix the two. If nothing else uses the snap's containers, remove the snap with  sudo snap remove "
+    'docker , restart Docker if it is installed with  sudo systemctl restart docker.socket docker , then run '
+    'setup again.'
 )
 
 
@@ -958,7 +1077,34 @@ DPKG_LOCKS = ('/var/lib/dpkg/lock-frontend', '/var/lib/dpkg/lock')
 APT_LISTS_LOCK = '/var/lib/apt/lists/lock'
 # deb-systemd-helper's record of units a package masked itself.
 PACKAGE_MASKS = '/var/lib/systemd/deb-systemd-helper-masked'
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 OUR_POLICY = '#!/bin/sh\n# NekoServer: no service starts while packages install.\nexit 101\n'
+
+
+# apt-get update went on with lists from before because a package source did not answer.
+NO_SOURCE_ANSWERED = (
+    'None of the package sources could be reached, so setup goes on with the package lists it already has, '
+    'which may be out of date. If installing fails next, check that this server is online, then run setup '
+    'again.{clock} apt-get said: {said}'
+)
+SOME_SOURCES_UNANSWERED = (
+    'Some package sources could not be reached, so setup goes on with the lists it already has for them.{clock} '
+    'apt-get said: {said}'
+)
+
+
+# A maker that does not package this Linux release yet (its key address names the release).
+NOT_PACKAGED_YET = (
+    '{maker} does not offer packages for this Linux release ({release}) yet, so setup cannot install them. Wait '
+    'until {maker} adds it, or install a release {maker} supports, then run setup again. Not found: {url}'
+)
+# A download that is not a signing key at all.
+NOT_A_KEY = (
+    "The signing key setup downloaded for {maker}'s packages is not a key file, so setup cannot check those "
+    'packages and this part of setup stops here. A Wi-Fi login page or a proxy may have answered instead. Try again later: run  '
+    'sudo bash install.sh  again. Downloaded from: {url}'
+)
 
 
 # What apt says when it cannot check a repository with the key its definition names.
@@ -1051,6 +1197,19 @@ def _md5(path):
     return hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest()
 
 
+# Another setup still held the package lock after PackageLock.wait, by its minutes.
+OTHER_SETUP_INSTALLING = {
+    'one': (
+        'Another NekoServer setup is still installing packages after {count} minute, so this one stopped. Let it '
+        'finish, then run setup again.'
+    ),
+    'other': (
+        'Another NekoServer setup is still installing packages after {count} minutes, so this one stopped. Let it '
+        'finish, then run setup again.'
+    ),
+}
+
+
 class PackageLock:
     """One NekoServer package job at a time across processes (setup, a retry, a step
     installing a missing tool), held at PACKAGE_LOCK; nested jobs share it."""
@@ -1088,15 +1247,44 @@ class PackageLock:
                 return
             except BlockingIOError:
                 if waited >= self.wait:
-                    raise RuntimeError(
-                        'Another NekoServer setup is installing packages; let it finish, then run setup again'
-                    ) from None
+                    raise RuntimeError(counted(self.wait // 60, OTHER_SETUP_INSTALLING)) from None
                 if not waited:
-                    self.say(
-                        'Another NekoServer setup is installing packages; waiting for it to finish ' + _up_to(self.wait)
-                    )
+                    self.say(_waiting('Another NekoServer setup is installing packages.', self.wait))
                 self.sleep(5)
                 waited += 5
+
+
+# apt or dpkg still busy after Debian.wait, by its minutes.
+DPKG_STILL_BUSY = {
+    'one': (
+        'apt or dpkg is still working after {count} minute (another installation, or one that stopped half way), '
+        'so setup stopped. New services stay switched off. Run setup again once it has finished.'
+    ),
+    'other': (
+        'apt or dpkg is still working after {count} minutes (another installation, or one that stopped half way), '
+        'so setup stopped. New services stay switched off. Run setup again once it has finished.'
+    ),
+}
+# The system's own container packages, which Docker's official ones would clash with, by their number.
+OWN_CONTAINER_PACKAGES = {
+    'one': (
+        "This system has its own container package installed: {packages}. NekoServer uses Docker's official "
+        'packages and does not mix or replace them, so this part of setup stops here. If nothing else uses it, remove it with  '
+        '{command} , then run setup again.'
+    ),
+    'other': (
+        "This system has its own container packages installed: {packages}. NekoServer uses Docker's official "
+        'packages and does not mix or replace them, so this part of setup stops here. If nothing else uses them, remove them '
+        'with  {command} , then run setup again.'
+    ),
+}
+
+
+def own_container_packages(found, remove):
+    """The refusal for the system's own container packages (`remove`: the command, without names)."""
+    return counted(
+        len(found), OWN_CONTAINER_PACKAGES, packages=_packages(found), command=technical(remove + ' ' + ' '.join(found))
+    )
 
 
 class Debian(PackageLock, Family):
@@ -1161,10 +1349,10 @@ class Debian(PackageLock, Family):
     conflicts = ('docker.io', 'docker-compose', 'docker-doc', 'podman-docker', 'containerd', 'runc')
     # A package a newer release folded into another, which only "Provides" the old name:
     # Mesa 25.2.8-3 and later (Ubuntu 26.04) put the VA drivers in mesa-libgallium.
-    # dpkg-query and apt-cache policy know only real packages, so the old name looked
-    # "not offered" and AMD's video driver was never installed. The new one is asked for
-    # only where the release has no package of the old name (Ubuntu 24.04, Debian 12
-    # and 13 still do).
+    # dpkg-query and apt-cache policy know only real packages, so the old name looks
+    # "not offered" and AMD's video driver would never be installed. The new one is asked
+    # for only where the release has no package of the old name (Ubuntu 24.04, Debian 12
+    # and 13 still have one).
     folded = MappingProxyType({'mesa-va-drivers': 'mesa-libgallium'})
 
     def __init__(self, run=run_command, release=None, fetch=_fetch):
@@ -1194,7 +1382,7 @@ class Debian(PackageLock, Family):
 
     @classmethod
     def reboot_pending(cls, root='/'):
-        return (Path(root) / 'run/reboot-required').exists()
+        return (Path(root) / 'run/reboot-required').exists() or super().reboot_pending(root)
 
     def refresh(self):
         """Refresh the package lists (never an upgrade), once. The system refreshes them
@@ -1207,29 +1395,26 @@ class Debian(PackageLock, Family):
         if self._renew_rejected_keys(result):
             result = self._update()
         if result.returncode:
-            raise RuntimeError('Refreshing the package lists failed: ' + _reason(result))
+            raise RuntimeError(
+                filled(
+                    'Setup could not refresh the package lists (what each package source offers), so it cannot '
+                    'install anything yet. {reason}',
+                    reason=_reason(result),
+                )
+            )
         if stale_lists(result):
             line = next(line for line in _output(result).splitlines() if STALE_LISTS.match(line))
-            if no_source_answered(result):
-                self.say(
-                    'None of the package sources could be reached (' + line[3:].strip() + '); going on with the '
-                    'lists from before, which may be out of date' + clock_hint(_output(result)) + '. If installing '
-                    'fails next, check that this PC is online, then run setup again.'
-                )
-            else:
-                self.say(
-                    'Some package sources could not be reached (' + line[3:].strip() + '); going on with their '
-                    'lists from before' + clock_hint(_output(result)) + '.'
-                )
+            words = NO_SOURCE_ANSWERED if no_source_answered(result) else SOME_SOURCES_UNANSWERED
+            self.say(
+                filled(words, clock=clock_hint(_output(result)), said=technical(line[3:].strip())),
+            )
         self.refreshed = True
 
     def _wait_for_lists(self):
         waited = 0
         while waited < self.wait and not _free(self.path(APT_LISTS_LOCK)):
             if not waited:
-                self.say(
-                    'The system is refreshing its package lists itself; waiting for it to finish ' + _up_to(self.wait)
-                )
+                self.say(_waiting('The system is refreshing its package lists itself.', self.wait))
             self.sleep(5)
             waited += 5
 
@@ -1250,7 +1435,11 @@ class Debian(PackageLock, Family):
             if not any(repository.address in line for line in rejected) or not self.own_listing(repository):
                 continue
             self.say(
-                'apt could not check the ' + repository.name + ' repository with its key; downloading the key again'
+                filled(
+                    "apt could not check {maker}'s package repository with its signing key, so setup downloads "
+                    'the key again.',
+                    maker=repository.maker,
+                )
             )
             renewed = self.add_repository(repository, renew=True) or renewed
         return renewed
@@ -1279,6 +1468,26 @@ class Debian(PackageLock, Family):
         """apt has a version of this very package to install."""
         policy = self._call(['apt-cache', 'policy', name], 60).stdout or ''
         return 'Candidate:' in policy and 'Candidate: (none)' not in policy
+
+    def removed_by(self, names):
+        """The packages apt would remove to install these, or bring them up to their
+        candidate (apt's own dry run, which changes nothing)."""
+        result = self._call(['apt-get', '-s', 'install', *names], 120)
+        if result.returncode:
+            raise RuntimeError(
+                filled('apt cannot install {packages}. {reason}', packages=_packages(names), reason=_reason(result))
+            )
+        return re.findall(r'^Remv (\S+)', result.stdout or '', re.MULTILINE)
+
+    def upgrade(self, names, timeout=900):
+        """Install these, or bring them up to apt's candidate when an older one is there.
+        Only they (and what they need) change; nothing else on the system is upgraded."""
+        with self.locked():
+            self._reconcile()
+            setup_progress.packages(names, names)
+            result = self.retrying(lambda: self._install(list(names), timeout))
+        if result.returncode:
+            raise RuntimeError(install_failed(names, result))
 
     def names(self, wanted):
         return [self.unfolded(name) for name in super().names(wanted)]
@@ -1315,26 +1524,27 @@ class Debian(PackageLock, Family):
         internet, or a release the maker doesn't package for yet (their key and package
         addresses name the release, so a new Ubuntu gets "404" until they add it)."""
         url = repository.key_url.format(os=system, codename=codename)
-        name = repository.name.capitalize()
+        maker = repository.maker
         try:
             data = self.download(url)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 raise RuntimeError(
-                    f'{name} does not offer packages for this release yet ({system} "{codename}": '
-                    f'{url} was not found). Wait for {name} to add it, or install a release it '
-                    f'supports, then run setup again'
+                    filled(
+                        NOT_PACKAGED_YET,
+                        maker=maker,
+                        release=technical(f'{system} "{codename}"'),
+                        url=technical(url),
+                    )
                 ) from None
-            raise RuntimeError(answered_badly(name, url, exc.code, self.download_tries)) from None
+            raise RuntimeError(answered_badly(maker, url, exc.code, self.download_tries)) from None
         except (OSError, http.client.HTTPException) as exc:
-            raise RuntimeError(
-                unreachable(name, url, f'the key that checks {name}\'s packages', _why(exc), self.download_tries)
+            raise known_fixes.KnownFailure(
+                unreachable(maker, url, KEY_UNREACHABLE, _why(exc), self.download_tries),
+                'no_internet',
             ) from None
         if not data or len(data) >= 65536 or not valid_key(data):
-            raise RuntimeError(
-                f'The {name} repository key downloaded from {url} is not a key file (a Wi-Fi login '
-                'page or a proxy may have answered instead); try again later'
-            )
+            raise RuntimeError(filled(NOT_A_KEY, maker=maker, url=technical(url)))
         return data
 
     def add_repository(self, repository, renew=False):
@@ -1344,7 +1554,13 @@ class Debian(PackageLock, Family):
         `renew`, downloaded again because apt could not use it)."""
         system, codename = self.vendor_release()
         if not codename:
-            raise RuntimeError('Cannot tell this system\'s release codename for the ' + repository.name + ' repository')
+            raise RuntimeError(
+                filled(
+                    "Setup cannot tell this Linux release's code name (VERSION_CODENAME in /etc/os-release), so it "
+                    "cannot add {maker}'s package repository, which it needs.",
+                    maker=repository.maker,
+                )
+            )
         listing = self.path('/etc/apt/sources.list.d/' + repository.name + '.list')
         found = self.sources(repository.address)
         ours = listing in found and self._ours(listing)
@@ -1356,10 +1572,14 @@ class Debian(PackageLock, Family):
             return False
         if listing.exists() and not ours:
             raise RuntimeError(
-                str(listing)
-                + ' is someone else\'s and does not use '
-                + repository.address
-                + '; rename or remove it, then run setup again.'
+                filled(
+                    "To add {maker}'s package repository, setup must write {file}, but a file of that name is "
+                    "already there, is not NekoServer's, and does not use {address}. Rename or remove that file, "
+                    'then run setup again.',
+                    maker=repository.maker,
+                    file=technical(str(listing)),
+                    address=technical(repository.address),
+                )
             )
         desired = Repository.MARKER + repository.listing(repository.key_path, system, codename)
         key = self.path(repository.key_path)
@@ -1377,14 +1597,12 @@ class Debian(PackageLock, Family):
         waited = 0
         while not self.dpkg_idle():
             if waited >= self.wait:
-                raise RuntimeError(
-                    'apt or dpkg is still working (another installation, or one that was cut '
-                    'off). New services stay switched off; run setup again once it has finished.'
-                )
+                raise RuntimeError(counted(self.wait // 60, DPKG_STILL_BUSY))
             if not waited:
                 self.say(
-                    'apt or dpkg is still working (another installation, or one that was cut off); waiting for '
-                    'it to finish ' + _up_to(self.wait)
+                    _waiting(
+                        'apt or dpkg is still working (another installation, or one that stopped half way).', self.wait
+                    )
                 )
             self.sleep(5)
             waited += 5
@@ -1399,16 +1617,18 @@ class Debian(PackageLock, Family):
             return
         if 'steam-installer' in names:
             self.say(
-                "Steam's installer asks to accept Valve's Steam licence: setup answers \"I agree\" for you "
-                '(the TV step, which you chose, installs Steam).'
+                "Steam's installer asks you to accept Valve's Steam licence. Setup answers \"I agree\" for you, "
+                'because you chose the TV step, which installs Steam.'
             )
         result = self._call(['debconf-set-selections'], 60, input=answers)
         if result.returncode:
             raise RuntimeError(
-                'Could not answer the setup questions of '
-                + ', '.join(n for n in names if n in ANSWERS)
-                + ' beforehand: '
-                + _reason(result)
+                filled(
+                    'Setup could not answer the installation questions of {packages} in advance, so this part of setup stops here. '
+                    '{reason}',
+                    packages=_packages([n for n in dict.fromkeys(names) if n in ANSWERS]),
+                    reason=_reason(result),
+                )
             )
 
     def finish_configuring(self, names):
@@ -1418,9 +1638,11 @@ class Debian(PackageLock, Family):
         audit = self._call(['dpkg', '--audit'], 60)
         if audit.returncode and not audit.stdout.strip():
             raise RuntimeError(
-                'dpkg could not say which packages are unfinished: '
-                + _reason(audit)
-                + '. Their services stay switched off; run setup again.'
+                filled(
+                    'dpkg could not list the packages an earlier installation left unfinished, so setup cannot '
+                    'finish setting them up. Their services stay switched off. {reason}',
+                    reason=_reason(audit),
+                )
             )
         pending = _audit_packages(audit.stdout)
         ours = [name for name in names if name in pending]
@@ -1434,15 +1656,17 @@ class Debian(PackageLock, Family):
             # Setup cannot go on past it (apt refuses to install anything while a package
             # is half set up), so it says which, and both ways out.
             raise RuntimeError(
-                'dpkg could not finish setting up ' + ', '.join(chosen) + ' (left unfinished by an '
-                'earlier installation): ' + _reason(result) + '. Their services stay switched off. '
-                'Fix the problem and run setup again; or, if you no longer need '
-                + ', '.join(ours)
-                + ', remove '
-                + ('it' if len(ours) == 1 else 'them')
-                + ' (sudo apt-get remove '
-                + ' '.join(ours)
-                + ') and run setup again.'
+                filled(
+                    '{what} {ways_out} {words}',
+                    what=counted(len(chosen), UNFINISHED_PACKAGES, chosen=_packages(chosen)),
+                    ways_out=counted(
+                        len(ours),
+                        UNFINISHED_WAYS_OUT,
+                        ours=_packages(ours),
+                        command=technical('sudo apt-get remove ' + ' '.join(ours)),
+                    ),
+                    words=_their_words(result),
+                )
             )
 
     def _with_dependencies(self, names, pending):
@@ -1501,10 +1725,21 @@ class Debian(PackageLock, Family):
                 except (OSError, RuntimeError, http.client.HTTPException) as exc:
                     if not usable:
                         raise RuntimeError(
-                            'The ' + repository.name + ' repository key is missing and could not '
-                            'be downloaded: ' + str(exc)
+                            filled(
+                                "The signing key of {maker}'s package repository is missing, and setup could not "
+                                'download it again. {problem}',
+                                maker=repository.maker,
+                                problem=str(exc),
+                            )
                         ) from None
-                    log('Keeping the ' + repository.name + ' repository as it is for now (' + str(exc) + ')')
+                    log(
+                        filled(
+                            "Setup could not update the settings of {maker}'s package repository, so it keeps them "
+                            'as they are for now; they still work. {problem}',
+                            maker=repository.maker,
+                            problem=str(exc),
+                        )
+                    )
                 finally:
                     self.download_tries = RETRIES
 
@@ -1536,11 +1771,7 @@ class Debian(PackageLock, Family):
         """The new services are masked (they can't start, not even after a restart) and
         policy-rc.d stops the packages from starting anything while they install. Both
         stay until settle() has switched the services off."""
-        new = before.get('new_units', [])
-        if new:
-            result = self._call(['systemctl', 'mask', '--quiet', *new], 60)
-            if result.returncode:
-                raise RuntimeError('Could not keep ' + ', '.join(new) + ' from starting: ' + _reason(result))
+        self.mask_new(before)
         if not self.path(POLICY).exists():
             atomic_write(self.path(POLICY), OUR_POLICY.encode(), 0o755)
 
@@ -1549,13 +1780,7 @@ class Debian(PackageLock, Family):
             return
         found = [name for name in self.conflicts if self.has(name)]
         if found:
-            raise RuntimeError(
-                'This system has its own Docker packages installed ('
-                + ', '.join(found)
-                + '). NekoServer uses Docker\'s official packages and does not mix or '
-                'replace them. Remove them yourself if nothing else uses them, then run '
-                'setup again.'
-            )
+            raise RuntimeError(own_container_packages(found, 'sudo apt-get remove'))
 
     def check_policy(self, units):
         """A policy-rc.d that someone else put there must already refuse to start these
@@ -1566,10 +1791,14 @@ class Debian(PackageLock, Family):
         allowed = [unit for unit in units if not self._refuses(policy, unit)]
         if allowed:
             raise RuntimeError(
-                str(POLICY) + ' (someone else\'s) would let ' + ', '.join(allowed) + ' start while '
-                'installing, before NekoServer has its drive and settings ready. Move it aside '
-                'for the installation (sudo mv ' + POLICY + ' ' + POLICY + '.saved), run setup '
-                'again, then move it back.'
+                filled(
+                    'Another program\'s {policy} file would let {units} start while installing, before NekoServer '
+                    'has the drive and settings ready, so this part of setup stops here. Move that file aside with  {command} '
+                    ', run setup again, then move it back.',
+                    policy=technical(POLICY),
+                    units=listed([technical(unit) for unit in allowed]),
+                    command=technical(f'sudo mv {POLICY} {POLICY}.saved'),
+                )
             )
 
     def _refuses(self, policy, unit):
@@ -1583,8 +1812,8 @@ class Debian(PackageLock, Family):
     def _install(self, names, timeout):
         if not self.dpkg_idle():
             self.say(
-                'Another program (automatic updates, say) is installing packages; apt waits for it to finish '
-                'first (up to 10 minutes)...'
+                'Another program (automatic updates, for example) is installing packages. apt waits up to 10 '
+                'minutes for it to finish first...'
             )
         return self._call(
             ['apt-get', *APT_WAIT, 'install', '-y', '-o', 'Dpkg::Options::=--force-confold', *names], timeout + 600
@@ -1614,7 +1843,7 @@ class Debian(PackageLock, Family):
         if ours:
             result = self._call(['systemctl', 'unmask', '--quiet', *ours], 60)
             if result.returncode:
-                raise RuntimeError('Could not unmask ' + ', '.join(ours) + ': ' + _reason(result))
+                raise RuntimeError(not_unmasked(ours, result))
 
     def packaged_example(self, absolute):
         """This settings file is still exactly what its package wrote (ucf's checksum of it).
@@ -1632,7 +1861,7 @@ class RpmRepository:
     """A maker's dnf repository, written from known text rather than a downloaded .repo
     file; dnf checks its packages with the maker's key from the https address it names."""
 
-    MARKER = '# Managed by NekoServer\n'
+    MARKER = OWN_FILE_MARK + '\n'
 
     def __init__(self, name, maker, address, text, release_url=None):
         self.name, self.maker, self.address, self.text = name, maker, address, text
@@ -1682,6 +1911,9 @@ class Fedora(PackageLock, Family):
             'bluez-utils': 'bluez',
             # Building the runtime: Rust comes as two packages here.
             'rust': ('rust', 'cargo'),
+            # dnf needs-restarting, which the System tab asks whether a restart is needed:
+            # dnf5's plugins (Fedora 41 and newer).
+            'needs-restarting': 'dnf5-plugins',
         }
     )
     services = MappingProxyType({'samba': SAMBA_UNIT, 'tailscale': TAILSCALE_UNIT, 'iscsi-login': ISCSI_LOGIN_UNIT})
@@ -1701,6 +1933,9 @@ class Fedora(PackageLock, Family):
     )
     # Fedora's own container packages that would conflict with Docker's.
     conflicts = ('moby-engine', 'podman-docker', 'containerd')
+    # checkmodule, and semanage (RHEL and openSUSE name them the same way); semodule_package,
+    # semodule and restorecon come with policycoreutils, which every system with SELinux has.
+    selinux_packages = ('checkpolicy', 'policycoreutils-python-utils')
 
     def __init__(self, run=run_command, release=None, fetch=_fetch):
         super().__init__(run, release)
@@ -1750,16 +1985,18 @@ class Fedora(PackageLock, Family):
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 raise RuntimeError(
-                    f'{repository.maker} does not offer packages for {system} {release} yet ({url} '
-                    f'was not found). Wait for {repository.maker} to add it, or use a release '
-                    'it supports, then run setup again'
+                    filled(
+                        NOT_PACKAGED_YET,
+                        maker=repository.maker,
+                        release=technical(f'{system} {release}'),
+                        url=technical(url),
+                    )
                 ) from None
             raise RuntimeError(answered_badly(repository.maker, url, exc.code, self.download_tries)) from None
         except (OSError, http.client.HTTPException) as exc:
-            raise RuntimeError(
-                unreachable(
-                    repository.maker, url, f'the list of {repository.maker}\'s packages', _why(exc), self.download_tries
-                )
+            raise known_fixes.KnownFailure(
+                unreachable(repository.maker, url, LIST_UNREACHABLE, _why(exc), self.download_tries),
+                'no_internet',
             ) from None
 
     def add_repository(self, repository):
@@ -1785,14 +2022,7 @@ class Fedora(PackageLock, Family):
         if {'docker', 'docker-compose'} & set(missing):
             found = [name for name in self.conflicts if self.has(name)]
             if found:
-                raise RuntimeError(
-                    'This system has its own container packages installed ('
-                    + ', '.join(found)
-                    + '). NekoServer uses Docker\'s official packages and does not mix or replace '
-                    'them. Remove them yourself if nothing else uses them (sudo dnf remove '
-                    + ' '.join(found)
-                    + '), then run setup again.'
-                )
+                raise RuntimeError(own_container_packages(found, 'sudo dnf remove'))
         for repository in dict.fromkeys(self.repositories[name] for name in missing if name in self.repositories):
             self.add_repository(repository)
         units = [unit for name in missing for unit in self.autostarted.get(name, ())]
@@ -1806,11 +2036,7 @@ class Fedora(PackageLock, Family):
     def protect(self, before):
         """The new services are masked while their packages install (a preset or
         scriptlet can't enable or start them) and until settle() has switched them off."""
-        new = before.get('new_units', [])
-        if new:
-            result = self._call(['systemctl', 'mask', '--quiet', *new], 60)
-            if result.returncode:
-                raise RuntimeError('Could not keep ' + ', '.join(new) + ' from starting: ' + _reason(result))
+        self.mask_new(before)
 
     def packaged_example(self, absolute):
         """This settings file is still exactly what its package wrote: rpm's record of the
@@ -1836,6 +2062,8 @@ class Rhel(Fedora):
     # Docker's own instructions for RHEL remove runc (RHEL's or EPEL's) and podman-docker:
     # they clash with Docker's containerd.io and its docker command.
     conflicts = ('moby-engine', 'podman-docker', 'containerd', 'runc')
+    # dnf needs-restarting comes with dnf4's plugins here.
+    packages = MappingProxyType({**Fedora.packages, 'needs-restarting': 'dnf-plugins-core'})
     epel = frozenset({'caddy', 'qrencode'})
     EPEL_ADDRESS = 'repo=epel-'  # in every EPEL repository definition (its metalink)
 
@@ -1843,7 +2071,7 @@ class Rhel(Fedora):
     def matches(cls, release):
         """RHEL and its rebuilds. A Fedora derivative that also names rhel in ID_LIKE
         (Nobara, say: version 42) is not one: RHEL's repositories have no release of that
-        number (the audit of 0.46.2), so it is left to the Fedora check, or unsupported."""
+        number, so it is left to the Fedora check, or unsupported."""
         if not super().matches(release):
             return False
         if set(_words(release, 'ID')) & set(cls.ids):
@@ -1898,7 +2126,13 @@ class Rhel(Fedora):
         )
         result = self._call(['dnf', 'install', '-y', source], 900)
         if result.returncode:
-            raise RuntimeError('Adding EPEL, where Caddy and qrencode come from, failed: ' + _reason(result))
+            raise RuntimeError(
+                filled(
+                    'Setup could not add EPEL, the extra package source that Caddy and qrencode come from, so it '
+                    'cannot install them. {reason}',
+                    reason=_reason(result),
+                )
+            )
         return True
 
     def available(self, wanted):
@@ -1917,6 +2151,26 @@ class Rhel(Fedora):
 # package is installed (ZYPPER_EXIT_INF_RPM_SCRIPT_FAILED). How zypper names the repository.
 ZYPPER_REPOS_SKIPPED, ZYPPER_SCRIPT_FAILED = 106, 107
 SKIPPED_REPOSITORY = re.compile(r"(?:Skipping repository|Problem retrieving files from) '([^']+)'")
+
+
+# zypper skipped package repositories that did not answer and installed from the others.
+REPOSITORIES_SKIPPED = {
+    'one': (
+        'zypper could not reach the package repository {names} and skipped it. The packages came from the other '
+        'repositories, so setup goes on. If it stays unreachable, switch it off with  sudo zypper modifyrepo '
+        '--disable <its name>  and switch it back on later.'
+    ),
+    'other': (
+        'zypper could not reach the package repositories {names} and skipped them. The packages came from the '
+        'other repositories, so setup goes on. If they stay unreachable, switch each off with  sudo zypper '
+        'modifyrepo --disable <its name>  and switch it back on later.'
+    ),
+}
+REPOSITORY_SKIPPED_UNNAMED = (
+    'zypper could not reach a package repository (it did not say which) and skipped it. The packages came from the '
+    'other repositories, so setup goes on. If this keeps happening, switch that repository off with  sudo zypper '
+    'modifyrepo --disable <its name>  and switch it back on later.'
+)
 
 
 class Suse(Fedora):
@@ -2015,16 +2269,21 @@ class Suse(Fedora):
             return result
         if result.returncode == ZYPPER_REPOS_SKIPPED:
             skipped = sorted(set(SKIPPED_REPOSITORY.findall(_output(result))))
-            self.say(
-                'zypper could not reach the repository '
-                + (', '.join("'" + name + "'" for name in skipped) or '(zypper did not say which)')
-                + ' and skipped it; the packages came from the other repositories. If it stays away, turn it off with  '
-                'sudo zypper modifyrepo --disable <its name>  and turn it back on later.'
-            )
+            if skipped:
+                self.say(
+                    counted(
+                        len(skipped), REPOSITORIES_SKIPPED, names=listed([technical(f"'{name}'") for name in skipped])
+                    )
+                )
+            else:
+                self.say(REPOSITORY_SKIPPED_UNNAMED)
         else:
             self.say(
-                'The packages were installed, but an install script of one of them reported an error: '
-                + _reason(result)
+                filled(
+                    'The packages were installed, but an installation script of one of them reported an error. '
+                    'Setup goes on. {words}',
+                    words=_their_words(result),
+                )
             )
         return subprocess.CompletedProcess(result.args, 0, result.stdout, result.stderr)
 
@@ -2043,13 +2302,23 @@ def current(run=run_command, path=OS_RELEASE):
     family = detect(path)
     release = os_release(path)
     if family is None:
-        named = release.get('PRETTY_NAME') or release.get('ID') or 'this system'
+        named = release.get('PRETTY_NAME') or release.get('ID')
+        families = listed([family.label for family in FAMILIES])
+        if named:
+            raise Unsupported(
+                filled(
+                    "NekoServer's setup works on {families}. This system is {system}, which is not supported yet, "
+                    'so setup cannot install anything.',
+                    families=families,
+                    system=as_given(named),
+                )
+            )
         raise Unsupported(
-            'Automatic setup supports '
-            + ' and '.join(f.label for f in FAMILIES)
-            + '; '
-            + named
-            + ' is not supported yet'
+            filled(
+                "NekoServer's setup works on {families}. Setup cannot tell which Linux this is, so it cannot "
+                'install anything.',
+                families=families,
+            )
         )
     return family(run, release)
 
@@ -2060,7 +2329,7 @@ def supported(path=OS_RELEASE):
 
 def family_or_default(path=OS_RELEASE):
     """For reading only (names of services and settings files): this system's family, or
-    Arch when it has none, which was NekoServer's only family before 0.28.0."""
+    Arch when it has none (Arch is the original family, so its names are the fallback)."""
     return detect(path) or Arch
 
 
@@ -2072,18 +2341,75 @@ def bootstrap(family=None, log=print):
     """Install every system package the apps need, before setup starts."""
     family = family or current()
     family.repair(log)
-    log('Installing the packages the apps need: ' + ', '.join(APP_PACKAGES))
+    log(filled('Installing the setup tools the apps need: {packages}', packages=_packages(APP_PACKAGES)))
     family.install(APP_PACKAGES)
 
 
 # What building the runtime on this PC needs (runtime/build.py): Rust with cargo, and
 # the C compiler cargo links with. Cargo.toml's rust-version is the oldest Rust that
 # builds it; a family whose Rust is older offers a newer one: Ubuntu 24.04 beside the old
-# one under a versioned name (rustc-1.85, cargo-1.85), Debian 12 in place of it as
+# one under a versioned name (rustc-1.89, cargo-1.89), Debian 12 and 13 in place of it as
 # rustc-web and cargo-web (Debian's newer Rust, the same rustc and cargo commands).
 DEBIAN_NEWER_RUST = ('rustc-web', 'cargo-web')
 TOOLCHAIN_PACKAGES = ('rust', 'gcc')
 RUST_VERSION = re.compile(r'^rust-version\s*=\s*"(\d+)\.(\d+)', re.MULTILINE)
+
+
+# Why the background program cannot be built, and what to do. {needed}: the oldest Rust
+# that builds it ("1.89"); {found}: the one this system has.
+RUST_TOO_OLD = (
+    "Building NekoServer's background program needs Rust {needed} or newer, and this system has Rust {found}, so "
+    'setup stops here. Update Rust, or install a newer one, then run setup again.'
+)
+NO_RUST = (
+    "Building NekoServer's background program needs Rust {needed} or newer, and this system has no Rust after "
+    'installing it, so setup stops here. Install Rust {needed} or newer, then run setup again.'
+)
+NO_RUSTC_WEB = (
+    "Building NekoServer's background program needs Rust {needed} or newer, and this Debian does not offer "
+    'rustc-web, its newer Rust, so setup stops here. Make sure the "main" and security repositories are switched '
+    'on in /etc/apt/sources.list, or use Debian 13 or newer, then run setup again.'
+)
+OLD_RUSTC_WEB = (
+    "Building NekoServer's background program needs Rust {needed} or newer, and this Debian offers only rustc-web "
+    '{offered}, so setup stops here. Make sure the "main" and security repositories are switched on in '
+    '/etc/apt/sources.list, or use Debian 13 or newer, then run setup again.'
+)
+OWN_RUST_TOO_OLD = (
+    "This system's Rust ({found}, not installed from Debian's packages) is older than {needed}, which building "
+    "NekoServer's background program needs, so setup stops here. Update it with  rustup update , or remove it, "
+    'then run  sudo bash install.sh  again.'
+)
+RUSTC_WEB_REMOVES = {
+    'one': (
+        "This system's Rust is older than {needed}, which building NekoServer's background program needs. "
+        "Switching to Debian's newer Rust (rustc-web) would also remove {packages}, so setup stops here. If "
+        'nothing needs it, run  sudo apt install rustc-web cargo-web , then  sudo bash install.sh  again.'
+    ),
+    'other': (
+        "This system's Rust is older than {needed}, which building NekoServer's background program needs. "
+        "Switching to Debian's newer Rust (rustc-web) would also remove {packages}, so setup stops here. If "
+        'nothing needs them, run  sudo apt install rustc-web cargo-web , then  sudo bash install.sh  again.'
+    ),
+}
+SWITCHING_TO_RUSTC_WEB = (
+    "This system's Rust is older than {needed}, which building NekoServer's background program needs: installing "
+    "rustc-web and cargo-web (Debian's newer Rust, with the same commands) in place of the older rustc and cargo."
+)
+INSTALLING_RUSTC_WEB = (
+    "This system's Rust is older than {needed}, which building NekoServer's background program needs: installing "
+    "rustc-web and cargo-web (Debian's newer Rust, with the same commands)."
+)
+RUSTC_SILENT = (
+    'rustc-web was installed, but rustc does not report its version, and building NekoServer\'s background '
+    'program needs Rust {needed} or newer. Setup stops here. Check what  rustc --version  says, then run setup '
+    'again.'
+)
+RUSTC_STILL_OLD = (
+    'rustc-web was installed, but rustc still reports version {found}, and building NekoServer\'s background '
+    'program needs Rust {needed} or newer. Setup stops here. Check what  rustc --version  says, then run setup '
+    'again.'
+)
 
 
 def oldest_rust(cargo_toml=None):
@@ -2110,7 +2436,7 @@ def toolchain(family=None, log=print, oldest=None, version=rustc_version, which=
     family = family or current()
     oldest = oldest or oldest_rust()
     label = '%d.%d' % oldest
-    log('Installing what building the runtime needs: Rust and a C compiler')
+    log("Installing what building NekoServer's background program needs: Rust and a C compiler")
     found = version()
     if found is not None and found >= oldest:
         # A new enough Rust is already there (Debian 12's rustc-web, rustup, one set up by
@@ -2126,15 +2452,18 @@ def toolchain(family=None, log=print, oldest=None, version=rustc_version, which=
     if found is not None and found >= oldest:
         return
     if family.name != 'debian':
-        raise RuntimeError(
-            'Rust '
-            + label
-            + ' or newer is needed to build the runtime; this system has '
-            + ('%d.%d' % found if found else 'none')
-            + '. Update it, or install a newer Rust and run setup again.'
-        )
+        if found:
+            raise RuntimeError(filled(RUST_TOO_OLD, needed=label, found='%d.%d' % found))
+        raise RuntimeError(filled(NO_RUST, needed=label))
     # Ubuntu keeps the plain rustc at the release's version and newer ones beside it.
-    log('This system\'s Rust is older than ' + label + ': installing rustc-' + label + ' and cargo-' + label)
+    log(
+        filled(
+            "This system's Rust is older than {needed}, which building NekoServer's background program needs: "
+            'installing {packages}.',
+            needed=label,
+            packages=_packages(['rustc-' + label, 'cargo-' + label]),
+        )
+    )
     family.install(['rustc-' + label, 'cargo-' + label])
 
 
@@ -2151,8 +2480,8 @@ def missing_cargo(family, which=shutil.which):
 
 def debian_needs_newer_rust(family, oldest, version=rustc_version):
     """Debian itself (not Ubuntu), whose plain rustc is older than the runtime needs (Debian
-    12 has 1.63): its newer Rust, rustc-web, is the way. Nothing to do when a new enough
-    Rust is already there."""
+    12 has 1.63, Debian 13 1.85): its newer Rust, rustc-web, is the way. Nothing to do when
+    a new enough Rust is already there."""
     if family.name != 'debian' or family.ubuntu():
         return False
     found = version()
@@ -2163,44 +2492,31 @@ def debian_needs_newer_rust(family, oldest, version=rustc_version):
 
 
 def debian_newer_rust(family, oldest, label, log, version=rustc_version):
-    """rustc-web and cargo-web in place of the older rustc and cargo. They take over the same
-    commands, so an older rustc already installed (perhaps for something else) is never
-    replaced without you: setup says how instead."""
+    """rustc-web and cargo-web in place of the older rustc and cargo, or an older rustc-web
+    brought up to date. They provide rustc and cargo themselves, under the same commands, so
+    what needs those keeps working: setup switches by itself (an update with no one at the
+    screen goes on), and stops only when apt would remove anything else with the older Rust,
+    or when the older Rust is not Debian's package at all."""
     newer = family.candidate(DEBIAN_NEWER_RUST[0])
-    if newer is None or newer < oldest:
-        raise RuntimeError(
-            'Rust '
-            + label
-            + ' or newer is needed to build the runtime, and this Debian offers none (rustc-web '
-            + (f'{newer[0]}.{newer[1]}' if newer else 'is not available')
-            + '). Make sure the "main" and security '
-            'repositories are enabled in /etc/apt/sources.list, or use Debian 13 or newer.'
-        )
+    if newer is None:
+        raise RuntimeError(filled(NO_RUSTC_WEB, needed=label))
+    if newer < oldest:
+        raise RuntimeError(filled(OLD_RUSTC_WEB, needed=label, offered=f'{newer[0]}.{newer[1]}'))
     found = version()
-    if found is not None or family.has('rustc') or family.has('cargo'):
-        raise RuntimeError(
-            'This system\'s Rust ('
-            + (f'{found[0]}.{found[1]}' if found else 'rustc')
-            + ') is older than '
-            + label
-            + ', which building the runtime needs. Debian\'s newer Rust takes its place: run  sudo apt install '
-            'rustc-web cargo-web  (apt replaces the older rustc and cargo with them), then  sudo bash install.sh  again.'
-        )
-    log(
-        'Debian\'s own Rust is older than '
-        + label
-        + ': installing rustc-web and cargo-web (Debian\'s newer Rust, the same commands)'
-    )
-    family.install(['gcc', *DEBIAN_NEWER_RUST])
+    packaged = any(family.has(name) for name in ('rustc', 'cargo', *DEBIAN_NEWER_RUST))
+    if found is not None and not packaged:
+        raise RuntimeError(filled(OWN_RUST_TOO_OLD, needed=label, found=f'{found[0]}.{found[1]}'))
+    others = [name for name in family.removed_by(DEBIAN_NEWER_RUST) if name not in ('rustc', 'cargo')]
+    if others:
+        raise RuntimeError(counted(len(others), RUSTC_WEB_REMOVES, needed=label, packages=_packages(others)))
+    log(filled(SWITCHING_TO_RUSTC_WEB if packaged else INSTALLING_RUSTC_WEB, needed=label))
+    family.install(['gcc'])
+    family.upgrade(DEBIAN_NEWER_RUST)
     found = version()
-    if found is None or found < oldest:
-        raise RuntimeError(
-            'rustc-web was installed, but rustc still reports '
-            + (f'{found[0]}.{found[1]}' if found else 'nothing')
-            + ' (Rust '
-            + label
-            + ' is needed); check  rustc --version  and run setup again'
-        )
+    if found is None:
+        raise RuntimeError(filled(RUSTC_SILENT, needed=label))
+    if found < oldest:
+        raise RuntimeError(filled(RUSTC_STILL_OLD, needed=label, found=f'{found[0]}.{found[1]}'))
 
 
 def main(argv):
@@ -2214,18 +2530,13 @@ def main(argv):
     except KeyboardInterrupt:
         with contextlib.suppress(OSError):  # the terminal may be gone
             print(
-                '\nStopped. Packages already installed stay installed (switched off). Run  sudo bash install.sh  '
-                'again when you are ready.',
+                '\nSetup stopped. Packages already installed stay installed, with their services switched off. Run  '
+                'sudo bash install.sh  again when you are ready.',
                 file=sys.stderr,
             )
         return 130
     except subprocess.TimeoutExpired as exc:
-        stopped(
-            str(exc.cmd[0])
-            + ' did not finish within '
-            + str(int(exc.timeout) // 60)
-            + ' minutes; check the network and run  sudo bash install.sh  again'
-        )
+        stopped(counted(int(exc.timeout) // 60, TOOK_TOO_LONG, program=technical(str(exc.cmd[0]))))
         return 1
     except (RuntimeError, OSError, http.client.HTTPException) as exc:
         stopped(str(exc))
@@ -2234,6 +2545,19 @@ def main(argv):
         for number, handler in before.items():
             signal.signal(number, handler)
     return 0
+
+
+# A command setup ran that ran out of time, by its minutes.
+TOOK_TOO_LONG = {
+    'one': (
+        '{program} did not finish within {count} minute, so setup stopped. Check the network connection, then run  '
+        'sudo bash install.sh  again.'
+    ),
+    'other': (
+        '{program} did not finish within {count} minutes, so setup stopped. Check the network connection, then run  '
+        'sudo bash install.sh  again.'
+    ),
+}
 
 
 def stopped(message, note=None):

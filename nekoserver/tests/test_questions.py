@@ -1,15 +1,21 @@
-"""0.50.0, item 13 redone: every question has its own words for the setup window (a title, a
-hint, buttons that say what they do) and the terminal asks the same question in the same
-words, with one line on how to answer (questions.py)."""
+"""Every question has its own words for the setup window (a title, a hint, buttons that say what
+they do) and the terminal asks the same question in the same words, with one line on how to
+answer (questions.py)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import fcntl
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import questions  # noqa: E402
+import recovery_tools  # noqa: E402
 import setup_progress  # noqa: E402
 
 
@@ -49,16 +55,18 @@ class WordsTests(unittest.TestCase):
         page = questions.window('alert_arrived', said='The alert server accepted the test message.')
         self.assertEqual(page['title'], 'Did the test message arrive on your phone?')
         self.assertEqual(
-            page['choices'], [{'answer': 'yes', 'label': 'Yes, it arrived'}, {'answer': 'no', 'label': 'Not yet'}]
+            page['choices'],
+            [{'answer': 'yes', 'label': 'Yes, it arrived'}, {'answer': 'no', 'label': 'Not yet, show the steps again'}],
         )
         page = questions.window('alerts_token')
         self.assertEqual(
-            (page['kind'], page['send'], page['skip'], page['skip_label']), ('secret', 'Save', '', 'It has none')
+            (page['kind'], page['send'], page['skip'], page['skip_label']),
+            ('secret', 'Save token', '', 'Continue without a token'),
         )
         page = questions.window('nas_folder', words='your films')
         self.assertEqual(
             (page['title'], page['skip_label']),
-            ('Which shared folder is for your films?', 'Use a drive on this PC instead'),
+            ('Which shared folder is for your films?', 'Use a drive on this server instead'),
         )
         self.assertTrue(page['above'])
 
@@ -96,10 +104,67 @@ class WordsTests(unittest.TestCase):
         setup_progress.enable()
         self.addCleanup(setup_progress.disable)
         with setup_progress._lock:
-            setup_progress._recent.extend(['A list of drives.', 'Is this server connected to Tailscale?'])
+            setup_progress._recent.extend(
+                [(None, 'A list of drives.'), (None, 'Is this server connected to Tailscale?')]
+            )
         record = setup_progress.question(questions.terminal('tailscale_connected'))
         setup_progress.answered()
         self.assertEqual(record['context'], ['A list of drives.'])
+
+    def test_a_lock_taken_with_asking_is_let_go_while_the_person_answers(self):
+        def free(path):
+            with open(path, 'a') as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return True
+                except BlockingIOError:
+                    return False
+
+        with (
+            tempfile.TemporaryDirectory() as data,
+            mock.patch.object(recovery_tools.neko_common, 'pending_maintenance', return_value=None),
+        ):
+            held = Path(data, 'installer/recovery.lock')
+            held.parent.mkdir()
+            seen = []
+            with recovery_tools.lock({'data_mount': data}, patient=False, asking=True):
+                questions.ask('login_retry', lambda prompt: seen.append(free(held)) or '', app='Jellyfin')
+                seen.append(free(held))
+                with setup_progress.page('confirm_step', {'answer': ''}):  # a site account's checkpoint
+                    seen.append(free(held))
+                seen.append(free(held))
+        self.assertEqual(seen, [True, False, True, False])
+
+    def test_a_lock_not_taken_back_after_a_question_ends_the_whole_run(self):
+        # The lock is waited for as long as it takes, but a monthly update left unfinished
+        # meanwhile still refuses it. Steps catch RuntimeError and go on to the next one:
+        # without the lock they must not.
+        unfinished = 'A monthly update started by NekoServer v1 did not finish'
+        with (
+            tempfile.TemporaryDirectory() as data,
+            mock.patch.object(recovery_tools.neko_common, 'pending_maintenance', side_effect=[None, unfinished]),
+        ):
+            Path(data, 'installer').mkdir()
+            with recovery_tools.lock({'data_mount': data}, patient=False, asking=True):
+                # Not a RuntimeError, which every step's error handling would catch.
+                with self.assertRaises(SystemExit) as stopped:
+                    with setup_progress.page('confirm_step', {'answer': ''}):
+                        pass
+        self.assertEqual(str(stopped.exception), unfinished)
+
+    def test_a_page_leaves_input_as_it_was(self):
+        """lab/real_sources.py answers the download sources step with its own input(): a
+        page that loaded installer.py (own_prompts) put the real one back, read at EOF."""
+        script = (
+            'import builtins, setup_progress\n'
+            "builtins.input = lambda prompt='': 'typed'\n"
+            "with setup_progress.page('fields', {'baseUrl': ''}):\n"
+            "    print(setup_progress.page_field('baseUrl', input, ''))\n"
+        )
+        run = subprocess.run(
+            [sys.executable, '-c', script], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL
+        )
+        self.assertEqual((run.stdout, run.stderr), ('typed\n', ''))
 
     def test_every_question_is_asked_somewhere(self):
         """A text nobody asks would be reviewed for nothing."""

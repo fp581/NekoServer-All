@@ -1,5 +1,6 @@
-"""v0.23.1: install order, system update first, drive picking and weekly catch-up."""
+"""Install order, system update first, drive picking and weekly catch-up."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import tempfile
@@ -44,8 +45,13 @@ class OrderTests(unittest.TestCase):
         self.assertIn('/run/reboot-required', script)  # Debian/Ubuntu: restart before changes
         import host
 
-        for name in ('docker', 'docker-compose', 'tailscale', 'caddy', 'samba', 'qrencode'):
+        for name in ('docker', 'docker-compose', 'tailscale', 'qrencode'):
             self.assertIn(name, host.APP_PACKAGES)
+        # Only when shared folders or the home gateway are wanted: their own steps install them.
+        for name in ('caddy', 'samba'):
+            self.assertNotIn(name, host.APP_PACKAGES)
+        self.assertIn("family.install(['samba'])", (ROOT / 'modules/samba.py').read_text())
+        self.assertIn("family.install(['caddy'])", (ROOT / 'gateway_tools.py').read_text())
 
     def test_missed_weekly_backups_run_at_next_start(self):
         for name in ('photo_backup.py', 'photo_preservation.py'):
@@ -214,15 +220,15 @@ class DrivePickingTests(unittest.TestCase):
                 out_fn=lambda s: None,
             )
         message = str(caught.exception)
-        self.assertIn('No drive here can be the media and backups drive', message)
-        # Every drive by the number and words the list gave it (0.50.0), with its reason.
+        self.assertIn('No drive here can be the media drive', message)
+        # Every drive by the number and words the list gave it, with its reason.
         self.assertIn('drive 3 (drive, ID ending win-0001): it is formatted NTFS (Windows)', message)
         self.assertIn('drive 4 (drive, ID ending old-0001): it is in use at /mnt/films', message)
         self.assertIn('sudo umount /mnt/films', message)
-        # The apps' drive could hold the backups too (0.50.0), but not at 40 GB.
+        # The apps' drive could hold the backups too, but not at 40 GB.
         self.assertIn('it is too small for both', message)
         self.assertIn(
-            'drive 1 (NVMe SSD): it has too little room: 0 GB free, and the media and backups drive needs at least 50 GB there',
+            'drive 1 (NVMe SSD): it has too little room: 0 GB free, and the media drive needs at least 50 GB there',
             message,
         )
         self.assertNotIn('nvme0n1p1', message)  # the system disk's boot partition
@@ -267,16 +273,16 @@ class DrivePickingTests(unittest.TestCase):
             )
         message = str(caught.exception)
         self.assertIn(
-            'drive 2 (WDC WD20EZAZ, 2.0 TB drive): it has no filesystem yet. To use it, format it as ext4',
+            'drive 2 (WDC WD20EZAZ, 2.2 TB drive): it has no filesystem yet. To use it, format it as ext4',
             message,
         )
-        # A server often has no desktop: the terminal's command is given too (seen on a Debian VM).
+        # A server often has no desktop: the terminal's command is given too.
         self.assertIn('in a terminal with  sudo mkfs.ext4 /dev/sdb  (this erases what is on it', message)
         self.assertNotIn('No drive was found', message)
         for name in ('zram0', 'mmcblk0boot0', 'nbd0'):
             self.assertNotIn(name, message)
         # A disk with a partition that has no filesystem is listed, but never one to format.
-        self.assertIn('drive 3 (1.0 TB drive): nothing on it is a filesystem', message)
+        self.assertIn('drive 3 (1.1 TB drive): nothing on it is a filesystem', message)
         self.assertNotIn('/dev/sdc', message)
 
 
@@ -285,7 +291,8 @@ if __name__ == '__main__':
 
 
 class ReviewFixTests(unittest.TestCase):
-    """v0.23.2: findings from the external review."""
+    """A failed space check blocks every step that writes to the drives, Seerr's folder
+    belongs to the configured user, and the nightly backup's settings check matches setup."""
 
     def test_failed_space_check_blocks_everything_that_writes_to_the_drives(self):
         modules = installer.load_modules(ROOT / 'modules')
@@ -366,9 +373,9 @@ class BusyLockTests(unittest.TestCase):
 
         with tempfile.NamedTemporaryFile() as f, open(f.name, 'a') as holder, open(f.name, 'a') as mine:
             fcntl.flock(holder, fcntl.LOCK_EX)
-            with self.assertRaisesRegex(RuntimeError, 'backup or monthly update is running'):
+            with self.assertRaisesRegex(RuntimeError, 'backup, update or monthly check is running'):
                 recovery_tools.wait_for(mine, False)
-            # Plan 362: also said to account-setup.py and the recovery menu, which are not
+            # Also said to account-setup.py and the recovery menu, which are not
             # started with install.sh.
             with self.assertRaises(RuntimeError) as said:
                 recovery_tools.wait_for(mine, True, limit=10, sleep=lambda s: None)
@@ -382,6 +389,29 @@ class BusyLockTests(unittest.TestCase):
 
             recovery_tools.wait_for(mine, True, sleep=finish)
             self.assertEqual(len(tries), 1)
+
+    def test_the_lock_set_aside_for_a_question_is_waited_for_as_long_as_it_takes(self):
+        """A monthly update that took the lock while setup waited at a question, and runs
+        longer than half an hour, never fails setup's step."""
+        import fcntl
+        import recovery_tools
+
+        with tempfile.NamedTemporaryFile() as f, open(f.name, 'a') as holder, open(f.name, 'a') as mine:
+            fcntl.flock(mine, fcntl.LOCK_EX)
+            waited = []
+
+            def later(seconds):
+                waited.append(seconds)
+                if sum(waited) > 3600:
+                    fcntl.flock(holder, fcntl.LOCK_UN)
+
+            with (
+                mock.patch.object(recovery_tools, 'HELD', [(mine, False)]),
+                mock.patch('time.sleep', later),
+                recovery_tools.set_aside(),
+            ):
+                fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertGreater(sum(waited), 3600)
 
 
 class SeerrPermissionCheckTests(unittest.TestCase):
@@ -500,7 +530,7 @@ class HardwareVideoTests(unittest.TestCase):
 
         def jellyfin(entry, method, node, client, video, ours=False, several=False, was_on=False, replace=False):
             set_to['jellyfin'] = (method, node)
-            return 'on (' + method + ')'
+            return hv.State(hv.Code.ON, method)
 
         client = mock.Mock()
         with (
@@ -514,12 +544,12 @@ class HardwareVideoTests(unittest.TestCase):
             )
         self.assertEqual(probed, [('jellyfin', intel[1]), ('jellyfin', amd[1])])
         self.assertEqual(set_to['jellyfin'], ('vaapi', amd[1]))
-        self.assertEqual(done, {'jellyfin': 'on (vaapi)'})
+        self.assertEqual(done, {'jellyfin': hv.State(hv.Code.ON, 'vaapi')})
         # No chip passes: software, without trying to log in.
         done = hv.apps_on(
             {}, [intel], lambda line: None, client_factory=None, apps=['jellyfin'], check=lambda app, node: None
         )
-        self.assertEqual(done, {'jellyfin': hv.SOFTWARE})
+        self.assertEqual(done, {'jellyfin': hv.State(hv.Code.SOFTWARE)})
 
     def test_render_nodes_read_the_chip_vendor(self):
         import tempfile
@@ -565,7 +595,7 @@ class HardwareVideoTests(unittest.TestCase):
             hv.configure_jellyfin(
                 entry, 'qsv', '/dev/dri/renderD129', fake, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
-            'on (qsv)',
+            hv.State(hv.Code.ON, 'qsv'),
         )
         # Quick Sync's own device setting, not VA-API's.
         self.assertEqual(fake.saved['jellyfin']['QsvDevice'], '/dev/dri/renderD129')
@@ -578,7 +608,7 @@ class HardwareVideoTests(unittest.TestCase):
             hv.configure_immich(
                 entry, 'vaapi', '/dev/dri/renderD129', fake, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
-            'on (vaapi)',
+            hv.State(hv.Code.ON, 'vaapi'),
         )
         self.assertEqual(
             fake.saved['immich']['ffmpeg'],
@@ -594,32 +624,35 @@ class HardwareVideoTests(unittest.TestCase):
         )
         self.assertEqual(second.saved['immich']['ffmpeg']['preferredHwDevice'], '/dev/dri/renderD129')
         mine = Fake({'HardwareAccelerationType': 'vaapi'}, {'accel': 'vaapi'})
-        self.assertIn(
-            'kept your setting',
+        self.assertEqual(
             hv.configure_jellyfin(
                 entry, 'qsv', '/dev/dri/renderD128', mine, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
+            hv.State(hv.Code.KEPT, 'vaapi'),
         )
-        self.assertIn(
-            'kept your setting',
+        self.assertEqual(
             hv.configure_immich(
                 entry, 'qsv', '/dev/dri/renderD128', mine, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
+            hv.State(hv.Code.KEPT, 'vaapi'),
         )
         self.assertEqual(mine.saved, {})
         # Switched off in the app after NekoServer turned it on: a rerun leaves it off,
         # and that is not a step left to do.
         video = {'codecs': ['h264'], 'encode': True}
         chip = ('intel', '/dev/dri/renderD128', 'qsv', 'qsv')
-        for before in ('on (qsv)', 'kept your setting (vaapi)', hv.SWITCHED_OFF):
+        switched_off = hv.State(hv.Code.SWITCHED_OFF)
+        for before in (hv.State(hv.Code.ON, 'qsv'), hv.State(hv.Code.KEPT, 'vaapi'), switched_off):
             off = Fake({'HardwareAccelerationType': 'none'}, {'accel': 'disabled'})
-            self.assertEqual(hv.configure_app('jellyfin', chip, entry, off, video, before=before), hv.SWITCHED_OFF)
-            self.assertEqual(hv.configure_app('immich', chip, entry, off, video, before=before), hv.SWITCHED_OFF)
+            self.assertEqual(hv.configure_app('jellyfin', chip, entry, off, video, before=before), switched_off)
+            self.assertEqual(hv.configure_app('immich', chip, entry, off, video, before=before), switched_off)
             self.assertEqual(off.saved, {})
         # Never on before (first run, or the chip failed last time): turned on.
-        for before in (None, hv.SOFTWARE, 'needs your login: turn it on in the app (see HARDWARE-VIDEO.md)'):
+        for before in (None, hv.State(hv.Code.SOFTWARE), hv.State(hv.Code.NEEDS_LOGIN)):
             fresh = Fake({'HardwareAccelerationType': 'none'}, {'accel': 'disabled'})
-            self.assertEqual(hv.configure_app('jellyfin', chip, entry, fresh, video, before=before), 'on (qsv)')
+            self.assertEqual(
+                hv.configure_app('jellyfin', chip, entry, fresh, video, before=before), hv.State(hv.Code.ON, 'qsv')
+            )
 
     def test_an_app_you_switched_off_is_not_waited_for(self):
         from modules import hardware_video as hv
@@ -630,7 +663,7 @@ class HardwareVideoTests(unittest.TestCase):
                 ctx,
                 Path(d) / 'r.json',
                 [('intel', '/dev/dri/renderD128', 'qsv', 'qsv')],
-                {'jellyfin': hv.SWITCHED_OFF, 'immich': 'on (qsv)'},
+                {'jellyfin': hv.State(hv.Code.SWITCHED_OFF), 'immich': hv.State(hv.Code.ON, 'qsv')},
             )
             self.assertIsNone(result)
 
@@ -661,10 +694,10 @@ class HardwareVideoTests(unittest.TestCase):
                 entry,
                 fake,
                 {'codecs': ['h264', 'hevc'], 'encode': True},
-                before='on (qsv)',
+                before=hv.State(hv.Code.ON, 'qsv'),
                 several=True,
             ),
-            'on (qsv)',
+            hv.State(hv.Code.ON, 'qsv'),
         )
         self.assertEqual(saved['immich']['ffmpeg']['preferredHwDevice'], '/dev/dri/renderD129')
         saved.clear()
@@ -672,15 +705,15 @@ class HardwareVideoTests(unittest.TestCase):
         result = hv.configure_app(
             'immich', chip, entry, fake, {'codecs': ['h264', 'hevc'], 'encode': True}, before=None, several=True
         )
-        self.assertIn('choose /dev/dri/renderD129', result)
-        self.assertFalse(result.startswith(('on', 'kept')))
+        self.assertEqual(result, hv.State(hv.Code.ASK_DEVICE, 'qsv', '/dev/dri/renderD129'))
+        self.assertIn('Choose /dev/dri/renderD129', hv.words('immich', result))
         self.assertEqual(saved, {})
         # One chip only: their setting can't pick a wrong one.
-        self.assertIn(
-            'kept your setting',
+        self.assertEqual(
             hv.configure_app(
                 'immich', chip, entry, fake, {'codecs': ['h264', 'hevc'], 'encode': True}, before=None, several=False
             ),
+            hv.State(hv.Code.KEPT, 'qsv'),
         )
 
     def test_decode_check_runs_inside_jellyfin(self):
@@ -725,10 +758,10 @@ class HardwareVideoTests(unittest.TestCase):
         self.assertIs(video['qsv'], False)
         seen = []
         with mock.patch.object(
-            hv, 'configure_jellyfin', lambda entry, method, *a: seen.append(method) or 'on (' + method + ')'
+            hv, 'configure_jellyfin', lambda entry, method, *a: seen.append(method) or hv.State(hv.Code.ON, method)
         ):
             result = hv.configure_app('jellyfin', ('intel', '/dev/dri/renderD128', 'qsv', 'qsv'), {}, None, video)
-        self.assertEqual((seen, result), (['vaapi'], 'on (vaapi)'))
+        self.assertEqual((seen, result), (['vaapi'], hv.State(hv.Code.ON, 'vaapi')))
 
     def test_quick_sync_an_earlier_release_set_on_such_a_chip_is_replaced(self):
         from modules import hardware_video as hv
@@ -750,11 +783,16 @@ class HardwareVideoTests(unittest.TestCase):
         entry = {'username': 'admin', 'password': 'pw'}
         video = {'codecs': ['h264'], 'encode': True, 'qsv': False}
         chip = ('intel', '/dev/dri/renderD128', 'qsv', 'qsv')
-        self.assertEqual(hv.configure_app('jellyfin', chip, entry, fake, video, before='on (qsv)'), 'on (vaapi)')
+        before = hv.State(hv.Code.ON, 'qsv')
+        self.assertEqual(
+            hv.configure_app('jellyfin', chip, entry, fake, video, before=before), hv.State(hv.Code.ON, 'vaapi')
+        )
         self.assertEqual(saved['HardwareAccelerationType'], 'vaapi')
         saved.clear()
         # Set to Quick Sync by someone else: theirs, left alone.
-        self.assertIn('kept your setting', hv.configure_app('jellyfin', chip, entry, fake, video, before=None))
+        self.assertEqual(
+            hv.configure_app('jellyfin', chip, entry, fake, video, before=None), hv.State(hv.Code.KEPT, 'qsv')
+        )
         self.assertEqual(saved, {})
 
     def test_a_chip_that_only_decodes_gets_decoding_only(self):
@@ -793,18 +831,21 @@ class HardwareVideoTests(unittest.TestCase):
 
         entry = {'username': 'admin', 'password': 'pw'}
         said = hv.configure_jellyfin(entry, 'vaapi', '/dev/dri/renderD128', Fake(), video)
-        self.assertIn('decoding only', said)
+        self.assertEqual(said, hv.State(hv.Code.DECODING_ONLY, 'vaapi'))
+        self.assertIn('decoding only', hv.words('jellyfin', said))
         self.assertFalse(saved['EnableHardwareEncoding'])
         self.assertEqual(saved['HardwareDecodingCodecs'], ['h264', 'hevc', 'vp9', 'av1'])
-        # The second audit: 10-bit HEVC/VP9 stayed on (Jellyfin's default) on chips that
-        # list only 8-bit, so 10-bit files failed to play. Only what the chip lists.
+        # 10-bit HEVC/VP9 is not left on (Jellyfin's default) on chips that list only 8-bit,
+        # or 10-bit files fail to play. Only what the chip lists.
         self.assertFalse(saved['EnableDecodingColorDepth10Hevc'])
         self.assertFalse(saved['EnableDecodingColorDepth10Vp9'])
         ten = hv.video_support(
             decode_only + 'VAProfileHEVCMain10 : VAEntrypointVLD\nVAProfileVP9Profile2 : VAEntrypointVLD\n'
         )
         self.assertTrue(ten['hevc_10bit'] and ten['vp9_10bit'])
-        self.assertEqual(hv.configure_immich(entry, 'vaapi', '/dev/dri/renderD128', Fake(), video), hv.NO_ENCODER)
+        self.assertEqual(
+            hv.configure_immich(entry, 'vaapi', '/dev/dri/renderD128', Fake(), video), hv.State(hv.Code.NO_ENCODER)
+        )
 
         # An encoder listed that fails its test encode counts as none.
         def failing(argv, **kw):
@@ -846,7 +887,7 @@ class HardwareVideoAppsTests(unittest.TestCase):
                 done = {}
                 for app in apps:
                     checked.append(app)
-                    done[app] = 'on (qsv)' if chip_works.get(app) else hv.SOFTWARE
+                    done[app] = hv.State(hv.Code.ON, 'qsv') if chip_works.get(app) else hv.State(hv.Code.SOFTWARE)
                     if chip_works.get(app):
                         configured.append(app)
                 return done
@@ -996,7 +1037,7 @@ class ManualSnapshotTests(unittest.TestCase):
         import recovery_tools as rt
 
         for system in ('/', '/etc', '/root/.ssh', '/proc/1', '/usr/share', '/run/user/1000'):
-            with self.assertRaisesRegex(RuntimeError, "system's own folders"):
+            with self.assertRaisesRegex(RuntimeError, "folders of Linux itself"):
                 neko_common.plain_folder(system)
             with self.assertRaises(RuntimeError):
                 rt.regular_files(Path(system))
@@ -1013,7 +1054,7 @@ class ManualSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'real').mkdir()
             (Path(d) / 'link').symlink_to(Path(d) / 'real')
-            with self.assertRaisesRegex(RuntimeError, 'symlink'):
+            with self.assertRaisesRegex(RuntimeError, 'is a link to another place'):
                 neko_common.plain_folder(Path(d) / 'link')
 
     def test_an_unreadable_album_stops_the_snapshot(self):
@@ -1178,8 +1219,8 @@ class SnapshotRestartTests(unittest.TestCase):
         self.assertIn(['systemctl', 'enable', '--quiet', 'hook.service'], self.calls)
 
     def test_the_boot_resume_waits_for_a_backup_holding_the_lock(self):
-        """The review of 0.47.0: at boot, with no terminal, resume gave up at once when a
-        caught-up nightly backup held the lock, and Immich stayed stopped until the next restart."""
+        """At boot, with no terminal, resume waits while a caught-up nightly backup holds the
+        lock, instead of giving up and leaving Immich stopped until the next restart."""
         import neko_common
 
         hook = self.rt.snapshot_hook({'data_mount': str(self.root)}, self.root / 'config.json')
@@ -1189,8 +1230,8 @@ class SnapshotRestartTests(unittest.TestCase):
         with (
             mock.patch.object(self.rt, 'require_root'),
             mock.patch.object(self.rt, 'mounts'),
-            # Never this PC's own record of an unfinished monthly check (the test laptop's
-            # stopped this test: "A monthly update started by an earlier NekoServer ...").
+            # Never this PC's own record of an unfinished monthly check, which would stop
+            # this test ("A monthly update started by an earlier NekoServer ...").
             mock.patch.object(neko_common, 'MAINTENANCE_JOURNAL', self.root / 'no-maintenance.json'),
             mock.patch.object(self.rt, 'restart_owed', return_value=[]),
             mock.patch.object(
@@ -1220,7 +1261,7 @@ class SnapshotRestartTests(unittest.TestCase):
             ],
         )
         self.assertIn('$$HOME 100%%', line)
-        with self.assertRaisesRegex(RuntimeError, 'cannot be used'):
+        with self.assertRaisesRegex(RuntimeError, 'has a line break in it'):
             self.rt.systemd_arg('a\nb')  # shared from neko_common
 
     def test_the_hook_prefers_the_installer_bundle_kept_on_the_ssd(self):
@@ -1252,8 +1293,8 @@ class SnapshotRestartTests(unittest.TestCase):
         self.assertIn(['systemctl', 'disable', '--quiet', 'hook.service'], self.calls)
 
     def test_a_stop_still_on_its_way_is_waited_out_before_the_record_goes(self):
-        """The review of 0.47.2: a stop Docker still carried out after its command ended
-        (it timed out) stopped Immich again after the restart had cleared its record."""
+        """A stop Docker still carries out after its command ended (it timed out) must not
+        stop Immich again after the restart has cleared its record."""
         config = {'data_mount': str(self.root)}
         self.rt.owe_restart(config, self.root / 'config.json', ['immich-server', 'redis'])
         self.running = {'database', 'immich-server', 'redis'}  # the stop has not happened yet
@@ -1276,8 +1317,8 @@ class SnapshotRestartTests(unittest.TestCase):
         self.rt.restart_owed(config, sleep=lambda s: self.fail('waited with nothing to wait for'))
 
     def test_a_snapshot_checks_the_drives_before_it_starts_immich_from_an_earlier_record(self):
-        """The review of 0.47.2: with a record left from before, the snapshot started Immich
-        and only then rejected a wrong drive."""
+        """With a record left from before, the snapshot checks the drives before it starts
+        Immich, not after."""
         config = {'data_mount': str(self.root)}
         order = []
         with (
@@ -1318,17 +1359,17 @@ class DashboardPortTests(unittest.TestCase):
         from modules import dashboard, media
 
         for port in (8088, 8096, 2283, 8448):  # Nextcloud, Jellyfin, Immich, Tailscale dashboard
-            with self.subTest(port), self.assertRaisesRegex(RuntimeError, 'taken or not allowed'):
+            with self.subTest(port), self.assertRaisesRegex(RuntimeError, 'an app uses or which is not allowed'):
                 dashboard.options({'dashboard': {'port': port}})
         self.assertEqual(dashboard.options({'dashboard': {'port': 8787}})[0], 8787)
         self.assertEqual(dashboard.options({})[0], 8787)
         # A custom dashboard port and qBittorrent's peer port cannot be the same.
         clash = {'dashboard': {'port': 9999}, 'media': {'torrent_port': 9999}}
-        with self.assertRaisesRegex(RuntimeError, 'taken or not allowed'):
+        with self.assertRaisesRegex(RuntimeError, 'an app uses or which is not allowed'):
             dashboard.options(clash)
         import config_checks
 
-        with self.assertRaisesRegex(RuntimeError, 'is the dashboard port'):
+        with self.assertRaisesRegex(RuntimeError, "which is the dashboard's port"):
             config_checks.validate(clash, ['media'])
         self.assertEqual(dashboard.options({'dashboard': {'port': 9999}, 'media': {'torrent_port': 50000}})[0], 9999)
         # One list for both checks: everything the apps use is also kept away from imports.
@@ -1370,9 +1411,27 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
                 ),
                 mock.patch.object(installer, '_execute') as run_modules,
             ):
-                with self.assertRaisesRegex(installer.InstallerError, 'did not finish'):
+                with self.assertRaisesRegex(installer.InstallerError, 'stopped half way'):
                     installer.execute(args)
             run_modules.assert_not_called()
+
+    def test_a_retried_step_is_not_refused_for_a_restart_an_update_asked_for(self):
+        import capabilities
+
+        restart = capabilities.row(
+            'restart', 'No restart pending from an earlier update', 'restart needed', False, True
+        )
+        with (
+            mock.patch.object(installer.os, 'geteuid', return_value=0),
+            mock.patch.object(installer, 'pending_maintenance', return_value=''),
+            mock.patch.object(capabilities, 'detect', return_value=[restart]),
+            mock.patch.object(capabilities, 'report'),
+            mock.patch.object(installer, 'safe_path', side_effect=LookupError('took the lock')),
+        ):
+            with self.assertRaisesRegex(RuntimeError, 'No restart pending'):
+                installer.execute(mock.Mock(apply=True, retry_step=None))
+            with self.assertRaisesRegex(LookupError, 'took the lock'):
+                installer.execute(mock.Mock(apply=True, retry_step='media'))
 
     def test_a_monthly_update_running_right_now_is_called_running_not_cut_off(self):
         import neko_common
@@ -1382,7 +1441,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
             journal.write_text(json.dumps({'version': neko_common.VERSION}))
             message = neko_common.pending_maintenance(journal, running=lambda: True)
             self.assertIn('is running right now', message)
-            self.assertNotIn('did not finish', message)
+            self.assertNotIn('stopped half way', message)
             self.assertNotIn('maintenance-resume.service', message)  # nothing to start: it is working
 
     def test_running_means_activating_for_either_monthly_service(self):
@@ -1397,8 +1456,8 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
             run = mock.Mock(return_value=mock.Mock(stdout=states))
             self.assertEqual(neko_common.maintenance_running(run), expected, states)
         self.assertEqual(run.call_args[0][0], ['systemctl', 'is-active', *neko_common.MAINTENANCE_UNITS])
-        # 0.45.8: the weekly updates and "Update now" share the update journal; while one
-        # ran, setup said the update "did not finish" and told you to start the resume.
+        # The weekly updates and "Update now" share the update journal: while one runs,
+        # setup must not say the update "did not finish" and tell you to start the resume.
         for unit in (
             'nekoserver-updates.service',
             'nekoserver-update-now@*.service',
@@ -1448,7 +1507,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
                     journal.write_text(json.dumps({'version': neko_common.VERSION}))  # it fails, journal kept
                 waiting.join(5)
                 self.assertEqual(ran, [])
-                self.assertIn('did not finish', errors[0])
+                self.assertIn('stopped half way', errors[0])
                 self.assertIn('Setup stopped before changing anything else.', errors[0])
                 # Docker re-attachment and backup repair can still run.
                 with recovery_tools.lock(config, changes_apps=False):
@@ -1463,7 +1522,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
         self.assertLess(text.index('maintenance-resume.json'), text.index('pacman -Syu'))
         # Too old a Debian/Ubuntu is refused before apt runs; free space is measured in
         # MB (df rounds GB up); dpkg never asks about an edited settings file.
-        self.assertLess(text.index('needs Debian 12 or newer'), text.index('apt-get "${apt_wait[@]}" update'))
+        self.assertLess(text.index('needs Debian 12 or newer'), text.index('|| refresh_lists'))
         self.assertIn('df -BM --output=avail', text)
         self.assertIn('system_free < 5120', text)
         self.assertIn('Dpkg::Options::=--force-confold', text)
@@ -1590,25 +1649,23 @@ class UsbPickerTests(unittest.TestCase):
 
         shown = []
         config = copy.deepcopy(self.CONFIG)
-        answers = iter(['3', '4', 'sdc1'])  # 3: the second partition of the media and backups drive, refused
+        answers = iter(['3', '4', 'sdc1'])  # 3: the second partition of the media drive, refused
         photo_backup.select_external(config, self.INVENTORY, input_fn=lambda q='': next(answers), out_fn=shown.append)
         self.assertEqual(config['photos']['external_backup_uuid'], 'usb-uuid-0001')
         offered = '\n'.join(shown)
-        # In the list with why not (0.50.0: everything connected is shown), and refused when chosen.
+        # In the list with why not (everything connected is shown), and refused when chosen.
         self.assertIn('  3) drive, ID ending second-0001  - not this one: it must be a drive of its own', offered)
         self.assertIn(
-            'Drive 3 (drive, ID ending second-0001) cannot be the offline backup drive: it must be a drive of its own',
+            'Drive 3 (drive, ID ending second-0001) cannot be the USB backup drive: it must be a drive of its own',
             offered,
         )
-        self.assertIn(
-            '  2) drive, ID ending uuid-0001  - not this one: it is already the media and backups drive', offered
-        )
+        self.assertIn('  2) drive, ID ending uuid-0001  - not this one: it is already the media drive', offered)
         self.assertNotIn('nvme0n1p3', offered)  # spare partition of the system disk: the disk is one row
-        # Worded as the SSD and HDD lists are, not as UUIDs and mount points (seen on a Debian VM).
-        self.assertIn('  4) 1.0 TB drive', shown)
+        # Worded as the SSD and HDD lists are, not as UUIDs and mount points.
+        self.assertIn('  4) 1.1 TB drive', shown)
         # No "enabled" under Nextcloud: it is set up, so its files are what the copy takes.
         self.assertIn(
-            'Now choose the drive for the weekly copy of your Nextcloud files (the offline backup drive).', shown
+            'Now choose the drive for the weekly USB copy of your Nextcloud files (the USB backup drive).', shown
         )
         self.assertNotIn('UUID=', offered)
 
@@ -1642,12 +1699,11 @@ class UsbPickerTests(unittest.TestCase):
                 self.config = config
 
         with (
-            mock.patch.object(photo_backup.os, 'geteuid', return_value=0),
             mock.patch.object(storage, 'inventory_now', return_value=self.INVENTORY),
             mock.patch.object(photo_backup, 'atomic_write') as written,
         ):
             context = Ctx()
-            with self.assertRaisesRegex(RuntimeError, 'separate drive'):
+            with self.assertRaisesRegex(RuntimeError, 'which also holds the system, the apps or the media'):
                 photo_backup.run(context)
         written.assert_not_called()  # no weekly timer for that partition
 
@@ -1692,7 +1748,6 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
 
         written = {}
         with (
-            mock.patch.object(photo_backup.os, 'geteuid', return_value=0),
             mock.patch.object(storage, 'inventory_now', return_value={'blockdevices': []}),
             mock.patch.object(photo_backup.native_runtime, 'deploy', return_value=Path('/rt')),
             mock.patch.object(photo_backup.native_runtime, 'backup_guard', return_value=Path('/guard.json')),
@@ -1707,8 +1762,8 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         return result, written
 
     def test_a_nas_backup_disks_wwn_is_saved_in_the_settings_when_learned(self):
-        """The review of 0.46.3: the WWN was learned in memory only, so a later setup could
-        take a replacement disk for its first look."""
+        """The WWN is saved in the settings, not kept in memory only, so a later setup
+        cannot take a replacement disk for the first one."""
         from modules import photo_backup
 
         saved = []
@@ -1725,7 +1780,6 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
             },
         )
         with (
-            mock.patch.object(photo_backup.os, 'geteuid', return_value=0),
             mock.patch.object(storage, 'inventory_now', return_value={'blockdevices': []}),
             mock.patch.object(photo_backup, 'nas_identity', return_value='0x6001'),
             mock.patch.object(photo_backup.native_runtime, 'deploy', return_value=Path('/rt')),
@@ -1756,18 +1810,21 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         # installed half-way, and does not fail on the photos step's account).
         result, written = self.install()
         self.assertEqual(result['status'], 'needs_setup')
-        self.assertIn('Waiting for the photos (Immich) step', result['reason'])
+        self.assertIn('Waiting for the Immich step', result['reason'])
         self.assertNotIn('nekoserver-photo-backup.service', written)
         archive = Path(self.config['media_mount']) / 'photos/archive'
         archive.mkdir(parents=True)
         _, written = self.install()
         self.assertIn('--source ' + str(archive), written['nekoserver-photo-backup.service'])
 
-    def test_nothing_to_copy_is_not_a_failure(self):
+    def test_without_immich_and_nextcloud_the_weekly_copy_still_runs(self):
+        # The password list and the app settings still go to the USB drive.
         self.config['nextcloud']['enabled'] = False
         result, written = self.install()
-        self.assertEqual(result['status'], 'unavailable')
-        self.assertEqual(written, {})
+        self.assertIsNone(result)
+        service = written['nekoserver-photo-backup.service']
+        self.assertNotIn('--source', service)
+        self.assertNotIn('--cloud', service)
 
     def test_no_photo_schedule_without_immich(self):
         from modules import photo_preservation
@@ -1776,8 +1833,7 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         units.mkdir()
         ctx = mock.Mock(apply=True, config=self.config, log=lambda message: None)
         run = mock.Mock()
-        with mock.patch.object(photo_preservation.os, 'geteuid', return_value=0):
-            photo_preservation.switch_off(ctx, units, run)
+        photo_preservation.switch_off(ctx, units, run)
         run.assert_not_called()  # never installed: nothing to do
         # Installed by an earlier setup, then Immich switched off: stopped and removed.
         for name in ('nekoserver-immich-db-backup', 'nekoserver-photo-preservation'):
@@ -1800,16 +1856,18 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         (units / 'nekoserver-immich-db-backup.timer').write_text('[Unit]\nDescription=mine\n')
         ctx = mock.Mock(apply=True, config=self.config, log=lambda message: None)
         run = mock.Mock()
-        with self.assertRaisesRegex(RuntimeError, 'Unmanaged schedule preserved'):
+        with self.assertRaisesRegex(RuntimeError, 'was not written by NekoServer'):
             photo_preservation.switch_off(ctx, units, run)
         self.assertTrue((units / 'nekoserver-immich-db-backup.timer').exists())
 
     def test_the_runtime_accepts_a_copy_without_photos(self):
         source = (ROOT / 'runtime/src/backup.rs').read_text()
         # --source (the photos) is optional: an empty one is "no photos" (UsbRun::from_args).
-        self.assertIn('let source = inside_media("source", "Archive outside media mount")?;', source)
+        self.assertIn(
+            'let source = inside_media(\n            "source",\n            "The photo backup folder is not on the media drive",\n        )?;',
+            source,
+        )
         self.assertIn('"" => Ok(None),', source)
-        self.assertIn('Nothing to copy: give --source, --cloud or both', source)
 
 
 class ImmichSwitchedOffTests(unittest.TestCase):
@@ -1840,11 +1898,11 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         self.assertNotIn('-v', calls[0])  # volumes (the model cache) kept
         self.assertNotIn('--volumes', calls[0])
         self.assertTrue((self.folder / '.env').exists())
-        self.assertIn('kept on the SSD', self.logs[-1])
+        self.assertIn('stay where they are', self.logs[-1])
 
     def test_photos_switched_off_says_what_every_other_app_says(self):
-        """Sweep J10: with Photos switched off, Immich said to edit the settings file, while
-        every other app said to run setup again and switch its group back on."""
+        """With Photos switched off, Immich says what every other app says (run setup again
+        and switch its group back on), not to edit the settings file."""
         from modules import photos
 
         self.folder.mkdir(parents=True)
@@ -1857,14 +1915,13 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'x')
         self.assertEqual(
             self.logs[-1],
-            'Immich: stopped and its containers removed, as Photos is switched off; its photos, database and '
-            'settings stay on the SSD. To start it again, run  sudo bash install.sh , answer yes to asking the '
-            'questions again and yes to Photos',
+            'Immich is stopped, because Photos is switched off. Its photos, database and settings stay where they are. '
+            "To start it again, run  sudo bash install.sh  and switch Photos on again on setup's first page.",
         )
         # deploy_immich also set to false by hand: yes to Photos alone would not bring it back.
         self.ctx.config['photos'] = {'deploy_immich': False}
         photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'x')
-        self.assertIn('set "deploy_immich": true under "photos"', self.logs[-1])
+        self.assertIn('set "deploy_immich" to true under "photos"', self.logs[-1])
 
     def test_one_still_running_is_reported(self):
         from modules import photos
@@ -1886,7 +1943,7 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         (self.folder / 'compose.yaml').write_text('services: {}\n')
         (self.folder / 'journal.json').write_text('{}')
         run = mock.Mock()
-        with self.assertRaisesRegex(RuntimeError, 'monthly update did not finish'):
+        with self.assertRaisesRegex(RuntimeError, 'app update stopped half way'):
             photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'journal.json')
         run.assert_not_called()
 
@@ -1921,7 +1978,7 @@ class AccountRepairTests(unittest.TestCase):
             mock.patch.object(accounts, 'lock', return_value=mock.MagicMock()),
             mock.patch.object(account_store, 'load', return_value=saved),
             mock.patch.object(
-                account_setup, 'provision', side_effect=lambda cfg, apps, output: provisioned.extend(apps) or []
+                account_setup, 'provision', side_effect=lambda cfg, apps, output, **_: provisioned.extend(apps) or []
             ),
         ):
             self.assertIsNone(accounts.run(ctx))
@@ -1943,8 +2000,8 @@ class ReleaseIdentityTests(unittest.TestCase):
         """Releases are installed into immutable per-version folders (installer/releases/vX,
         /usr/local/lib/nekoserver-*/vX). Two different releases with the same version
         collide there and the upgrade is refused, so every place that names it must agree.
-        (The source folder itself is simply `nekoserver` since 0.38.0: git pull updates it
-        in place, and the version lives in neko_common.VERSION.)"""
+        (The source folder itself is simply `nekoserver`: git pull updates it in place, and
+        the version lives in neko_common.VERSION.)"""
         import re
         from neko_common import VERSION
 
@@ -1961,7 +2018,9 @@ class ReleaseIdentityTests(unittest.TestCase):
         if ci.is_file():  # not shipped inside a release folder copied on its own
             self.assertIn('RELEASE_DIR: nekoserver\n', ci.read_text())
         for doc in project.glob('*.md'):
-            for found in re.findall(r'(?:releases|nekoserver-[a-z]+)/v(\d+\.\d+\.\d+)', doc.read_text()):
+            for found in re.findall(
+                r'(?:releases|nekoserver-[a-z]+)/v(\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?)', doc.read_text()
+            ):
                 self.assertEqual(found, VERSION, doc.name)
 
 
@@ -2002,6 +2061,8 @@ class KeptCopyTests(unittest.TestCase):
             'runtime/src/main.rs',
             'runtime/src/shared.json',
             'recommended-indexers.json',
+            'linux-support.json',
+            'subtitle-languages.json',
         ):
             (self.project / name).write_text(name + ' v1\n')
         self.data.mkdir()
@@ -2028,14 +2089,34 @@ class KeptCopyTests(unittest.TestCase):
         self.assertEqual(
             (aside[0] / 'runtime/bin/nekoserver-runtime').read_text(), 'runtime/bin/nekoserver-runtime v1\n'
         )
-        self.assertTrue(any('set aside at ' + str(aside[0]) in line for line in self.logged), self.logged)
+        self.assertTrue(any('the earlier one is at ' + str(aside[0]) in line for line in self.logged), self.logged)
         self.assertTrue(self.recovery.own_untouched(dest))
+
+    def test_a_task_never_finds_the_kept_copy_half_filled_while_another_build_replaces_it(self):
+        """A timer's task runs this copy's programs (media_locations.py, which reads
+        runtime/src/shared.json): while setup puts another build of the same version in its
+        place, every file stays there at each step (ledger 814: shared.json not found)."""
+        dest = self.preserve()
+        files = sorted(p.relative_to(dest) for p in dest.rglob('*') if p.is_file())
+        self.rebuild('built again')
+        missing, write = [], self.recovery.atomic_write
+
+        def watched(*args, **kwargs):
+            missing.extend(str(rel) for rel in files if not (dest / rel).is_file())
+            return write(*args, **kwargs)
+
+        with mock.patch.object(self.recovery, 'atomic_write', watched):
+            self.preserve()
+        self.assertEqual(missing, [])
+        self.assertEqual((dest / 'runtime/bin/nekoserver-runtime').read_text(), 'built again\n')
+        self.assertFalse(dest.with_name(dest.name + self.recovery.INCOMING).exists())
+        self.assertEqual(len(self.set_aside(dest)), 1)
 
     def test_a_kept_copy_someone_changed_is_never_overwritten(self):
         dest = self.preserve()
         (dest / 'install.sh').write_text('edited by hand\n')
         (self.project / 'install.sh').write_text('install.sh v2\n')
-        with self.assertRaisesRegex(RuntimeError, 'not as NekoServer wrote it'):
+        with self.assertRaisesRegex(RuntimeError, 'was changed after NekoServer saved it'):
             self.preserve()
         self.assertEqual((dest / 'install.sh').read_text(), 'edited by hand\n')
         self.assertEqual([p.name for p in dest.parent.iterdir()], [dest.name])
@@ -2045,9 +2126,9 @@ class KeptCopyTests(unittest.TestCase):
         (self.project / 'runtime/build.json').write_text(build + ' record\n')
 
     def test_the_settings_kept_before_a_reinstall_survive_the_rebuilt_runtime(self):
-        """The reported case: Linux reinstalled, the runtime built again (other bytes), the
-        wizard's new settings from the template. The earlier settings were set aside with
-        the copy, and no config.previous-*.json was kept where RECOVERY.md says."""
+        """Linux reinstalled, the runtime built again (other bytes), the wizard's new
+        settings from the template: the earlier settings are kept as config.previous-*.json
+        where RECOVERY.md says, not set aside with the copy."""
         real, fresh = {'storage': 'the settings from before'}, {'storage': 'made from the template'}
         dest = self.recovery.preserve(self.data, self.project, real, self.logged.append)
         self.rebuild('built on the reinstalled PC')
@@ -2080,6 +2161,30 @@ class KeptCopyTests(unittest.TestCase):
         self.assertNotIn(lonely, removed)
         self.assertTrue((lonely / 'config.json').exists())
 
+    def test_an_old_release_retired_leaves_its_settings_with_the_release_kept(self):
+        import native_runtime
+
+        dest = self.preserve()
+        releases = self.data / 'installer/releases'
+        for version in ('v0.0.1', 'v0.0.2'):
+            (releases / version).mkdir()
+            (releases / version / 'config.json').write_text('{"storage": "the same"}\n')
+        # The oldest settings, from before Linux was reinstalled: only that release has them.
+        (releases / 'v0.0.1/config.previous-20250101-000000.json').write_text('{"storage": "from before"}\n')
+        lib, units = Path(self.tmp.name) / 'lib', Path(self.tmp.name) / 'units'
+        units.mkdir()
+        # A runtime copy's own config.json is no settings file: it is not carried.
+        runtime = lib / native_runtime.SYSTEM_HOMES[0] / 'v0.0.1'
+        runtime.mkdir(parents=True)
+        (runtime / 'config.json').write_text('{"the dashboard": "its own"}\n')
+        removed = native_runtime.retire_old(self.data, self.logged.append, lib=lib, units=units)
+        self.assertIn(releases / 'v0.0.1', removed)
+        self.assertIn(runtime, removed)
+        kept = [p.read_text() for p in dest.glob('config*.json')]
+        self.assertIn('{"storage": "from before"}\n', kept)
+        self.assertIn('{"storage": "the same"}\n', kept)
+        self.assertNotIn('{"the dashboard": "its own"}\n', kept)
+
     def test_a_release_bundle_a_service_still_runs_from_is_not_retired(self):
         import native_runtime
 
@@ -2097,9 +2202,9 @@ class KeptCopyTests(unittest.TestCase):
         self.assertIn(releases / 'v0.2.0', removed)
 
     def test_a_release_that_was_put_back_does_not_push_out_the_one_that_worked(self):
-        """Seen on the rig (0.47.4): an upgrade failed its check and the release before
-        was put back. The failed release's bundle counted as one of the two newest, so the
-        last release that worked before this one was removed and the failed one stayed."""
+        """When an upgrade fails its check and the release before is put back, the failed
+        release does not count as one of the two newest: the last release that worked
+        before this one is kept and the failed one goes."""
         import native_runtime
 
         releases = self.data / 'installer/releases'
@@ -2110,7 +2215,9 @@ class KeptCopyTests(unittest.TestCase):
         lib.mkdir()
         units.mkdir()
         journal = Path(self.tmp.name) / 'upgrade.json'
-        journal.write_text(json.dumps({'phase': 'installing', 'from': '0.3.0', 'previous': str(releases / 'v0.3.0')}))
+        journal.write_text(
+            json.dumps({'phase': 'installing', 'from': '0.3.0', 'to': 'v0.9.1', 'previous': str(releases / 'v0.3.0')})
+        )
 
         def retired(version):
             with mock.patch.object(native_runtime, 'VERSION', version):
@@ -2120,12 +2227,15 @@ class KeptCopyTests(unittest.TestCase):
         # The setup of 0.9.1, during its upgrade: 0.3.0 and the one before it stay (0.9.0
         # was put back earlier).
         self.assertEqual(retired('0.9.1'), (['v0.1.0', 'v0.9.0'], ['v0.2.0', 'v0.3.0', 'v0.9.1']))
-        # It failed its check: the setup of 0.3.0 again, which removes what 0.9.1 left.
+        # It failed its check: the setup of 0.3.0 again keeps 0.9.1 while the record is
+        # there (a way back resumed after a power cut runs 0.9.1's upgrade.py); the next
+        # setup removes it.
+        self.assertEqual(retired('0.3.0'), ([], ['v0.2.0', 'v0.3.0', 'v0.9.1']))
+        journal.unlink()
         self.assertEqual(retired('0.3.0'), (['v0.9.1'], ['v0.2.0', 'v0.3.0']))
         # Settings only the release put back has are kept with it.
         (releases / 'v0.9.1').mkdir()
         (releases / 'v0.9.1/config.json').write_text('{"storage": "written by the release put back"}\n')
-        journal.unlink()
         self.assertEqual(retired('0.3.0'), ([], ['v0.2.0', 'v0.3.0', 'v0.9.1']))
 
     def test_the_release_an_upgrade_would_put_back_is_never_retired(self):
@@ -2178,8 +2288,8 @@ class KeptCopyTests(unittest.TestCase):
 
 class HelpTextTests(unittest.TestCase):
     def test_the_help_names_the_command_people_run(self):
-        """Seen on the rig: `bash install.sh --help` began "usage: installer.py" (a file
-        nobody runs) and called itself a "safe phase-one installer framework"."""
+        """`bash install.sh --help` names install.sh, not "installer.py" (a file nobody
+        runs), and describes itself in plain words."""
         import contextlib
         import io
 
@@ -2195,9 +2305,9 @@ class HelpTextTests(unittest.TestCase):
 
 
 class StoppedStepMessageTests(unittest.TestCase):
-    """Seen on a fresh Debian VM: setup's last screen said "Drives: Drive confirmation
-    failed" (or "Selection aborted", or Tailscale's "reapply interactively") under a line
-    promising that each item says how to fix it."""
+    """Setup's last screen promises that each item says how to fix it, so no item may be
+    a bare "Drives: Drive confirmation failed" (or "Selection aborted", or Tailscale's
+    "reapply interactively")."""
 
     def test_a_drive_question_left_unanswered_says_what_to_do(self):
         import drive_table
@@ -2216,8 +2326,8 @@ class StoppedStepMessageTests(unittest.TestCase):
 
 class NoUsbDriveMessageTests(unittest.TestCase):
     def test_a_skipped_usb_drive_says_what_to_do(self):
-        """Seen on a fresh Debian VM with the USB drive skipped: setup's last screen said
-        "rerun photo_backup interactively to confirm its UUID"."""
+        """With the USB drive skipped, setup's last screen says what to do, not "rerun
+        photo_backup interactively to confirm its UUID"."""
         source = (Path(__file__).resolve().parents[1] / 'modules/photo_backup.py').read_text()
         self.assertNotIn('rerun photo_backup interactively', source)
         self.assertIn('No USB backup drive is chosen yet', source)

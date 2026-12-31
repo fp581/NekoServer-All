@@ -17,20 +17,19 @@ Cleanup: take the post-install snapshot; later stages restore it
 
 Finishing screen (`finishing_screen`, wizard.py:430; `headline`, wizard.py:337):
 
-- `NekoServer is ready!` on the first ruled line, then `Done: 34 of 34 steps.` (the count
-  is the installer's plan for the VM with a desktop and the SSD, the HDD and the USB drive,
+- `Setup complete` on the first ruled line, then `Done: 34 of 34 steps.` (the count
+  is the installer's plan for the VM with a desktop and the apps drive, the media drive and the USB drive,
   in 1.0.0; 33 of 34 while the phone step waits).
-- The `NEXT_DONE` lines (wizard.py): `Installation complete. Scheduled backups and updates
-  are enabled: the nightly backups, the weekly` and `app updates and the monthly backup check run
-  on their own; the dashboard shows how they are doing.`
-- `Dashboard:          http://127.0.0.1:8787  (on this PC)` and `Dashboard PIN:      set`
+- The `NEXT_DONE` lines (wizard.py): `Setup complete. The nightly backups, the weekly app
+  updates and the monthly backup check` and `are scheduled. The dashboard shows how they are doing.`
+- `Dashboard:          http://127.0.0.1:8787  (on this server)` and `Dashboard PIN:      set`
   (`show_dashboard`, wizard.py:351; the port is `dashboard.port` in config.json).
 - `Your apps:` with the home address and the Tailscale links (`show_addresses`, wizard.py:371).
 
 First checkup (first_checkup.py:16 `JOBS`, run in that order): `App health check ...`
-`done`, then `App settings and databases`, `System and user settings`, `Photos and the
-Immich database, to the HDD`, `Photos and files, to the USB drive`, each `done` (the
-music backup is off by default); then `Checkup: N checks passed.` and no `Needs a look`.
+`done`, then `Nightly app backup (the apps pause for a few minutes)`, `Server settings backup`,
+`Immich database backup`, `Weekly USB copy`, each `done` (the
+music backup is off by default); then `Checkup: N checks passed.` and no `Needs attention:` line.
 
 Units and times (template `backup_times` 04:15 / Sun 03:00 / 02:30; `job_times`,
 neko_common.py:1398; `NIGHTLY_OFFSETS`, neko_common.py:1335; `DATABASE_BEFORE_USB` 45):
@@ -51,7 +50,7 @@ Reports (`execute_keeping`, runtime/src/backup.rs:2726, writes `reports/jobs/<na
 `reports/acceptance/latest.json` (acceptance.py:1278) with every automatic check `pass`;
 `reports/integrity.json` present after the weekly copy (runtime/src/backup.rs:849).
 
-Dashboard: each backup card reads `Passed` (`LABELS`, dashboard/app.js:208); no card
+Dashboard: each backup card reads `Completed` (`LABELS`, dashboard/app.js:208); no card
 reads `Overdue`, `Incomplete` or `Not checked yet`; the checklist lists the restore tests
 still to witness (tests/test_restore_tried.py).
 

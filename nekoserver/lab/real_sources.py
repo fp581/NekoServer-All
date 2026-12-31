@@ -28,8 +28,11 @@ definitions in it (custom_indexers.install, as the media step puts them there). 
      and every recommended source that needs no login must be there.
 
 Each part prints PASS or FAIL with what it saw; how every recommended source answered
-a test is printed too (a site may refuse GitHub's computers: that is said, and only
-Torrentio is required to answer). Exit 1 when a part failed."""
+a test is printed too (a site may refuse GitHub's computers: that is said). The parts
+that need Torrentio itself to answer ask it directly first: when it does not answer from
+this machine they say NOT JUDGED and do not count. So does streaming when Jellyfin could
+not get P2P Stream and the plugin's list on GitHub does not answer from here either; once
+the list answers, setup's step is run once more, and counts. Exit 1 when a part failed."""
 
 import importlib.util
 import json
@@ -47,7 +50,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import media_libraries  # noqa: E402
 import p2p_stream  # noqa: E402
+from jellyfin_requests import PluginNotInstalled  # noqa: E402
 from real_apps import Failed, check, jellyfin_first_run, section, wait_for  # noqa: E402
+from real_setup import silent, torrentio_silent  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('media_connect', HERE / 'media-connect.py')
@@ -131,34 +136,78 @@ def torznab(key, indexer_id, **query):
     return found
 
 
+def torrentio_asked(key, torrentio, **query):
+    """Torrentio's answer through Prowlarr, or None when Torrentio keeps saying "too many
+    requests" (GitHub's machines share an address that Torrentio limits): asked again
+    after a wait, a few times; that is the outside service's answer, not NekoServer's."""
+    for wait in (60, 120, 240, 0):
+        try:
+            return torznab(key, torrentio['id'], **query)
+        except urllib.error.HTTPError as error:
+            if error.code != 429:
+                raise
+        if wait:
+            print(f'   Torrentio said too many requests; asking again in {wait} seconds', flush=True)
+            time.sleep(wait)
+    print('NOT JUDGED: Torrentio keeps saying too many requests to this machine', flush=True)
+    return None
+
+
 def torrentio_test(key, have):
     section('Torrentio through Prowlarr, asked as P2P Stream asks')
     torrentio = have.get('torrentio')
     check(torrentio is not None, 'Torrentio was added by the sources step')
-    films = torznab(key, torrentio['id'], t='movie', imdbid=FILM[2:])
+    if torrentio_silent():
+        return
+    films = torrentio_asked(key, torrentio, t='movie', imdbid=FILM[2:])
+    if films is None:
+        return
     print('   e.g.', [f['title'] for f in films[:3]])
     check(
         any(f['magnet'] or f['hash'] for f in films), f'a film by IMDb ID ({FILM}): releases with magnets', len(films)
     )
     show, season, episode = EPISODE
-    episodes = torznab(key, torrentio['id'], t='tvsearch', imdbid=show[2:], season=season, ep=episode)
+    episodes = torrentio_asked(key, torrentio, t='tvsearch', imdbid=show[2:], season=season, ep=episode)
+    if episodes is None:
+        return
     print('   e.g.', [f['title'] for f in episodes[:3]])
     check(any(f['magnet'] or f['hash'] for f in episodes), 'an episode by IMDb ID, season and number, no category')
+
+
+def streaming_set_up(jellyfin, root):
+    """The rows of setup's own step; None when it is not judged (the plugin's list on
+    GitHub does not answer from this machine)."""
+
+    def connect():
+        return p2p_stream.connect(jellyfin, root, True, ask=lambda prompt: '', log=print)
+
+    try:
+        return connect()
+    except PluginNotInstalled as exc:
+        print('   setup said:', exc)
+    if silent("P2P Stream's plugin list on GitHub", p2p_stream.REPOSITORY):
+        return None
+    return connect()
 
 
 def streaming_test(root):
     section('P2P Stream in Jellyfin: installed by setup\'s step, a public-domain film played')
     jellyfin, _user = jellyfin_first_run()
-    rows = p2p_stream.connect(jellyfin, root, True, ask=lambda prompt: '', log=print)
+    rows = streaming_set_up(jellyfin, root)
+    if rows is None:
+        return
     print('   setup said:', rows)
     settings = jellyfin.call(p2p_stream.settings_endpoint())
     names = [i['Name'] for i in settings.get('Indexers', [])]
+    # The name P2P Stream gives Prowlarr's source (p2p_stream.INDEXER_NAME).
     check('Prowlarr: Torrentio' in names, 'P2P Stream has Prowlarr\'s sources, Torrentio among them', names)
     check(settings.get('DownloadPath') == p2p_stream.CACHE, 'its cache is the streaming folder on the films\' drive')
     libraries = [f['Name'] for f in media_libraries.folders(jellyfin)]
     check({'Streaming films', 'Streaming shows'} <= set(libraries), 'its two libraries are made', libraries)
     token = settings.get('StreamToken')
     check(bool(token), 'it has a stream token')
+    if torrentio_silent():
+        return  # the film's stream comes from Torrentio
     url = f'{JELLYFIN}/P2PStream/play/{token}/imdb/{FILM}'
     request = urllib.request.Request(url, headers={'Range': 'bytes=0-1048575'})
     started = time.monotonic()
@@ -191,9 +240,8 @@ def prowlarr_call(key, path, method='GET', payload=None, seconds=180):
 
 def turned_away(key, entry):
     """Why Prowlarr's test of the source fails without Byparr's tag, or None when it
-    passes. prowlarr_call raises Failed for a refusal (never HTTPError, which this waited
-    for), so a site Cloudflare did turn away stopped the whole check instead of being
-    counted (CI, 2026-11-30: "Unable to access apibay.org, blocked by CloudFlare")."""
+    passes. prowlarr_call raises Failed for a refusal (never HTTPError), which is caught
+    here so a site Cloudflare turns away is counted instead of stopping the whole check."""
     try:
         prowlarr_call(key, '/api/v1/indexer/test', 'POST', {**entry, 'tags': []})
         return None
@@ -204,8 +252,9 @@ def turned_away(key, entry):
 def upgrade_test(root, key):
     section('An upgrade from 1.1.0: sites added by hand, no Byparr; then the update\'s step')
     # Prowlarr as 1.1.0 left it: what the sources step made is taken out, with Byparr's
-    # proxy and setup's records (an unused tag is left: 1.1.0 made none, and setup reuses it), and three sites are added by hand (saved as
-    # Prowlarr's own Add Indexer does when its test fails: forceSave).
+    # proxy and setup's records (an unused tag is left: 1.1.0 made none, and setup reuses
+    # it), and three sites are added by hand (saved as Prowlarr's own Add Indexer does
+    # when its test fails: forceSave).
     for row in json.loads(prowlarr_get(key, '/api/v1/indexer')):
         prowlarr_call(key, f'/api/v1/indexer/{row["id"]}', 'DELETE')
     for row in json.loads(prowlarr_get(key, '/api/v1/indexerproxy')):
@@ -214,7 +263,10 @@ def upgrade_test(root, key):
         root.joinpath(*record).unlink(missing_ok=True)
     schemas = {str(s.get('name')): s for s in json.loads(prowlarr_get(key, '/api/v1/indexer/schema'))}
     profiles = connect.listed('prowlarr', key, '/appprofile')
-    by_hand = ['1337x', 'EZTV', 'The Pirate Bay']
+    # Only those in Prowlarr's list today: it is read from Prowlarr's site, and a source can
+    # leave it (EZTV was gone on 2026-12-27).
+    by_hand = [name for name in ('1337x', 'EZTV', 'The Pirate Bay') if name in schemas]
+    check(by_hand, "a site to add by hand is in Prowlarr's list")
     for name in by_hand:
         entry = connect.prepared(schemas[name], profiles)
         entry['tags'] = []
@@ -242,15 +294,15 @@ def upgrade_test(root, key):
     refusals = {name: turned_away(key, configured[name]) for name in by_hand}
     # Only Cloudflare's refusal is Byparr's to answer, by the step's own rule. A site that is
     # down or unreachable from here ("Unable to connect to indexer", The Pirate Bay's
-    # apibay.org from GitHub's runner on 2026-11-30) is left as it is, and only said.
+    # apibay.org from GitHub's runner, say) is left as it is, and only said.
     blocked = [name for name, why in refusals.items() if why and connect.blocked_by_cloudflare(why)]
     down = [name for name, why in refusals.items() if why and name not in blocked]
     print('   turned away by Cloudflare without Byparr here:', blocked or 'none')
     print('   not reachable from here for another reason (not checked):', down or 'none')
     untagged = [name for name in blocked if tag not in configured[name].get('tags', [])]
     if untagged:
-        # Some sites challenge only now and then: The Pirate Bay answered the step's test,
-        # then Cloudflare turned the check's away a minute later (CI, 2026-11-30). The
+        # Some sites challenge only now and then: one can answer the step's test, then have
+        # Cloudflare turn the check's away a minute later. The
         # step looks again at a source Prowlarr marks as failing, on the next update night
         # (unblock_existing); its look at one source is done here once.
         print('   Cloudflare turned these away only after the step looked; the next run looks again:', untagged)

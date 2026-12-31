@@ -1,12 +1,14 @@
-"""0.50.0, item 7: a step that did not finish shows the fix setup knows for its reason
+"""A step that did not finish shows the fix setup knows for its reason
 (known_fixes.py) and can be tried again: at once, while it is the step under way, and
 from the list at the end of the run. The dashboard gets the fix and the command; it
 never runs setup."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -55,9 +57,16 @@ REASONS = {
     'drive_missing': (
         'The drive chosen as the HDD (movies, shows, Nextcloud files and backups) (UUID 5fa5-0000) is not connected, '
         'or is not formatted ext4, xfs or btrfs. Connect it and run setup again.',
-        'Drive UUID 1a2b-3c4d not found; connect the disk and use lsblk -f',
+        'The drive with ID 1a2b-3c4d is not connected. Plug it in (lsblk -f lists the drives this PC sees)',
         'Drive check failed: /mnt/nekoserver-media should be the HDD (UUID 5fa5-0000, ext4); nothing is mounted there',
+        'Drive check failed: the media drive (UUID 5fa5-0000, ext4) is not connected. Linux shows no drive at /mnt/nekoserver-media',
         'External drive missing',
+        'The USB backup drive you chose at setup is not connected. Connect it.',
+    ),
+    'app_silent': (
+        'Immich did not answer on this PC (http://127.0.0.1:2283: [Errno 104] Connection reset by peer); see its own '
+        'step above, then run setup again',
+        'Music did not answer on this PC (timed out); see the music step above, then run setup again',
     ),
     'download_timeout': (
         'docker compose pull did not finish within 1800 seconds',
@@ -66,6 +75,10 @@ REASONS = {
         'Error response from daemon: context deadline exceeded',
         'curl: (28) Operation timed out after 300001 milliseconds with 0 out of 0 bytes received',
         'error pulling image configuration: read tcp 10.0.2.15:41234->104.16.1.1:443: read: connection reset by peer',
+    ),
+    'server_slow': (
+        'systemctl enable --now nekoserver-dashboard.service did not finish within 60 seconds',
+        'its file scan did not finish within 30 minutes',
     ),
     'tailscale_certificate': (
         'Tailscale has not got the HTTPS certificate for neko.tail1234.ts.net yet, so the app addresses on the phone '
@@ -95,6 +108,11 @@ class FixTableTests(unittest.TestCase):
                 # A fix never has the person force something that could lose data.
                 for never in ('rm -rf', 'mkfs', '--force', 'kill -9', 'dd if='):
                     self.assertNotIn(never, said)
+                # The dashboard, with no Retry button, leaves that step out by its number.
+                # (A last step that says more than that stays, and has no number.)
+                shown = known_fixes.fix_for(None, fix['id'])
+                last = len(fix['steps']) - 1 if fix['steps'][-1] is known_fixes.RETRY else None
+                self.assertEqual(shown['retry_step'], last)
                 for pattern in fix['matches']:
                     self.assertTrue(isinstance(pattern, str) and len(pattern) >= 6, pattern)
 
@@ -103,7 +121,7 @@ class FixTableTests(unittest.TestCase):
             '',
             None,
             'Jellyfin was not ready after 5 minutes (Container not healthy)',
-            'Stopped at a question (end of input); run setup again in a terminal',
+            'Setup stopped at a question that got no answer (end of input, such as Ctrl+D). Run setup again in a terminal.',
             'Filesystem type mismatch for media_hdd',
             'Waits for Docker to finish first',
         ):
@@ -143,7 +161,7 @@ class RetryQuestionTests(unittest.TestCase):
     def test_the_step_that_just_failed_says_why_the_fix_and_asks(self):
         answer, said, pages = self.asked([self.row()], ['maybe', 'YES'], leave='no')
         self.assertEqual(answer, 'yes')
-        self.assertEqual(said[0], 'Docker did not finish: Docker is not running')
+        self.assertEqual(said[0], "Couldn't finish Docker: Docker is not running")
         self.assertEqual(said[1], '  What usually fixes it: Docker, which runs the apps, is not running.')
         self.assertIn('Retry this step now? [yes/no]: ', said)
         self.assertIn('Type yes or no.', said)
@@ -158,10 +176,10 @@ class RetryQuestionTests(unittest.TestCase):
         rows = [self.row('1'), self.row('2', 'something NekoServer has no fix for')]
         answer, said, _ = self.asked(rows, ['7', '2'])
         self.assertEqual(answer, '2')
-        self.assertEqual(said[0], '  1) Docker did not finish: Docker is not running')
-        self.assertIn('  2) Docker did not finish: something NekoServer has no fix for', said)
-        self.assertIn('Retry one now? Type its number (Enter alone: finish): ', said)
-        self.assertIn('Type one of the numbers above, or press Enter alone to finish.', said)
+        self.assertEqual(said[0], "  1) Couldn't finish Docker: Docker is not running")
+        self.assertIn("  2) Couldn't finish Docker: something NekoServer has no fix for", said)
+        self.assertIn('Retry one now? Type its number (Enter alone: finish setup): ', said)
+        self.assertIn('Type one of the numbers above, or press Enter alone to finish setup.', said)
         self.assertEqual(self.asked(rows, [''])[0], '')  # Enter alone: finish
 
     def test_ctrl_d_or_three_wrong_answers_leave_it(self):
@@ -202,8 +220,18 @@ class RetryNowTests(unittest.TestCase):
         yes.reset_mock()
         self.assertFalse(installer.retry_now('docker', 'x', installer.MOST_RETRIES, said.append, True, yes))
         yes.assert_not_called()
-        self.assertIn('tried again 3 times and it still does not finish', said[-1])
-        self.assertIn('run  sudo bash install.sh  again later', said[-1])
+        self.assertIn("retried 3 times and it still doesn't finish", said[-1])
+        self.assertIn('run  sudo bash install.sh  later', said[-1])
+
+    def test_a_retry_question_left_unanswered_is_taken_as_no_after_the_hour(self):
+        # Setup's lock holds up upgrades, Add apps and drive returns while the question waits.
+        def left_open(rows, leave):
+            return guided_setup.retry_chosen(rows, True, leave, lambda _: (time.sleep(5), 'yes')[1], print)
+
+        started = time.monotonic()
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
+            self.assertFalse(installer.retry_now('docker', 'x', 0, print, True, left_open))
+        self.assertLess(time.monotonic() - started, 2.5)
 
     def run_plan(self, steps, answers, tmp):
         """A run of the installer over these steps, the retry question answered in turn."""
@@ -242,6 +270,14 @@ class RetryNowTests(unittest.TestCase):
         self.assertEqual(
             {name: record['status'] for name, record in states.items()}, {'recovery': 'success', 'media': 'success'}
         )
+
+    def test_a_run_stopped_part_way_tells_the_dashboard(self):
+        steps = {'system': Step(), 'recovery': Step(), 'samba': Step()}
+        steps['recovery'].run = mock.Mock(side_effect=KeyboardInterrupt)
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(installer, 'note_unfinished') as noted, self.assertRaises(KeyboardInterrupt):
+                self.run_plan(steps, [], tmp)
+        self.assertEqual(noted.call_args.args[1]['recovery']['status'], 'failed')
 
     def test_a_retry_that_fails_again_is_asked_again_up_to_three_times(self):
         steps = {'recovery': Step(fails=9), 'media': Step(needs=['recovery'])}
@@ -311,9 +347,10 @@ class RetryAtTheEndTests(unittest.TestCase):
         self.assertEqual(ran, {'system': 0, 'recovery': 1, 'media': 1, 'samba': 0})
         self.assertTrue(all(record['status'] == 'success' for record in states.values()), states)
 
-    def end(self, runs, answers, most=3):
+    def end(self, runs, answers, most=3, refused=None):
         """wizard.retry_unfinished with the state files `runs` gives in turn (the first is
-        the run's own); returns (exit code, the steps retried, what was said)."""
+        the run's own), or each retry `refused`; returns (exit code, the steps retried,
+        what was said)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         setup_progress.enable()
@@ -330,10 +367,12 @@ class RetryAtTheEndTests(unittest.TestCase):
         def execute(args):
             retried.append(args.retry_step)
             self.assertIsNone(args.profile)
+            if refused:
+                raise refused
             state.write_text(json.dumps(left.pop(0)))
             return 5
 
-        args = argparse.Namespace(profile='full', config=str(config), apply=True)
+        args = argparse.Namespace(profile='full', config=str(config), apply=True, state_dir=str(state.parent))
         with mock.patch.object(wizard, 'state_file', return_value=state):
             code = wizard.retry_unfinished(
                 execute,
@@ -366,18 +405,60 @@ class RetryAtTheEndTests(unittest.TestCase):
         self.assertEqual([row['answer'] for row in rows], ['1', '2'])
         self.assertEqual(rows[0]['fix']['id'], 'docker_down')
         self.assertIsNone(rows[1]['fix'])
-        self.assertEqual(said[0], '\nThese steps are not finished. Each can be tried now:')
+        self.assertEqual(said[0], '\nThese steps did not finish. You can try each one again now:')
+
+    def test_a_refused_retry_is_said_and_the_list_comes_again(self):
+        busy = RuntimeError('An app update is running right now')
+        code, retried, said = self.end([self.FAILED], ['1', ''], refused=busy)
+        self.assertEqual((code, retried), (5, ['docker']))
+        self.assertIn("\nDocker: Setup didn't retry it: An app update is running right now", said)
+        self.assertEqual([row['title'] for row in said[-1]], ['Docker', 'Tailscale'])
+        card = setup_progress.last('step')
+        self.assertEqual((card['name'], card['status']), ('docker', 'failed'))
+
+    def test_refused_retries_are_not_counted_as_tries(self):
+        # Nothing ran, so the step is not "tried 3 times", stays in the list, and a step
+        # that waits for the person keeps its own status on the window's card.
+        busy = RuntimeError('An app update is running right now')
+        _, retried, said = self.end([self.FAILED], ['2', '2', '2', ''], refused=busy)
+        self.assertEqual(retried, ['tailscale'] * 3)
+        self.assertNotIn('tried 3 times', '\n'.join(s for s in said if isinstance(s, str)))
+        self.assertEqual([row['title'] for row in said[-1]], ['Docker', 'Tailscale'])
+        card = setup_progress.last('step')
+        self.assertEqual((card['name'], card['status']), ('tailscale', 'needs_setup'))
 
     def test_enter_alone_finishes_and_the_code_stays(self):
         code, retried, _ = self.end([self.FAILED], [''])
         self.assertEqual((code, retried), (5, []))
+
+    def test_a_list_left_unanswered_lets_setup_go_after_the_limit(self):
+        # Setup's lock holds up upgrades, Add apps and drive returns while the list waits.
+        def left_open():
+            yield guided_setup.retry_chosen([{'answer': '1'}], False, '', lambda q: (time.sleep(3), '1')[1], print)
+
+        started = time.monotonic()
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
+            code, retried, said = self.end([self.FAILED], left_open())
+        self.assertEqual((code, retried), (5, []))
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertIn('No answer for an hour', said[-1])
+
+    def test_after_the_list_went_unanswered_the_window_is_not_kept_open_another_hour(self):
+        def left_open():
+            yield guided_setup.retry_chosen([{'answer': '1'}], False, '', lambda q: (time.sleep(3), '1')[1], print)
+
+        stayed = []
+        with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
+            self.end([self.FAILED], left_open())
+            self.assertIsNone(wizard.keep_window_open(stayed.append, mock.Mock(isatty=lambda: True), {'docker'}))
+        self.assertEqual(stayed, [])
 
     def test_a_step_is_retried_three_times_at_most_then_left_for_later(self):
         code, retried, said = self.end([self.FAILED] * 4, ['1', '1', '1', ''])
         self.assertEqual(retried, ['docker', 'docker', 'docker'])
         self.assertEqual(code, 5)
         self.assertIn(
-            'Docker was tried 3 times and still does not finish', '\n'.join(s for s in said if isinstance(s, str))
+            "Docker was retried 3 times and still doesn't finish", '\n'.join(s for s in said if isinstance(s, str))
         )
         # Docker is no longer offered; Tailscale still is.
         self.assertEqual([row['title'] for row in said[-1]], ['Tailscale'])
@@ -393,6 +474,8 @@ class DashboardNoteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             states = {
                 'docker': {'status': 'failed', 'reason': 'Docker is not running'},
+                # Left by a newer release whose upgrade was put back: this release has no such step.
+                'step_of_a_newer_release': {'status': 'failed', 'reason': 'It failed'},
                 'tailscale': {'status': 'needs_setup', 'reason': 'Sign in'},  # yours to do: not a failure
                 'media': {'status': 'blocked', 'waiting_for': ['docker']},
                 'system': {'status': 'success'},
@@ -416,7 +499,7 @@ class DashboardNoteTests(unittest.TestCase):
 
     def test_the_dashboard_never_runs_setup(self):
         collect = (ROOT / 'runtime/src/collect.rs').read_text()
-        self.assertIn('Setup is never started from this page', collect)
+        self.assertIn("The dashboard can't start setup for you", collect)
         control = (ROOT / 'runtime/src/serve.rs').read_text() + (ROOT / 'dashboard/app.js').read_text()
         self.assertNotIn('install.sh --module', control)
         self.assertNotIn('retry_step', control)

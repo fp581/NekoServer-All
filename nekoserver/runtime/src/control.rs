@@ -8,14 +8,18 @@
 //! `control --restore` gives every fan back to the motherboard (systemd runs it whenever
 //! the service ends, crash included); `control --set-pin` reads a new PIN from stdin.
 //!
-//! Three separate locks: fans, lighting and the PIN gate. Talking to OpenRGB (which can
-//! be slow, or hang until its timeout) only ever holds the lighting lock, so it can never
-//! delay a fan step or the emergency full-speed response.
+//! Four separate locks: fans, lighting, the PIN gate, and the other programs that control a
+//! Mac's fans. Talking to OpenRGB (which can be slow, or hang until its timeout) only ever
+//! holds the lighting lock, and talking to systemd about those programs only theirs, so
+//! neither can ever delay a fan step or the emergency full-speed response.
 use crate::{
     apps, assist,
     common::{self, Error, Result},
+    fan_programs::{FanPrograms, Refused},
     fans::{self, Controller, Setting},
-    media_folders, openrgb, storage, Args,
+    mac_fan, media_folders, openrgb, storage,
+    words::{counted, filled, listed, sentences, Forms, How, Technical},
+    Args,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -54,7 +58,10 @@ extern "C" fn on_stop(_: libc::c_int) {
 }
 
 /// Short coded answers, shown by the page like the server's other errors.
-fn refuse(code: &str, message: &str) -> Value {
+/// The longest request line the control service reads.
+pub(crate) const REQUEST_LINE: u64 = 128 * 1024;
+/// A refusal the page shows like the server's other errors: `code` and its sentence.
+pub(crate) fn refuse(code: &str, message: &str) -> Value {
     json!({"ok": false, "error": code, "message": message})
 }
 /// A refusal with the code's own standard sentence.
@@ -63,7 +70,9 @@ fn coded(code: &str) -> Value {
 }
 
 /* ---------- PIN ---------- */
-pub(crate) fn random_hex(bytes: usize) -> Result<String> {
+/// `bytes` random bytes from the kernel, as lowercase hex. The system's own error is
+/// returned as it is, so a caller that words it itself (Ask Neko) keeps its sentence.
+pub(crate) fn random_hex(bytes: usize) -> std::io::Result<String> {
     let mut buf = vec![0u8; bytes];
     fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
     use std::fmt::Write as _;
@@ -87,7 +96,7 @@ fn pin_hash(salt: &str, pin: &str, rounds: u32) -> String {
 pub fn valid_pin(pin: &str) -> bool {
     (4..=8).contains(&pin.len()) && pin.bytes().all(|b| b.is_ascii_digit())
 }
-/// A new PIN has at least 6 digits (one chosen before 0.28.7 with 4 or 5 still works).
+/// A new PIN has at least 6 digits (an existing PIN of 4 or 5 digits still works).
 pub fn valid_new_pin(pin: &str) -> bool {
     valid_pin(pin) && pin.len() >= 6
 }
@@ -156,10 +165,12 @@ impl Strikes {
     }
 }
 
-/// Wrong PINs that all other devices together may still type. Each device has its own
+/// Wrong PINs that many sources together may still type. Each device has its own
 /// lockout, so one phone typing wrong PINs never locks out another (or the server). This
-/// shared allowance stops many devices from guessing side by side: it refills slowly
-/// (one try every two hours), and when it is used up, only the server itself can unlock.
+/// shared allowance stops many sources from guessing side by side: it refills slowly
+/// (one try every two hours). All other devices share one, and the server itself (its
+/// accounts and programs, whatever the web server names them) shares another, so each
+/// side can still unlock when the other has used up its own.
 struct Allowance {
     left: f64,
     refilled: Instant,
@@ -203,25 +214,38 @@ impl Allowance {
 fn wait_words(wait: Duration) -> String {
     let minutes = wait.as_secs().div_ceil(60).max(1);
     match minutes {
-        m if m < 120 => common::plural(m, "minute", "minutes"),
-        m => format!("about {} hours", m.div_ceil(60)),
+        m if m < 120 => counted(m, &common::MINUTES, &[]),
+        m => counted(
+            m.div_ceil(60),
+            &Forms::new("about {count} hour", "about {count} hours"),
+            &[],
+        ),
     }
 }
-/// A refusal that asks the device to wait, with how long (also as wait_seconds).
-fn refuse_waiting(code: &str, message: &str, wait: Duration) -> Value {
+/// A refusal that asks the device to wait, with how long (also as wait_seconds) and whose
+/// wrong PINs it waits for ("lockout": LOCKOUT_DEVICE, LOCKOUT_SHARED or LOCKOUT_SERVER),
+/// so the page can say the time where it belongs, whatever the words.
+fn refuse_waiting(code: &str, message: &str, wait: Duration, lockout: &str) -> Value {
     let mut answer = refuse(code, message);
     answer["wait_seconds"] = json!(wait.as_secs().max(1));
+    answer["lockout"] = json!(lockout);
     answer
 }
+/// Whose wrong PINs a refusal waits for: this device's own, the devices' together, or the
+/// server's own. A format the page reads, never reworded.
+const LOCKOUT_DEVICE: &str = "device";
+const LOCKOUT_SHARED: &str = "shared";
+const LOCKOUT_SERVER: &str = "server";
 /// This device is locked out: for how long.
 fn locked_out(wait: Duration) -> Value {
     refuse_waiting(
         "E45",
-        &format!(
-            "Too many wrong PINs: this device can try again in {}",
-            wait_words(wait)
+        &filled(
+            "Too many PIN attempts. You can try again on this device in {wait}",
+            &[("wait", &wait_words(wait))],
         ),
         wait,
+        LOCKOUT_DEVICE,
     )
 }
 /// A wrong PIN: the tries still left, or (the last one) the lockout it starts.
@@ -229,18 +253,23 @@ fn wrong_pin(left: usize, wait: Option<Duration>) -> Value {
     match wait {
         Some(wait) => refuse_waiting(
             "E44",
-            &format!(
-                "Wrong PIN. That was too many: this device can try again in {}",
-                wait_words(wait)
+            &filled(
+                "Incorrect PIN. That was the last attempt, so you can try again on this device in {wait}",
+                &[("wait", &wait_words(wait))],
             ),
             wait,
+            LOCKOUT_DEVICE,
         ),
         None => {
             let mut answer = refuse(
                 "E44",
-                &format!(
-                    "Wrong PIN. {left} {} left on this device",
-                    if left == 1 { "try" } else { "tries" }
+                &counted(
+                    left,
+                    &Forms::new(
+                        "Incorrect PIN. You have {count} attempt left on this device",
+                        "Incorrect PIN. You have {count} attempts left on this device",
+                    ),
+                    &[],
                 ),
             );
             answer["tries_left"] = json!(left);
@@ -256,18 +285,19 @@ pub struct Gate {
     tokens: BTreeMap<String, Instant>,
     strikes: BTreeMap<String, Strikes>,
     shared: Allowance,
+    on_server: Allowance,
     /// Where the unlocks are kept across a restart of this service (kept_in), and the
     /// ones read from there: each unlock's fingerprint and when it was made.
     kept: Option<PathBuf>,
     carried: BTreeMap<String, u64>,
 }
-/// The file the unlocks are kept in while the computer runs (/run: gone at a restart of
-/// the computer, as before). A job of the Drives page runs setup again, which starts this
-/// service again: the page then asked for the PIN a second time, in the middle of
-/// adding a drive, though it had said "Unlocked on this device until you close it or 12
-/// hours pass" (1.1.0, seen on a real server). Never an unlock itself: its SHA-256, which
-/// unlocks nothing, with the time it was made; and the PIN record's own, so that a PIN
-/// chosen again ends every unlock made with the old one.
+/// The file the unlocks are kept in while the computer runs (/run: gone when the computer
+/// restarts). A Drives job runs setup again, which restarts this service; without this
+/// file the page would ask for the PIN again in the middle of adding a drive, though it
+/// promised "Unlocked on this device until you close it or 12 hours pass". It never holds
+/// an unlock itself: only its SHA-256, which unlocks nothing, with the time it was made;
+/// and the PIN record's own, so that choosing a new PIN ends every unlock made with the
+/// old one.
 pub const UNLOCKS: &str = "/run/nekoserver-control/unlocks.json";
 fn fingerprint(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
@@ -284,8 +314,8 @@ fn seconds_now() -> u64 {
 fn source_of(request: &Value) -> String {
     if request["local"] == true {
         // Each account on the server itself counts on its own (the web server tells the
-        // account from the connection): another account's program typing wrong PINs never
-        // locks out the person at the server.
+        // account from the connection): another account's program typing wrong PINs does
+        // not lock out the person at the server, until the server's shared tries run out.
         return match request["source"]
             .as_str()
             .and_then(|s| s.strip_prefix("account:"))
@@ -311,11 +341,15 @@ fn is_local(source: &str) -> bool {
 }
 /// A program of another account on the server itself that sent Tailscale's headers (the
 /// web server saw that the connection was not Tailscale's). It has its own lockout and
-/// never uses up the wrong PINs that the devices share.
+/// shares the server's wrong PINs, never the devices'.
 const PROGRAM: &str = "remote:program:";
 /// The refusal when the devices together typed too many wrong PINs: not this device's
 /// own lockout, so it says so.
-const SHARED_USED_UP: &str = "Too many wrong PINs from other devices together, so phones and tablets must wait (one more try every 2 hours). On the server itself you can still unlock.";
+const SHARED_USED_UP: &str = "Too many incorrect PINs were entered on other devices. You can still unlock on the server itself. Phones and tablets now get one more attempt every 2 hours";
+/// The same for the server itself: phones and tablets can still unlock.
+const SERVER_USED_UP: &str = "Too many incorrect PINs were entered on the server itself. Phones and tablets can still unlock. To start over, choose a new PIN by running setup again. The server itself now gets one more attempt every 2 hours";
+/// What is said when wrong PINs shared with others ran out, and whose they are.
+type UsedUp = (&'static str, &'static str);
 impl Gate {
     pub fn new(pin: Option<Value>) -> Self {
         Gate {
@@ -327,6 +361,11 @@ impl Gate {
     /// what is left of their 12 hours: read from `file`, where each new one is written.
     pub fn kept_in(mut self, file: PathBuf) -> Self {
         let found = common::json(&file, 200_000);
+        // The wrong PINs and lockouts too: otherwise every restart of this service (each
+        // setup run, upgrade or Drives job) would give every device fresh tries and the
+        // shared 50 again. A lockout lasts until the time it was written to end, never a
+        // whole lockout again from each restart. A PIN chosen again in setup is the
+        // owner's own reset, so it starts with none of these.
         let same_pin = found["pin"] == json!(self.pin_fingerprint());
         if same_pin && found["format"] == "neko-unlocks-v1" {
             let now = seconds_now();
@@ -337,20 +376,16 @@ impl Gate {
                     self.carried.insert(key.clone(), at);
                 }
             }
-        }
-        // The wrong PINs and lockouts too, whatever the PIN: they were kept in memory only,
-        // and every restart of this service (each setup run, upgrade or Drives job) gave
-        // every device fresh tries and the shared 50 again.
-        if found["format"] == "neko-unlocks-v1" {
             for (source, row) in found["strikes"]
                 .as_object()
                 .into_iter()
                 .flatten()
                 .take(MAX_SOURCES)
             {
-                let for_secs = row["locked_for"]
+                let for_secs = row["locked_until"]
                     .as_u64()
                     .unwrap_or(0)
+                    .saturating_sub(now)
                     .min(LONGEST_LOCKOUT.as_secs());
                 self.strikes.insert(
                     source.clone(),
@@ -364,8 +399,13 @@ impl Gate {
                     },
                 );
             }
-            if let Some(left) = found["shared_left"].as_f64() {
-                self.shared.left = left.clamp(0.0, SHARED_TRIES);
+            for (field, allowance) in [
+                ("shared_left", &mut self.shared),
+                ("server_left", &mut self.on_server),
+            ] {
+                if let Some(left) = found[field].as_f64() {
+                    allowance.left = left.clamp(0.0, SHARED_TRIES);
+                }
             }
         }
         self.kept = Some(file);
@@ -374,8 +414,8 @@ impl Gate {
     fn pin_fingerprint(&self) -> String {
         fingerprint(&self.pin.as_ref().map(Value::to_string).unwrap_or_default())
     }
-    /// The unlocks written down (best effort: one that cannot be written lasts until this
-    /// service is started again, as every unlock did before).
+    /// The unlocks written down (best effort: one that cannot be written lasts only until
+    /// this service is started again).
     fn keep(&self) {
         let Some(file) = &self.kept else { return };
         let now = seconds_now();
@@ -392,18 +432,18 @@ impl Gate {
             .iter()
             .filter(|(_, s)| !s.quiet())
             .map(|(source, s)| {
-                let locked_for = s.wait().map_or(0, |d| d.as_secs());
-                (source.clone(), json!({"failures": s.failures, "lockouts": s.lockouts, "locked_for": locked_for}))
+                let locked_until = s.wait().map_or(0, |d| now + d.as_secs());
+                (source.clone(), json!({"failures": s.failures, "lockouts": s.lockouts, "locked_until": locked_until}))
             })
             .collect();
         let record = json!({"format": "neko-unlocks-v1", "pin": self.pin_fingerprint(), "unlocks": unlocks,
-            "strikes": strikes, "shared_left": self.shared.left});
+            "strikes": strikes, "shared_left": self.shared.left, "server_left": self.on_server.left});
         let _ = common::atomic(file, record.to_string().as_bytes(), 0o600);
     }
     /// The record for this source, making room when the list is full.
     fn strikes_for(&mut self, source: &str) -> &mut Strikes {
-        // One account, one count: a program counted as "local:<uid>" without Tailscale's
-        // headers and as "remote:program:<uid>" with them, and so had two sets of tries.
+        // One account, one count: a program that sends Tailscale's headers counts as the
+        // same "local:<uid>" as without them, so it cannot get a second set of tries.
         let own;
         let source = match source.strip_prefix(PROGRAM) {
             Some(uid) => {
@@ -415,15 +455,23 @@ impl Gate {
         if !self.strikes.contains_key(source) && self.strikes.len() >= MAX_SOURCES {
             self.strikes.retain(|_, s| !s.quiet());
         }
-        let key = if is_local(source)
-            || self.strikes.contains_key(source)
-            || self.strikes.len() < MAX_SOURCES
-        {
-            source.to_string()
+        // The server's accounts count toward the limit too; past it they share "local".
+        let key = if self.strikes.contains_key(source) || self.strikes.len() < MAX_SOURCES {
+            source
+        } else if is_local(source) {
+            LOCAL
         } else {
-            "remote:others".to_string()
+            "remote:others"
         };
-        self.strikes.entry(key).or_default()
+        self.strikes.entry(key.to_string()).or_default()
+    }
+    /// The wrong PINs this source shares with others, and what is said when they run out.
+    fn allowance(&mut self, source: &str) -> (&mut Allowance, UsedUp) {
+        if is_local(source) || source.starts_with(PROGRAM) {
+            (&mut self.on_server, (SERVER_USED_UP, LOCKOUT_SERVER))
+        } else {
+            (&mut self.shared, (SHARED_USED_UP, LOCKOUT_SHARED))
+        }
     }
     pub fn unlock(&mut self, pin: &str, request: &Value) -> Value {
         if let Some(refused) = self.check_pin(pin, request) {
@@ -442,40 +490,33 @@ impl Gate {
     /// is right, else the refusal. Wrong ones count against the same lockouts as unlock.
     pub fn check_pin(&mut self, pin: &str, request: &Value) -> Option<Value> {
         let source = source_of(request);
-        let local = is_local(&source);
-        let shares = !local && !source.starts_with(PROGRAM);
         if let Some(wait) = self.strikes_for(&source).wait() {
             return Some(locked_out(wait));
         }
-        if shares && self.shared.used_up() {
-            return Some(refuse_waiting("E45", SHARED_USED_UP, self.shared.wait()));
+        let (shared, (used_up, lockout)) = self.allowance(&source);
+        if shared.used_up() {
+            return Some(refuse_waiting("E45", used_up, shared.wait(), lockout));
         }
         let Some(record) = &self.pin else {
-            return Some(refuse(
-                "E43",
-                "No PIN is set: run setup on the server to choose one",
-            ));
+            return Some(refuse("E43", NO_PIN));
         };
         if !valid_pin(pin) || !pin_matches(record, pin) {
             self.strikes_for(&source).failed();
-            if shares {
-                self.shared.left -= 1.0;
-            }
+            self.allowance(&source).0.left -= 1.0;
             self.keep();
             let strikes = self.strikes_for(&source);
-            let (mut left, wait) = (strikes.left(), strikes.wait());
-            if shares {
-                // The tries all devices share can run out first.
-                if wait.is_none() && self.shared.left < 1.0 {
-                    return Some(refuse_waiting(
-                        "E44",
-                        &format!("Wrong PIN. {SHARED_USED_UP}"),
-                        self.shared.wait(),
-                    ));
-                }
-                left = left.min(self.shared.left as usize);
+            let (left, wait) = (strikes.left(), strikes.wait());
+            let (shared, (used_up, lockout)) = self.allowance(&source);
+            // The tries shared with others can run out first.
+            if wait.is_none() && shared.left < 1.0 {
+                return Some(refuse_waiting(
+                    "E44",
+                    &format!("Incorrect PIN. {used_up}"),
+                    shared.wait(),
+                    lockout,
+                ));
             }
-            return Some(wrong_pin(left, wait));
+            return Some(wrong_pin(left.min(shared.left as usize), wait));
         }
         // The right PIN starts this device over; the shared allowance only refills with time.
         self.strikes.remove(&source);
@@ -579,20 +620,20 @@ fn light_from(request: &Value, previous: &Value) -> std::result::Result<Value, V
         let c = c
             .as_str()
             .filter(|c| openrgb::parse_color(c).is_some())
-            .ok_or_else(|| refuse("E42", "Colours look like #ff8800"))?;
+            .ok_or_else(|| refuse("E42", "Give the colour as a code like #ff8800"))?;
         want["color"] = json!(c);
     }
     if let Some(b) = request.get("brightness") {
         want["brightness"] = json!(b
             .as_u64()
             .filter(|b| *b <= 100)
-            .ok_or_else(|| refuse("E42", "Brightness goes from 0 to 100"))?);
+            .ok_or_else(|| refuse("E42", "Choose a brightness from 0 to 100"))?);
     }
     if let Some(e) = request.get("effect") {
         want["effect"] = json!(e
             .as_str()
             .filter(|e| e.len() < 80)
-            .ok_or_else(|| refuse("E42", "Unknown effect"))?);
+            .ok_or_else(|| refuse("E42", "This light does not know that effect"))?);
     }
     if let Some(off) = request.get("off") {
         want["off"] = json!(off == true);
@@ -606,16 +647,17 @@ pub struct Lighting {
     pending: bool,
     /// OpenRGB's devices with their lasting names, asked for at most every few seconds.
     devices: Option<(Instant, Vec<(String, openrgb::Device)>)>,
-    openrgb: openrgb::Address,
+    /// The Unix socket that leads to OpenRGB.
+    openrgb: PathBuf,
     config: PathBuf,
 }
 impl Lighting {
-    pub fn new(chosen: Value, openrgb: impl Into<openrgb::Address>, config: PathBuf) -> Self {
+    pub fn new(chosen: Value, openrgb: PathBuf, config: PathBuf) -> Self {
         Lighting {
             chosen,
             pending: true,
             devices: None,
-            openrgb: openrgb.into(),
+            openrgb,
             config,
         }
     }
@@ -623,40 +665,13 @@ impl Lighting {
         common::atomic_json(&self.config.join("lights.json"), &self.chosen)
     }
     fn ask(&self) -> std::io::Result<(openrgb::Client, Vec<(String, openrgb::Device)>)> {
-        let mut client = openrgb::Client::connect(self.openrgb.clone())?;
+        let mut client = openrgb::Client::connect(&self.openrgb)?;
         let devices = client.devices()?;
         let named = openrgb::identities(&devices)
             .into_iter()
             .zip(devices)
             .collect();
         Ok((client, named))
-    }
-    /// Choices saved by earlier releases under other names (0.27.0: name and
-    /// description; 0.27.1: plus the raw location; 0.27.2: serial only when no other
-    /// device had it) move to each device's lasting name.
-    /// A name several devices shared gives its choice to all of them, as before.
-    fn adopt_legacy(&mut self, named: &[(String, openrgb::Device)]) {
-        let devices = named.iter().map(|(_, d)| d.clone()).collect::<Vec<_>>();
-        let earlier = openrgb::earlier_identities(&devices);
-        let current = named.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>();
-        for ((key, _), olds) in named.iter().zip(&earlier) {
-            if self.chosen.get(key).is_some() {
-                continue;
-            }
-            // The newest earlier name is the most specific one, so it is tried first.
-            if let Some(want) = olds
-                .iter()
-                .rev()
-                .find_map(|old| self.chosen.get(old).cloned())
-            {
-                self.chosen[key] = want;
-            }
-        }
-        if let Some(map) = self.chosen.as_object_mut() {
-            map.retain(|k, _| {
-                current.contains(&k.as_str()) || !earlier.iter().flatten().any(|o| o == k)
-            });
-        }
     }
     fn devices(&mut self) -> Option<&Vec<(String, openrgb::Device)>> {
         let fresh = self
@@ -666,8 +681,7 @@ impl Lighting {
         if !fresh {
             self.devices = self.ask().ok().map(|(_, named)| (Instant::now(), named));
             if let Some((_, named)) = self.devices.take() {
-                let _ = self.migrate(&named); // kept for the next look when it can't be saved
-                                              // A device that was reset or reconnected shows something else again.
+                // A device that was reset or reconnected shows something else again.
                 if !self.all_showing(&named) {
                     self.pending = true;
                 }
@@ -676,14 +690,12 @@ impl Lighting {
         }
         self.devices.as_ref().map(|(_, d)| d)
     }
-    /// Send the chosen lighting to every device (or just `only`). Succeeds only when
-    /// every device it was meant for was found and sent its lighting; a device that is
-    /// missing for now (still starting, unplugged) keeps it pending.
+    /// Send the chosen lighting to every device there (or just `only`). A light that is
+    /// missing (still starting, unplugged) fails only a change to it: the others are not
+    /// sent theirs again and again while it is away, and when it comes back, devices()
+    /// finds it not showing its choice and makes the lighting pending again.
     fn apply(&mut self, only: Option<&str>) -> std::io::Result<()> {
         let (mut client, named) = self.ask()?;
-        // Names moved from an earlier release are saved before anything counts as done.
-        self.migrate(&named)
-            .map_err(|_| std::io::Error::other("Lighting names couldn't be saved"))?;
         let wanted = self
             .chosen
             .as_object()
@@ -702,21 +714,8 @@ impl Lighting {
             }
         }
         self.devices = None; // read again, so the next look sees what they show now
-        if missing > 0 {
-            return Err(std::io::Error::other("Not every light was found"));
-        }
-        Ok(())
-    }
-    /// Move choices saved under earlier names, and save that at once: otherwise they
-    /// could work until a restart renumbers a device, and then be lost.
-    fn migrate(&mut self, named: &[(String, openrgb::Device)]) -> Result<()> {
-        let before = self.chosen.clone();
-        self.adopt_legacy(named);
-        if before != self.chosen {
-            if let Err(e) = self.save() {
-                self.chosen = before;
-                return Err(e);
-            }
+        if missing > 0 && only.is_some() {
+            return Err(std::io::Error::other("That light was not found"));
         }
         Ok(())
     }
@@ -727,7 +726,6 @@ impl Lighting {
             .all(|(key, d)| self.chosen.get(key).is_none_or(|want| shows(d, want)))
     }
     fn status(&mut self) -> Value {
-        self.devices(); // may move choices saved under older names
         let chosen = self.chosen.clone();
         match self.devices() {
             Some(named) => json!({
@@ -748,7 +746,10 @@ impl Lighting {
                 .devices()
                 .is_some_and(|d| d.iter().any(|(k, _)| k == &key));
         if !known {
-            return refuse("E42", "Unknown light");
+            return refuse(
+                "E42",
+                "That light was not found. Reload the page and try again.",
+            );
         }
         let previous = self.chosen.get(&key).cloned().unwrap_or(Value::Null);
         match light_from(request, &previous) {
@@ -769,7 +770,7 @@ impl Lighting {
                     json!({"ok": true})
                 } else {
                     self.pending = true;
-                    json!({"ok": true, "note": "Saved. It will show once OpenRGB is running."})
+                    json!({"ok": true, "note": "Saved. The light changes once OpenRGB is running."})
                 }
             }
             Err(e) => e,
@@ -789,10 +790,12 @@ pub struct Fans {
     recovery: Option<String>,
     config: PathBuf,
     run_dir: PathBuf,
-    /// Fan groups (1.1.0): outputs that share one setting, by group id ("g1"…).
+    /// Fan groups: outputs that share one setting, by group id ("g1"…).
     groups: BTreeMap<String, FanGroup>,
     /// Names given to fans (speed sensors), by fan id.
     fan_names: BTreeMap<String, String>,
+    /// The program that controls this Mac's fans, for the page (FanPrograms::view).
+    program: Value,
 }
 /// Outputs that share one setting. Every member's own setting is the group's (with the
 /// member's own name and Detect fans' findings), so fan control and its safety rules
@@ -825,7 +828,7 @@ fn group_from(value: &Value) -> Option<FanGroup> {
         .filter_map(|o| o.as_str().map(str::to_string))
         .take(MAX_GROUP_OUTPUTS)
         .collect();
-    let mut setting = fans::setting_from(&value["setting"]).ok()?;
+    let mut setting = fans::setting_for(&outputs, &value["setting"]).ok()?;
     setting.name = String::new();
     setting.fans = vec![];
     (!name.is_empty() && !outputs.is_empty()).then_some(FanGroup {
@@ -856,6 +859,7 @@ impl Fans {
             run_dir,
             groups: BTreeMap::new(),
             fan_names: BTreeMap::new(),
+            program: Value::Null,
         }
     }
     /// The saved groups and fan names (only with fan control switched on: a group sets
@@ -925,16 +929,88 @@ impl Fans {
             .collect();
         json!({"inventory": fans::inventory_json(&self.controller.inventory),
             "settings": settings_json(&self.controller), "state": self.controller.status,
-            "groups": groups, "fan_names": self.fan_names,
+            "groups": groups, "fan_names": self.fan_names, "program": self.program,
             "detect": self.detect, "floor": fans::MIN_FLOOR, "recovery": self.recovery})
     }
-    /// A setting asked for, checked against this board (its curve's temperatures).
-    fn checked_setting(&self, value: &Value) -> std::result::Result<Setting, Value> {
-        let setting = fans::setting_from(value).map_err(|e| refuse("E42", e))?;
+    /// NekoServer sets, or has not given back yet, a fan of an Intel Mac.
+    fn sets_a_mac_fan(&self) -> bool {
+        let c = &self.controller;
+        c.originals.keys().any(|id| mac_fan::is_mac_fan(id))
+            || c.settings
+                .iter()
+                .any(|(id, s)| mac_fan::is_mac_fan(id) && s.mode != fans::Mode::Automatic)
+    }
+    /// A speed asked for a Mac's fan that another program controls, or will at the next
+    /// start: refused until the person has let NekoServer control it.
+    fn program_first(&self, request: &Value) -> Option<Value> {
+        let asks_a_mac_fan = asked_outputs(request).into_iter().any(mac_fan::is_mac_fan);
+        let sets_a_speed = request["setting"]["mode"] != "auto" && request["delete"] != true;
+        let in_the_way = match self.program["state"].as_str() {
+            Some("active") => true,
+            Some("at_start") => !self.sets_a_mac_fan(),
+            _ => false,
+        };
+        if !(asks_a_mac_fan && sets_a_speed && in_the_way) {
+            return None;
+        }
+        let known = |key: &str| self.program[key].as_str().unwrap_or("");
+        if self.program["can_stop"] != true {
+            return Some(cannot_stop(known("name"), known("unit")));
+        }
+        Some(refuse(
+            "E42",
+            &filled(
+                "{program} is set up to control this Mac's fans. Select \"Let NekoServer control this fan\" on the fan's card first.",
+                &[("program", &Technical(known("name")))],
+            ),
+        ))
+    }
+    /// The change asked for with "Let NekoServer control this fan", once no other program
+    /// is in the way: undone when a fan doesn't take the speed it is given.
+    fn change_and_check(&mut self, request: &Value) -> std::result::Result<Value, NotTaken> {
+        let before = (
+            self.controller.settings.clone(),
+            self.groups.clone(),
+            self.fan_names.clone(),
+        );
+        let answer = if request["outputs"].is_array() {
+            self.change_group(request)
+        } else {
+            self.change(request)
+        };
+        if answer["ok"] != true {
+            return Err(NotTaken::Refused(answer));
+        }
+        let taken = asked_outputs(request).iter().all(|id| {
+            self.controller
+                .status
+                .get(*id)
+                .is_some_and(|s| s["mode"] == "controlled")
+        });
+        if taken {
+            return Ok(answer);
+        }
+        (self.controller.settings, self.groups, self.fan_names) = before;
+        // A save that fails here is made good by the next one; the fan is given back now.
+        let _ = self.save();
+        self.controller.step();
+        Err(NotTaken::ByTheFan)
+    }
+    /// A setting asked for, checked against this board (its curve's temperatures) and
+    /// these outputs.
+    fn checked_setting<S: AsRef<str>>(
+        &self,
+        outputs: &[S],
+        value: &Value,
+    ) -> std::result::Result<Setting, Value> {
+        let setting = fans::setting_for(outputs, value).map_err(|e| refuse("E42", e))?;
         if let fans::Mode::Curve { sensors, .. } = &setting.mode {
             let temps = &self.controller.inventory.temps;
             if !sensors.iter().all(|s| temps.iter().any(|t| &t.id == s)) {
-                return Err(refuse("E42", "Unknown temperature sensor"));
+                return Err(refuse(
+                    "E42",
+                    "That temperature sensor was not found. Reload the page and try again.",
+                ));
             }
         }
         Ok(setting)
@@ -962,7 +1038,10 @@ impl Fans {
     fn change_group(&mut self, request: &Value) -> Value {
         let id = request["group"].as_str().unwrap_or("").to_string();
         if !id.is_empty() && !self.groups.contains_key(&id) {
-            return refuse("E42", "Unknown fan group");
+            return refuse(
+                "E42",
+                "That fan group was not found. Reload the page and try again.",
+            );
         }
         let before = (
             self.controller.settings.clone(),
@@ -971,7 +1050,10 @@ impl Fans {
         );
         if request["delete"] == true {
             if id.is_empty() {
-                return refuse("E42", "Unknown fan group");
+                return refuse(
+                    "E42",
+                    "That fan group was not found. Reload the page and try again.",
+                );
             }
             self.groups.remove(&id);
             return self.save_or_undo(before.0, before.1, before.2);
@@ -983,13 +1065,19 @@ impl Fans {
         let mut outputs: Vec<String> = Vec::new();
         for o in request["outputs"].as_array().into_iter().flatten() {
             let Some(o) = o.as_str() else {
-                return refuse("E42", "Unknown fan output");
+                return refuse(
+                    "E42",
+                    "That fan output was not found. Reload the page and try again.",
+                );
             };
             if !self.controller.inventory.outputs.iter().any(|x| x.id == o) {
-                return refuse("E42", "Unknown fan output");
+                return refuse(
+                    "E42",
+                    "That fan output was not found. Reload the page and try again.",
+                );
             }
             if self.group_of(o).is_some_and(|(other, _)| *other != id) {
-                return refuse("E42", "An output can be in one group only");
+                return refuse("E42", "A fan output can be in only one group");
             }
             if !outputs.iter().any(|x| x == o) {
                 outputs.push(o.to_string());
@@ -999,9 +1087,9 @@ impl Fans {
             return refuse("E42", "A group needs at least 2 fan outputs");
         }
         if outputs.len() > MAX_GROUP_OUTPUTS {
-            return refuse("E42", "A group has at most 16 fan outputs");
+            return refuse("E42", "A group can have at most 16 fan outputs");
         }
-        let mut setting = match self.checked_setting(&request["setting"]) {
+        let mut setting = match self.checked_setting(&outputs, &request["setting"]) {
             Ok(s) => s,
             Err(refused) => return refused,
         };
@@ -1009,7 +1097,7 @@ impl Fans {
         setting.fans = vec![];
         let id = if id.is_empty() {
             if self.groups.len() >= MAX_GROUPS {
-                return refuse("E42", "There can be at most 8 fan groups");
+                return refuse("E42", "You can have at most 8 fan groups");
             }
             (1..)
                 .map(|n| format!("g{n}"))
@@ -1042,12 +1130,13 @@ impl Fans {
         );
         match request["kind"].as_str() {
             Some("output") if self.controller.inventory.outputs.iter().any(|o| o.id == id) => {
+                let min = fans::floor_of(&id);
                 self.controller
                     .settings
                     .entry(id)
                     .or_insert(Setting {
                         mode: fans::Mode::Automatic,
-                        min: fans::MIN_FLOOR,
+                        min,
                         name: String::new(),
                         fans: vec![],
                     })
@@ -1060,27 +1149,45 @@ impl Fans {
                     self.fan_names.insert(id, name);
                 }
             }
-            Some("output") => return refuse("E42", "Unknown fan output"),
-            Some("fan") => return refuse("E42", "Unknown fan"),
-            _ => return refuse("E42", "Request not supported"),
+            Some("output") => {
+                return refuse(
+                    "E42",
+                    "That fan output was not found. Reload the page and try again.",
+                )
+            }
+            Some("fan") => {
+                return refuse(
+                    "E42",
+                    "That fan was not found. Reload the page and try again.",
+                )
+            }
+            _ => {
+                return refuse(
+                    "E42",
+                    "This request is not supported. Reload the page and try again.",
+                )
+            }
         }
         self.save_or_undo(before.0, before.1, before.2)
     }
     fn change(&mut self, request: &Value) -> Value {
         let id = request["output"].as_str().unwrap_or("");
         if !self.controller.inventory.outputs.iter().any(|o| o.id == id) {
-            return refuse("E42", "Unknown fan output");
+            return refuse(
+                "E42",
+                "That fan output was not found. Reload the page and try again.",
+            );
         }
         if let Some((_, g)) = self.group_of(id) {
             return refuse(
                 "E42",
                 &format!(
-                    "This output is in the group \u{201c}{}\u{201d}: change the group, or take the output out of it first",
+                    "This output belongs to the group \u{201c}{}\u{201d}. Change the group instead, or take the output out of the group first.",
                     g.name
                 ),
             );
         }
-        let mut setting = match self.checked_setting(&request["setting"]) {
+        let mut setting = match self.checked_setting(&[id], &request["setting"]) {
             Ok(v) => v,
             Err(refused) => return refused,
         };
@@ -1109,15 +1216,34 @@ impl Fans {
     }
 }
 
-/// The running service: three locks, never held together.
+/// The outputs a request to set fans names: one, or a group's.
+fn asked_outputs(request: &Value) -> Vec<&str> {
+    let one = request["output"].as_str().into_iter();
+    let members = request["outputs"].as_array().into_iter().flatten();
+    one.chain(members.filter_map(Value::as_str)).collect()
+}
+/// Why a fan let to NekoServer did not follow it.
+enum NotTaken {
+    /// The change itself was refused, with this answer.
+    Refused(Value),
+    /// The fan did not take its speed.
+    ByTheFan,
+}
+
+/// The running service: four locks. Only `programs` is held while another (the fans') is
+/// taken, never the other way round.
 pub struct Service {
     pub fans: Mutex<Fans>,
     pub lights: Mutex<Lighting>,
     pub gate: Mutex<Gate>,
+    programs: Mutex<FanPrograms>,
     /// The last lighting answer, shown while OpenRGB is busy answering someone else.
     shown_lights: Mutex<Value>,
     /// Lighting switched on in setup. When off, OpenRGB is never asked or changed.
     lighting: bool,
+    /// The program lighting needs that this Linux does not offer (its name), when that is why
+    /// lighting is off; None when setup switched it off.
+    lights_missing: Option<String>,
     /// Fan control switched on in setup. When off, no fan is ever taken over (any left
     /// over from before is handed back) and fan changes are refused.
     fans_on: bool,
@@ -1128,23 +1254,33 @@ pub struct Service {
     host: Arc<apps::Host>,
     /// The dashboard's Media folders page (media_folders.rs): one change at a time.
     media: media_folders::Folders,
-    /// The Drives page (storage.rs, 1.0.1): one job at a time.
+    /// The Drives page (storage.rs): one job at a time.
     storage: storage::Storage,
 }
 /// What setup switched on besides lighting.
 pub struct Options {
     pub fans: bool,
+    pub lights_missing: Option<String>,
     pub config: Option<PathBuf>,
     pub media: media_folders::Folders,
     pub storage: storage::Storage,
+    /// The other programs that control a Mac's fans.
+    pub programs: FanPrograms,
 }
+/// The tests' starting point; the control service builds its Options in full.
+#[cfg(test)]
 impl Default for Options {
     fn default() -> Self {
         Options {
             fans: true,
+            lights_missing: None,
             config: None,
             media: media_folders::Folders::default(),
             storage: storage::Storage::default(),
+            programs: FanPrograms::new(
+                Path::new("/nonexistent"),
+                Arc::new(|_| (-1, String::new())),
+            ),
         }
     }
 }
@@ -1165,8 +1301,10 @@ impl Service {
             fans: Mutex::new(fans),
             lights: Mutex::new(lights),
             gate: Mutex::new(gate),
+            programs: Mutex::new(options.programs),
             shown_lights: Mutex::new(json!({"status": "not_running", "devices": []})),
             lighting,
+            lights_missing: options.lights_missing,
             fans_on: options.fans,
             config: options.config,
             actions: Arc::default(),
@@ -1176,6 +1314,9 @@ impl Service {
         })
     }
     fn lights_status(&self) -> Value {
+        if let Some(missing) = &self.lights_missing {
+            return json!({"status": "not_available", "missing": missing, "devices": []});
+        }
         if !self.lighting {
             return json!({"status": "disabled", "devices": []});
         }
@@ -1196,6 +1337,85 @@ impl Service {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+    fn programs(&self) -> std::sync::MutexGuard<'_, FanPrograms> {
+        self.programs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    /// Look whether another program controls this Mac's fans, and put back one NekoServer
+    /// had switched off once NekoServer sets none of them any more (also after a crash
+    /// between the two, or with fan control switched off in setup).
+    pub(crate) fn look_after_programs(&self) {
+        let mut programs = self.programs();
+        let (here, wanted) = {
+            let f = self.fans();
+            (f.controller.inventory.has_mac_fan(), f.sets_a_mac_fan())
+        };
+        let held = programs.holds_any();
+        if !held && !(here && self.fans_on) {
+            return;
+        }
+        if held && !wanted {
+            programs.give_back();
+        } else {
+            programs.look();
+        }
+        self.tell_fans(&programs);
+    }
+    /// What is known of the other programs, to fan control and the page.
+    fn tell_fans(&self, programs: &FanPrograms) {
+        let mut f = self.fans();
+        f.controller.other_program = programs.verdict();
+        f.program = programs.view(f.sets_a_mac_fan());
+    }
+    /// "Let NekoServer control this fan": the program that controls it is stopped and kept
+    /// from starting, then the fan gets its setting. When either doesn't work, the program
+    /// is put back as it was.
+    fn take_fan_over(&self, request: &Value) -> Value {
+        let mut programs = self.programs();
+        if let Some(refused) = self.not_to_take(request) {
+            return refused;
+        }
+        let name = self.fans().program["name"].as_str().map(str::to_string);
+        let stopped = programs.stop();
+        self.tell_fans(&programs);
+        if let Err(why) = stopped {
+            return not_stopped(why);
+        }
+        let changed = self.fans().change_and_check(request);
+        let failed = match changed {
+            Ok(answer) => {
+                self.tell_fans(&programs);
+                return answer;
+            }
+            Err(failed) => failed,
+        };
+        let back = programs.give_back();
+        self.tell_fans(&programs);
+        match failed {
+            NotTaken::Refused(answer) => answer,
+            NotTaken::ByTheFan => refuse("E42", &fan_kept_away(name.as_deref(), back)),
+        }
+    }
+    /// Why a fan can't be let to NekoServer, before anything is changed.
+    fn not_to_take(&self, request: &Value) -> Option<Value> {
+        let f = self.fans();
+        let asked = asked_outputs(request);
+        if asked.is_empty() || !asked.iter().all(|id| mac_fan::is_mac_fan(id)) {
+            return Some(refuse("E42", FAN_NOT_FOUND));
+        }
+        if f.detecting.load(Ordering::SeqCst) {
+            return Some(refuse(
+                "E42",
+                "Fan detection is running. Wait until it has finished, then try again.",
+            ));
+        }
+        match f.checked_setting(&asked, &request["setting"]) {
+            Ok(s) if s.mode == fans::Mode::Automatic => Some(refuse("E42", NOT_SUPPORTED)),
+            Ok(_) => None,
+            Err(refused) => Some(refused),
+        }
+    }
     /// Stop a running detection and wait until it has handed every fan back.
     pub fn stop_detection(&self) {
         let worker = {
@@ -1207,6 +1427,120 @@ impl Service {
             let _ = w.join();
         }
     }
+}
+
+/// "Let NekoServer control this fan" (serve.rs lets it take longer than a fan change).
+pub(crate) const TAKE_FAN_OVER: &str = "fan_take_over";
+fn fan_control_off(service: &Service) -> Option<Value> {
+    (!service.fans_on).then(|| {
+        refuse(
+            "E42",
+            "Fan control is switched off in setup. (The setting is \"fan_control\": false.)",
+        )
+    })
+}
+/// A fan's or a group's setting. The program that controlled a Mac's fans before comes
+/// back once NekoServer sets none of them any more.
+fn set_fans(service: &Service, op: &str, request: &Value) -> Value {
+    let (answer, let_go) = {
+        let mut f = service.fans();
+        if let Some(refused) = f.program_first(request) {
+            return refused;
+        }
+        let set_one = f.sets_a_mac_fan();
+        let answer = if op == "fan" {
+            f.change(request)
+        } else {
+            f.change_group(request)
+        };
+        (answer, set_one && !f.sets_a_mac_fan())
+    };
+    if let_go {
+        service.look_after_programs();
+    }
+    answer
+}
+const FAN_NOT_FOUND: &str = "That fan output was not found. Reload the page and try again.";
+const NOT_SUPPORTED: &str = "This request is not supported. Reload the page and try again.";
+/// The command that switches a program off by hand.
+fn stop_command(unit: &str) -> Technical<String> {
+    Technical(format!("sudo systemctl disable --now {unit}"))
+}
+/// The answer about a program that NekoServer couldn't switch on again as it was.
+fn cannot_stop(name: &str, unit: &str) -> Value {
+    refuse(
+        "E42",
+        &filled(
+            "NekoServer can't switch {program} off. To do it yourself, run {command} on the server, then set the fan here.",
+            &[("program", &Technical(name)), ("command", &stop_command(unit))],
+        ),
+    )
+}
+/// Why the program that controls a fan could not be switched off, and what to do.
+fn not_stopped(why: Refused) -> Value {
+    match why {
+        Refused::NoAnswer => refuse(
+            "E42",
+            "NekoServer couldn't check which program controls this fan. Try again in a minute.",
+        ),
+        Refused::NotSaved => coded("E46"),
+        Refused::CannotStop(p) => cannot_stop(p.name, p.unit),
+        Refused::KeptRunning(p) => refuse(
+            "E42",
+            &filled(
+                "{program} didn't stop, so NekoServer left this fan to it. To stop it yourself, run {command} on the server.",
+                &[("program", &Technical(p.name)), ("command", &stop_command(p.unit))],
+            ),
+        ),
+    }
+}
+/// A fan that took no speed from NekoServer, and who controls it now: the `program` that
+/// did before, when there was one and it is `back`.
+fn fan_kept_away(program: Option<&str>, back: bool) -> String {
+    let Some(program) = program else {
+        return "The fan didn't accept a speed from NekoServer, so the Mac controls it again."
+            .to_string();
+    };
+    let sentence = if back {
+        "The fan didn't accept a speed from NekoServer, so {program} controls it again."
+    } else {
+        "The fan didn't accept a speed from NekoServer, so the Mac controls it. NekoServer couldn't start {program} again yet and keeps trying."
+    };
+    filled(sentence, &[("program", &Technical(program))])
+}
+
+/// A request of the Backup cards page, once its PIN is checked.
+fn cards_answer(service: &Service, op: &str, request: &Value) -> Value {
+    // Writing, checking and taking cards back run the card service, which needs the
+    // media drive too.
+    let starts_job = matches!(op, "cards_write" | "cards_take_back" | "cards_check");
+    if let Some(refused) = service
+        .config
+        .as_deref()
+        .filter(|_| starts_job)
+        .and_then(|c| job_drive_missing(&common::json(c, 64000)))
+    {
+        return refused;
+    }
+    crate::cards::page::answer(service.config.as_deref(), &restore_tool(), op, request)
+}
+/// A request of the Family Nest page, once its PIN is checked.
+fn nest_answer(service: &Service, op: &str, request: &Value) -> Value {
+    let held = apps_held(op, request, Path::new(*common::OPERATION_LOCK));
+    if let Some(refused) = held.or_else(|| nest_waits(op, &apps::journals())) {
+        return refused;
+    }
+    // The dashboard's settings (the drives NekoServer uses, which a Recovery Kit is
+    // never saved on) with the Family Nest's and the family library's own settings,
+    // which setup writes.
+    let mut cfg = service
+        .config
+        .as_deref()
+        .map(|c| common::json(c, 2_000_000))
+        .unwrap_or(json!({}));
+    cfg["nest"] = common::json(Path::new(crate::nest::fact("settings")), 64_000);
+    cfg["library"] = common::json(Path::new(crate::nest::fact("library_settings")), 64_000);
+    crate::nest::page::answer(&cfg, op, request)
 }
 
 /// One request from the web server (a JSON object; `local` is set by the web server).
@@ -1230,32 +1564,39 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         }
         _ => {}
     }
-    // The Backup cards page (0.52.0): every one of its requests needs the PIN, on the
+    // The Backup cards page: every one of its requests needs the PIN, on the
     // server too, like the app controls: it writes onto a card plugged into the server.
     if op.starts_with("cards_") {
-        if !gate.pin_set() {
-            return refuse(
-                "E43",
-                "The Backup cards page needs a PIN. Run setup in a terminal on the server to choose one",
-            );
-        }
-        if !gate.signed_in(request) {
-            return coded("E43");
+        if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::Cards) {
+            return refused;
         }
         drop(gate);
-        return crate::cards::page::answer(service.config.as_deref(), &restore_tool(), op, request);
+        return cards_answer(service, op, request);
+    }
+    // The Family Nest page: every request needs the PIN, on the server too, like
+    // the backup cards: it shows invites and Recovery Kits, which open a home's backups.
+    if op.starts_with("nest_") {
+        if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::Nest) {
+            return refused;
+        }
+        drop(gate);
+        return nest_answer(service, op, request);
+    }
+    // Switching off another program is more than a fan change: it needs the PIN on the
+    // server too.
+    if op == TAKE_FAN_OVER {
+        if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::FanProgram) {
+            return refused;
+        }
+        drop(gate);
+        return fan_control_off(service).unwrap_or_else(|| service.take_fan_over(request));
     }
     if op.starts_with("app_") || op.starts_with("desktop_") {
-        if !gate.pin_set() {
-            return refuse(
-                "E43",
-                "App controls need a PIN. Run setup in a terminal on the server to choose one",
-            );
+        if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::Apps) {
+            return refused;
         }
-        if !gate.signed_in(request) {
-            return coded("E43");
-        }
-        if storage::needs_pin(op, request) {
+        // Letting old backups go is consent to delete them: the PIN is typed again.
+        if storage::needs_pin(op, request) || op == OLD_BACKUPS_GO {
             if let Some(refused) = gate.check_pin(request["pin"].as_str().unwrap_or(""), request) {
                 return refused;
             }
@@ -1267,40 +1608,46 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         return if gate.pin_set() {
             coded("E43")
         } else {
-            refuse("E43", "No PIN is set: run setup on the server to change fans and lights from other devices")
+            refuse("E43", "Changing fans and lights from another device needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh")
         };
     }
     drop(gate);
-    if ["fan", "fan_group", "fan_name", "detect", "detect_cancel"].contains(&op) && !service.fans_on
-    {
-        return refuse(
-            "E42",
-            "Fan control is switched off in setup (\"fan_control\": false)",
-        );
+    if ["fan", "fan_group", "fan_name", "detect", "detect_cancel"].contains(&op) {
+        if let Some(refused) = fan_control_off(service) {
+            return refused;
+        }
     }
     match op {
-        "fan" => service.fans().change(request),
-        "fan_group" => service.fans().change_group(request),
+        "fan" | "fan_group" => set_fans(service, op, request),
         "fan_name" => service.fans().change_name(request),
         "detect" => start_detect(service),
         "detect_cancel" => {
             service.fans().cancel.store(true, Ordering::SeqCst);
             json!({"ok": true})
         }
-        "light" if !service.lighting => {
-            refuse("E42", "Lighting is switched off in setup (\"rgb\": false)")
-        }
+        "light" if service.lights_missing.is_some() => refuse(
+            "E42",
+            "This server's Linux doesn't offer the programs NekoServer needs to control RGB lighting.",
+        ),
+        "light" if !service.lighting => refuse(
+            "E42",
+            "Lighting is switched off in setup. (The setting is \"rgb\": false.)",
+        ),
         "light" => service
             .lights
             .lock()
             .map_or_else(|_| unavailable(), |mut l| l.change(request)),
-        _ => refuse("E42", "Request not supported"),
+        _ => refuse(
+            "E42",
+            "This request is not supported. Reload the page and try again.",
+        ),
     }
 }
 
 /// The release's restore tool, which setup puts beside this program (modules/dashboard.py)
 /// and enrolment writes onto every backup card.
 fn restore_tool() -> PathBuf {
+    // nosemgrep: rust.lang.security.current-exe.current-exe - Linux's /proc/self/exe, this root-owned program's own path; only its folder is used
     std::env::current_exe()
         .ok()
         .and_then(|p| {
@@ -1310,43 +1657,152 @@ fn restore_tool() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The app controls that start, stop, update or move an app (or Docker with it).
-const CHANGES_APPS: [&str; 7] = [
+/// The app controls that start, stop, update or move an app (or Docker with it). The
+/// update check and joining the beta start the check, whose unit starts Docker.
+const CHANGES_APPS: [&str; 11] = [
     "app_restart",
+    "app_add",
     "app_update_now",
     "app_upgrade_nekoserver",
     "app_update_run",
     "app_media_change",
     "app_recommended_sources",
     "app_streaming_key",
+    "app_download_vpn",
+    "app_update_check",
+    "app_release_channel",
+];
+
+/// The Family Nest page's requests that start one of its jobs, or write on the drives.
+const NEST_JOBS: [&str; 7] = [
+    "nest_backup",
+    "nest_restore",
+    "nest_slot_create",
+    "nest_slot_change",
+    "nest_maintain",
+    "nest_check",
+    "nest_kit_save",
 ];
 
 /// Refused while another program holds the operation lock: a Drives job stops Docker and
 /// the apps while it moves their files, and an app started then would write onto the old
-/// place (T1-10/T1-11). Looking (state, checks, the Drives page) goes on.
-fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
-    (CHANGES_APPS.contains(&op) && assist::held(operation_lock)).then(|| {
-        refuse(
-            "E47",
-            "A drives job (or another NekoServer job) is at work; try again when it has finished. Nothing was changed.",
-        )
+/// place. A Family Nest job would too (a restore into a folder already copied), or hold a
+/// drive the job must let go of; a family library change would be cut off when an Add or a
+/// Media folders change restarts the apps it writes into. Looking (state, checks, the
+/// Drives page, a Media folders look) goes on.
+fn apps_held(op: &str, request: &Value, operation_lock: &Path) -> Option<Value> {
+    let changes =
+        CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op) || NEST_LIBRARY.contains(&op);
+    let looks = op == "app_media_change" && request["change"] == "look";
+    (changes && !looks && assist::held(operation_lock)).then(|| {
+        let (code, units) = common::probe(
+            &[
+                "systemctl",
+                "list-units",
+                "--no-legend",
+                "--state=active,activating",
+                "nekoserver-add@*",
+                "nekoserver-media-folders.service",
+                "nekoserver-media-overflow.service",
+                "nekoserver-upgrade@*",
+                "nekoserver-upgrade-resume.service",
+            ],
+            10,
+        );
+        refuse("E47", held_words(if code == 0 { &units } else { "" }))
     })
 }
 
+/// The Family Nest page's requests that write into Jellyfin, Navidrome and Seerr.
+const NEST_LIBRARY: [&str; 4] = [
+    "nest_library_add",
+    "nest_library_change",
+    "nest_library_remove",
+    "nest_library_mark",
+];
+
+/// A Family Nest job, or a family library change, refused while a job it waits for is at
+/// work or left unfinished (apps::waits_for); looking goes on.
+fn nest_waits(op: &str, journals: &[&Path; 7]) -> Option<Value> {
+    let change = if NEST_JOBS.contains(&op) {
+        apps::Change::Drives
+    } else if NEST_LIBRARY.contains(&op) {
+        apps::Change::Settings
+    } else {
+        return None;
+    };
+    job_waits(change, journals)
+}
+
+/// Why "Run now" of a backup is refused while another job is at work (`why`,
+/// assist::job_blocked), with when to try again.
+fn not_now(why: &str) -> String {
+    filled("{why} Try again when it is done.", &[("why", &why)])
+}
+/// The refusal of a change that waits for another job (apps::waits_for), in its words.
+fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
+    let job = apps::waits_for(change, journals)?;
+    Some(refuse(
+        "E47",
+        &filled("{job} Try again when it is done.", &[("job", &job)]),
+    ))
+}
+
+/// What a refused app change says: the job holding the operation lock, named from the
+/// units systemd lists as running (`units`), with the page that shows how far it is; or
+/// another job, such as a drive move.
+fn held_words(units: &str) -> &'static str {
+    if units.contains("nekoserver-add@") {
+        "Nothing was changed. An app is being added right now. Try again when it is done. The Add apps page shows its progress."
+    } else if units.contains("nekoserver-media-") {
+        "Nothing was changed. A change from the Media folders page is still running. Copying files into the library can take hours. Try again when it is done. The Media folders page shows its progress."
+    } else if units.contains("nekoserver-upgrade") {
+        "Nothing was changed. NekoServer is upgrading right now. Try again when it is done. The NekoServer upgrade section of the Updates page shows its progress."
+    } else {
+        "Nothing was changed. A change to your drives, or another NekoServer task, is running right now. Try again when it is done."
+    }
+}
+
 /// The same for Ask Neko's approved repairs that change an app, as the control each one
-/// stands for (a backup run has its own check, assist::job_blocked; an update check looks).
+/// stands for (a backup run has its own check, assist::job_blocked).
 fn repair_held(kind: &str, operation_lock: &Path) -> Option<Value> {
     let op = match kind {
         "restart_app" => "app_restart",
+        "update_check" => "app_update_check",
         "update_app" => "app_update_run",
         _ => return None,
     };
-    apps_held(op, operation_lock)
+    apps_held(op, &Value::Null, operation_lock)
 }
+
+/// A page whose every request needs the PIN, on the server too.
+#[derive(Clone, Copy)]
+enum PinPage {
+    Cards,
+    Nest,
+    Apps,
+    FanProgram,
+}
+/// Why a page that always needs the PIN refuses: no PIN chosen yet, or this browser not
+/// signed in.
+fn pin_page_refused(gate: &mut Gate, request: &Value, page: PinPage) -> Option<Value> {
+    if !gate.pin_set() {
+        let words = match page {
+            PinPage::Cards => "The Backup cards page needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
+            PinPage::Nest => "The Family Nest page needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
+            PinPage::FanProgram => "Letting NekoServer control this fan switches off another program, so it needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
+            PinPage::Apps => "App controls need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
+        };
+        return Some(refuse("E43", words));
+    }
+    (!gate.signed_in(request)).then(|| coded("E43"))
+}
+/// A PIN asked for before one was chosen.
+const NO_PIN: &str = "Your server has no PIN yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh";
 
 /// Restart a server app, or close a desktop app (the PIN is already checked).
 fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
-    if let Some(refused) = apps_held(op, Path::new(*common::OPERATION_LOCK)) {
+    if let Some(refused) = apps_held(op, request, Path::new(*common::OPERATION_LOCK)) {
         return refused;
     }
     let process = || {
@@ -1355,75 +1811,90 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
             .filter(|p| (2..=u64::from(u32::MAX)).contains(p))?;
         Some((pid as u32, request["start"].as_u64()?))
     };
+    if let "desktop_close" | "desktop_force" = op {
+        return match process() {
+            Some((pid, start)) => apps::Close {
+                host: service.host.clone(),
+                pid,
+                start,
+                force: op == "desktop_force",
+                actions: &service.actions,
+            }
+            .start(),
+            None => refuse("E42", "Which program? Reload the page and try again."),
+        };
+    }
+    // Every server app control needs the dashboard's settings.
+    let Some(config) = &service.config else {
+        return refuse("E42", "App controls are switched off on this server");
+    };
     match op {
-        "app_restart" => match (&service.config, request["app"].as_str()) {
-            (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(app)) => apps::Restart {
+        "app_restart" => match request["app"].as_str() {
+            Some(app) => apps::Restart {
                 config,
                 app,
                 actions: &service.actions,
             }
             .start(),
-            _ => refuse("E42", "Which app?"),
+            None => refuse("E42", "Which app? Reload the page and try again."),
         },
-        "app_update_now" => match (
-            &service.config,
-            request["app"].as_str(),
-            request["sig"].as_str(),
-        ) {
-            (None, ..) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(app), Some(sig)) => update_now(config, app, sig),
-            _ => refuse("E42", "Which update?"),
+        "app_update_now" => match (request["app"].as_str(), request["sig"].as_str()) {
+            (Some(app), Some(sig)) => update_now(config, app, sig),
+            _ => refuse("E42", "Which update? Reload the page and try again."),
         },
         // Both start a background service, so closing the page stops nothing; the
         // Updates page shows its progress (its job report).
-        "app_upgrade_nekoserver" => match (&service.config, request["tag"].as_str()) {
-            (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(tag)) => start_upgrade(config, tag),
-            _ => refuse("E42", "Which release?"),
+        "app_upgrade_nekoserver" => match request["tag"].as_str() {
+            Some(tag) => start_upgrade(config, tag),
+            None => refuse("E42", "Which release? Reload the page and try again."),
         },
         // "Add them" or "No thanks" for the recommended download sources an update found
         // Prowlarr lacking (media-connect.py): a background service, as for the upgrade.
-        "app_recommended_sources" => match (&service.config, request["answer"].as_str()) {
-            (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(_), Some(answer @ ("yes" | "no"))) => start_recommended_sources(answer),
-            _ => refuse("E42", "Add them, or not?"),
+        "app_recommended_sources" => match request["answer"].as_str() {
+            Some(answer @ ("yes" | "no")) => start_recommended_sources(config, answer),
+            _ => refuse(
+                "E42",
+                "Add the new sources, or not? Reload the page and try again.",
+            ),
         },
         // The TMDB key streaming in Jellyfin needs, pasted on the dashboard: given to
         // P2P Stream by a background service (p2p_stream.py set-key).
-        "app_streaming_key" => match (&service.config, request["key"].as_str()) {
-            (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(key)) => start_streaming_key(config, key),
-            _ => refuse("E42", "Which key?"),
+        "app_streaming_key" => match request["key"].as_str() {
+            Some(key) => start_streaming_key(config, key),
+            None => refuse("E42", "Which key? Reload the page and try again."),
         },
+        // The Downloads through a VPN card on the Apps page: switch it on or off, or give a
+        // new VPN file; set up by a background service (download_vpn.py apply).
+        "app_download_vpn" => download_vpn(config, request),
+        OLD_BACKUPS_GO => old_backups_go(config, request),
+        // The Add apps page: setup run for one app or extra, by a background service
+        // (add_apps.py), so closing the page stops nothing; the page shows its progress.
+        "app_add" => start_add(config, request),
         // "Join the beta" or "Leave the beta" on the Updates page.
-        "app_release_channel" => match (&service.config, request["channel"].as_str()) {
-            (None, _) => refuse("E42", "App controls are switched off on this server"),
-            (Some(config), Some(channel @ ("beta" | "stable"))) => choose_channel(config, channel),
-            _ => refuse("E42", "Join the beta, or leave it?"),
-        },
-        "app_update_run" | "app_update_check" => match &service.config {
-            None => refuse("E42", "App controls are switched off on this server"),
-            Some(config) => start_update_job(
-                config,
-                op,
-                request["app"].as_str().unwrap_or(""),
-                request["sig"].as_str().unwrap_or(""),
+        "app_release_channel" => match request["channel"].as_str() {
+            Some(channel @ ("beta" | "stable")) => choose_channel(config, channel),
+            _ => refuse(
+                "E42",
+                "Join the beta, or leave it? Reload the page and try again.",
             ),
         },
+        "app_update_run" | "app_update_check" => start_update_job(
+            config,
+            op,
+            request["app"].as_str().unwrap_or(""),
+            request["sig"].as_str().unwrap_or(""),
+        ),
         // Ask Neko (assist.rs): the question made ready for the model, a suggested repair
         // checked, an approved one run.
-        "app_ask" | "app_assist_check" | "app_assist_run" => match &service.config {
-            None => refuse("E42", "App controls are switched off on this server"),
-            Some(config) => assistant(service, config, op, request),
-        },
+        "app_ask" | "app_assist_check" | "app_assist_run" => {
+            assistant(service, config, op, request)
+        }
         // The Media folders page (media_folders.rs): its changes are made as root by
         // media_locations.py, in a service of their own, so closing the page stops nothing.
-        "app_media_state" | "app_media_change" | "app_media_browse" => match &service.config {
-            None => refuse("E42", "App controls are switched off on this server"),
-            Some(config) => media_request(service, config, op, request),
-        },
-        // The Drives page (storage.rs, 1.0.1): its jobs run as root in a service of their own.
+        "app_media_state" | "app_media_change" | "app_media_browse" => {
+            media_request(service, config, op, request)
+        }
+        // The Drives page (storage.rs): its jobs run as root in a service of their own.
         "app_storage_state"
         | "app_storage_look"
         | "app_drive_use"
@@ -1433,75 +1904,90 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         | "app_data_delete_old"
         | "app_mirror_add"
         | "app_data_retry"
-        | "app_data_give_up" => match &service.config {
-            None => refuse("E42", "App controls are switched off on this server"),
-            Some(config) => storage_request(service, config, op, request),
-        },
-        "desktop_close" | "desktop_force" => match process() {
-            Some((pid, start)) => apps::Close {
-                host: service.host.clone(),
-                pid,
-                start,
-                force: op == "desktop_force",
-                actions: &service.actions,
-            }
-            .start(),
-            None => refuse("E42", "Which program?"),
-        },
-        _ => refuse("E42", "Request not supported"),
+        | "app_data_give_up" => storage_request(service, config, op, request),
+        _ => refuse(
+            "E42",
+            "This request is not supported. Reload the page and try again.",
+        ),
     }
 }
 
+/// The app SSD's folder, when it is mounted and is the drive setup chose
+/// (backup::guard_data): the place the app controls keep what they change.
+fn guarded_ssd(config: &Path, cfg: &Value) -> Result<PathBuf> {
+    let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
+    crate::backup::guard_data(config, &data)?;
+    Ok(data)
+}
 /// A request of the Media folders page (the PIN is already checked). A change needs the
 /// app SSD: the code that makes it, and the settings, are kept there.
 fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
     let cfg = common::json(config, 64000);
     if op == "app_media_change" {
-        let connected = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-            .and_then(|data| crate::backup::guard_data(config, &data));
+        let connected = guarded_ssd(config, &cfg);
         if connected.is_err() {
-            return refuse("E47", "The app SSD is not connected, so your media folders can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
+            return refuse("E47", "Your apps drive is not connected, so your media folders can't be changed now. Nothing was changed. Connect the drive, or restart your server, then try again.");
+        }
+        if let Some(refused) = media_change_waits(request, &apps::journals()) {
+            return refused;
         }
     }
-    media_folders::answer(&service.media, op, request, &cfg)
-        .unwrap_or_else(|| refuse("E42", "Request not supported"))
+    media_folders::answer(&service.media, op, request, &cfg).unwrap_or_else(|| {
+        refuse(
+            "E42",
+            "This request is not supported. Reload the page and try again.",
+        )
+    })
+}
+/// A Media folders change restarts the media apps and writes into their settings, so it
+/// waits as the TMDB key does. A look changes nothing and never waits (as in
+/// media_locations.py), or the page could not show the folders while a job is unfinished.
+fn media_change_waits(request: &Value, journals: &[&Path; 7]) -> Option<Value> {
+    if request["change"] == "look" {
+        return None;
+    }
+    job_waits(apps::Change::Settings, journals)
 }
 /// A request of the Drives page (the PIN is already checked). A job needs the app SSD:
 /// the code that runs it, and the settings, are kept there.
 fn storage_request(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
     let cfg = common::json(config, 64000);
     if op != "app_storage_state" {
-        let connected = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-            .and_then(|data| crate::backup::guard_data(config, &data));
+        let connected = guarded_ssd(config, &cfg);
         if connected.is_err() {
-            return refuse("E47", "The app SSD is not connected, so your drives can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
+            return refuse("E47", "Your apps drive is not connected, so your drives can't be changed now. Nothing was changed. Connect the drive, or restart your server, then try again.");
         }
     }
-    storage::answer(&service.storage, op, request, &cfg)
-        .unwrap_or_else(|| refuse("E42", "Request not supported"))
+    storage::answer(&service.storage, op, request, &cfg).unwrap_or_else(|| {
+        refuse(
+            "E42",
+            "This request is not supported. Reload the page and try again.",
+        )
+    })
 }
 /// Ask Neko's three requests (the PIN is already checked). The app SSD must be the one
 /// setup chose, and the assistant set up on it.
 fn assistant(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
+    // One time limit for making a question ready, the SSD's check included, well inside
+    // the web service's wait for this answer.
+    let until = Instant::now() + assist::PREPARE;
     let cfg = common::json(config, 64000);
-    let Ok(data) = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-    else {
-        return refuse("E42", "The app SSD is not connected, so Neko can't look");
+    let Ok(data) = guarded_ssd(config, &cfg) else {
+        return refuse(
+            "E42",
+            "Your apps drive is not connected, so Ask Neko can't check your server right now. Connect the drive, then try again.",
+        );
     };
     let Some(model) = assist::model(&cfg, &data) else {
-        return refuse("E42", "The AI assistant is not set up on this server");
+        return refuse("E42", "Ask Neko is not set up on this server.");
     };
     let status = common::json(Path::new(assist::STATUS), 2_000_000);
     if op == "app_ask" {
-        // One time limit for making the question ready, well inside the web service's
-        // wait for this answer.
-        let until = Instant::now() + assist::PREPARE;
         // Downloaded during setup, never shipped with NekoServer: when it is not there
         // (yet), say so rather than ask Ollama for it.
         let have = assist::ollama_models(assist::OLLAMA);
         if let Some(why) = assist::model_missing(&data, &model, have.as_deref()) {
-            return refuse("E21", &format!("{}: {why}", assist::NOT_AVAILABLE));
+            return refuse("E21", &sentences([assist::NOT_AVAILABLE, &why]));
         }
         return ask(&cfg, &data, &status, &model, request, until);
     }
@@ -1608,10 +2094,10 @@ fn run_repair(
             if let Some(why) =
                 assist::job_blocked(Path::new(*common::OPERATION_LOCK), &assist::unit_active)
             {
-                return refuse(
-                    "E47",
-                    &format!("Not now: {why}. Try again once it has finished."),
-                );
+                return refuse("E47", &not_now(&why));
+            }
+            if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
+                return refused;
             }
             match common::probe(&["systemctl", "start", "--no-block", unit], 30) {
                 (0, _) => {
@@ -1619,50 +2105,76 @@ fn run_repair(
                 }
                 _ => refuse(
                     "E47",
-                    "The backup could not be started; the Backups page shows why",
+                    "The backup couldn't start. The Backups page shows why.",
                 ),
             }
         }
-        _ => refuse("E42", "That is not one of Neko's repairs"),
+        _ => refuse("E42", "Ask Neko can't run that fix."),
     }
 }
 /// "Install at the next update night" for a version the daily check found: it skips its
 /// settling days (an urgent fix, say). The PIN is already checked.
 fn update_now(config: &Path, app: &str, sig: &str) -> Value {
     if !crate::updates::valid_signature(sig) {
-        return refuse("E42", "Which update?");
+        return refuse("E42", "Which update? Reload the page and try again.");
     }
     let cfg = common::json(config, 64000);
-    let chosen = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-        .and_then(|data| crate::updates::approve(&data, app, sig));
+    let chosen =
+        guarded_ssd(config, &cfg).and_then(|data| crate::updates::approve(&data, app, sig));
     match chosen {
         Ok(version) => {
-            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night (Wednesday night), with a snapshot first.")})
+            let next = crate::collect::timer_of("nekoserver-updates")["next_run_at"].as_f64();
+            json!({"ok": true, "message": format!("{app} {version} will be installed at the next update night ({}). Your server checks it afterwards and goes back to the old version if it fails.", update_night(&cfg, next))})
         }
         Err(e) => refuse("E42", &e.to_string()),
     }
 }
-/// "Upgrade NekoServer" to the release the daily check offered: upgrade.py, as a
-/// background service (nekoserver-upgrade@<tag>), so closing the page stops nothing.
+/// When the weekly update night next runs, as people say it: from its timer's next run
+/// (`next_run_at`), which is not tonight once the night's run is past and skips the 1st of
+/// the month; else the day setup's "update_day" names (Mon to Sun, Wednesday when it is
+/// not set).
+fn update_night(cfg: &Value, next_run_at: Option<f64>) -> String {
+    use chrono::TimeZone;
+    if let Some(at) = next_run_at.and_then(|at| chrono::Local.timestamp_opt(at as i64, 0).single())
+    {
+        return at.format("%H:%M on %A %-d %B").to_string();
+    }
+    let day = match cfg["maintenance"]["update_day"].as_str().unwrap_or("Wed") {
+        "Mon" => "Monday",
+        "Tue" => "Tuesday",
+        "Thu" => "Thursday",
+        "Fri" => "Friday",
+        "Sat" => "Saturday",
+        "Sun" => "Sunday",
+        _ => "Wednesday",
+    };
+    format!("{day} night")
+}
 /// The answer to the new recommended download sources, given to setup's own step.
-fn start_recommended_sources(answer: &str) -> Value {
+fn start_recommended_sources(config: &Path, answer: &str) -> Value {
+    if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
+        return refused;
+    }
+    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
+        return refused;
+    }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
     let said = if answer == "yes" {
-        "Adding the new download sources to Prowlarr. It takes a minute; they are then in Prowlarr's list."
+        "Adding the new download sources to Prowlarr. This takes a minute. Then you find them in Prowlarr's list."
     } else {
-        "Prowlarr is left as it is. The new sources can still be added in Prowlarr itself."
+        "Prowlarr stays as it is. You can still add the new sources in Prowlarr itself."
     };
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => json!({"ok": true, "message": said}),
         _ => refuse(
             "E47",
-            "That could not be started. Is setup or an update running? Try again when it has finished.",
+            "NekoServer couldn't start this. Setup or an update may be running. Try again when it is done.",
         ),
     }
 }
 /// One fact of where the pasted TMDB key waits for the service that gives it to P2P
-/// Stream, which removes it (shared.json "streaming_key", p2p_stream.py KEY_WAITING).
+/// Stream, which removes it once it is given (shared.json "streaming_key", p2p_stream.py
+/// KEY_WAITING).
 fn streaming_key(fact: &str) -> &'static str {
     common::SHARED["streaming_key"][fact].as_str().unwrap_or("")
 }
@@ -1673,10 +2185,10 @@ fn streaming_key(fact: &str) -> &'static str {
 fn keep_streaming_key(data: &Path, key: &str) -> std::result::Result<(), &'static str> {
     let folder = data.join(streaming_key("folder"));
     if !fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
-        return Err("The apps drive has no place for the key yet: setup has not run since NekoServer was updated. Run the upgrade again, or setup (sudo bash install.sh), then paste the key again. Nothing was changed.");
+        return Err("Nothing was changed. Your apps drive has no place for the key yet, because setup has not run since NekoServer was updated. Run the upgrade again, or run setup again, then paste the key again. The setup command is: sudo bash install.sh");
     }
     common::atomic(&folder.join(streaming_key("file")), key.as_bytes(), 0o600)
-        .map_err(|_| "The key could not be written on the apps drive. Nothing was changed.")
+        .map_err(|_| "The key couldn't be saved on your apps drive. Nothing was changed.")
 }
 /// A TMDB key as themoviedb.org shows it (Settings, API): the API Key, 32 hexadecimal
 /// characters, or the longer API Read Access Token. Nothing else is written anywhere.
@@ -1696,146 +2208,398 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if !tmdb_key_shape(key) {
         return refuse(
             "E42",
-            "That does not look like a TMDB key. On themoviedb.org, open Settings, API, and copy the API Key (32 letters and digits).",
+            "That does not look like a TMDB key. On themoviedb.org, open Settings, then API, and copy the API Key. It has 32 letters and digits.",
         );
     }
     let cfg = common::json(config, 64000);
-    let Ok(data) = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-    else {
+    let Ok(data) = guarded_ssd(config, &cfg) else {
         return refuse(
             "E47",
-            "The key could not be kept on the apps drive. Is it connected? Nothing was changed.",
+            "The key couldn't be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
         );
     };
+    if let Some(refused) = job_drive_missing(&cfg) {
+        return refused;
+    }
+    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
+        return refused;
+    }
     if let Err(said) = keep_streaming_key(&data, key) {
         return refuse("E47", said);
     }
     match common::probe(
-        &["systemctl", "start", "--no-block", "nekoserver-streaming-key.service"],
+        &[
+            "systemctl",
+            "start",
+            "--no-block",
+            "nekoserver-streaming-key.service",
+        ],
         30,
     ) {
-        (0, _) => json!({"ok": true, "message": "Giving the key to streaming in Jellyfin. It takes a minute; then search in Jellyfin for a film you don't have."}),
+        (0, _) => {
+            json!({"ok": true, "message": "Giving the key to streaming in Jellyfin. This takes a minute. Then search Jellyfin for a film you do not have."})
+        }
         _ => refuse(
             "E47",
-            "That could not be started. Is setup or an update running? Try again when it has finished.",
+            "NekoServer couldn't start this. Setup or an update may be running. Try again when it is done.",
         ),
     }
+}
+/// The Downloads through a VPN card (the PIN is already checked): a new VPN file (with its
+/// login, for an OpenVPN file that asks for one) is checked and kept root-only on the app
+/// SSD, the switch is kept there too, and the background service then sets qBittorrent and
+/// Prowlarr up for it. A refused file changes nothing.
+fn download_vpn(config: &Path, request: &Value) -> Value {
+    use crate::download_vpn as vpn;
+    let switch = match request["switch"].as_str() {
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        None => None,
+        Some(_) => {
+            return refuse(
+                "E42",
+                "Switch it on, or off? Reload the page and try again.",
+            )
+        }
+    };
+    let file = request["file"].as_str().filter(|f| !f.trim().is_empty());
+    if switch.is_none() && file.is_none() {
+        return refuse("E42", "Which VPN file? Reload the page and try again.");
+    }
+    let cfg = common::json(config, 64000);
+    let Ok(data) = guarded_ssd(config, &cfg) else {
+        return refuse(
+            "E47",
+            "Your apps drive is not connected, so nothing can change now. Nothing was changed.",
+        );
+    };
+    if let Some(refused) = job_drive_missing(&cfg) {
+        return refused;
+    }
+    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
+        return refused;
+    }
+    if let Some(text) = file {
+        let login = match (request["user"].as_str(), request["password"].as_str()) {
+            (Some(u), Some(p)) if !u.is_empty() || !p.is_empty() => Some((u, p)),
+            _ => None,
+        };
+        if let Err(why) = vpn::keep(&data, text, login) {
+            return refuse("E42", &why);
+        }
+    }
+    if switch == Some(true) && vpn::kept(&data).is_none() {
+        return refuse(
+            "E42",
+            "Add the file from your VPN provider first. The VPN can't be switched on without it.",
+        );
+    }
+    if let Some(on) = switch {
+        if vpn::choose(&data, on, common::now()).is_err() {
+            return refuse(
+                "E47",
+                "Your choice couldn't be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
+            );
+        }
+    }
+    let unit = common::SHARED["download_vpn"]["service"]
+        .as_str()
+        .unwrap_or("");
+    if common::probe(&["systemctl", "start", "--no-block", unit], 30).0 != 0 {
+        return refuse(
+            "E47",
+            "NekoServer couldn't start this. Setup or an update may be running. Try again when it is done.",
+        );
+    }
+    let message = match switch {
+        Some(true) => "Switching the download VPN on. qBittorrent restarts inside the VPN. This card shows when it is running.",
+        Some(false) => "Switching the download VPN off. qBittorrent restarts without it, on your home connection.",
+        None => "The new VPN file is saved. If the VPN is on, it restarts with the new file. This card shows when it is running.",
+    };
+    json!({"ok": true, "message": message})
+}
+/// The Backups page's "Old backups may go": the backups from before the drive change
+/// that the page showed (`origins`, each kind's from the reading collect.rs old_backups)
+/// may go by the usual retention from now on. Only those: another kind, or another
+/// origin, the page did not show stays held.
+const OLD_BACKUPS_GO: &str = "app_old_backups_go";
+fn old_backups_go(config: &Path, request: &Value) -> Value {
+    let kinds = common::SHARED["old_backups"]["kinds"].as_array();
+    let origin = |o: &Value| {
+        o.as_str().is_some_and(|o| {
+            o == crate::origin::EARLIER
+                || (o.len() == 32 && o.bytes().all(|c| c.is_ascii_hexdigit()))
+        })
+    };
+    let shown = request["origins"].as_object().filter(|shown| {
+        !shown.is_empty()
+            && shown.iter().all(|(kind, list)| {
+                kinds.is_some_and(|k| k.contains(&json!(kind)))
+                    && list
+                        .as_array()
+                        .is_some_and(|l| !l.is_empty() && l.iter().all(origin))
+            })
+    });
+    let Some(shown) = shown else {
+        return refuse(
+            "E42",
+            "Which old backups? Reload the page and try again. Nothing was changed.",
+        );
+    };
+    let cfg = common::json(config, 64000);
+    let Ok(data) = guarded_ssd(config, &cfg) else {
+        return refuse(
+            "E47",
+            "Your apps drive is not connected, so nothing can change now. Nothing was changed.",
+        );
+    };
+    for (kind, list) in shown {
+        let origins: Vec<String> = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        if crate::origin::release(&data, kind, &origins).is_err() {
+            return refuse(
+                "E47",
+                "This couldn't be saved on your apps drive. Check that the drive is connected, then try again.",
+            );
+        }
+    }
+    json!({"ok": true, "message": "The backups from before the drive change can now be deleted. They are not deleted all at once. Each new backup deletes the oldest of them, so you keep as many backups as your settings ask for. Until then they stay."})
 }
 /// The channel chosen on the Updates page, kept on the SSD (updates::choose_channel); then
 /// the release check runs at once, so a beta is offered without waiting for the daily one.
 fn choose_channel(config: &Path, channel: &str) -> Value {
     let cfg = common::json(config, 64000);
-    let kept = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-        .and_then(|data| crate::updates::choose_channel(&data, channel, common::now()));
-    if kept.is_err() {
+    let kept = guarded_ssd(config, &cfg).and_then(|data| {
+        crate::updates::choose_channel(&data, channel, common::now()).map(|()| data)
+    });
+    let Ok(data) = kept else {
         return refuse(
             "E47",
-            "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
+            "Your choice couldn't be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
         );
-    }
-    let checking = common::probe(
-        &[
-            "systemctl",
-            "start",
-            "--no-block",
-            "nekoserver-update-check.service",
-        ],
-        30,
-    )
-    .0 == 0;
-    let message = match (channel, checking) {
-        ("beta", true) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
-        ("beta", false) => "You joined the beta. The newest beta is offered here after the next daily check.",
-        _ => "You left the beta. Only stable releases are offered from now on; this server stays on the release it runs until a newer stable one comes out.",
+    };
+    // The release check needs every drive (drive_missing) and no unfinished job (its unit
+    // starts Docker): otherwise the answer says the newest beta comes with a later daily
+    // check. A check already at work looked on the old channel as it began, and starting
+    // it again only joins it, so the answer says to look again once it has finished.
+    let can_start = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")).is_none()
+        && apps::unfinished_job(&apps::journals()).is_none();
+    let unit = "nekoserver-update-check.service";
+    // The check is a oneshot: while it works, systemd calls it "activating".
+    let running = crate::assist::unit_active(unit);
+    // The check first waits for the jobs' lock, which a weekly USB copy holds for hours,
+    // at most 3 hours (maintenance::job_lock). It is looked at before the check starts,
+    // because the check takes it too.
+    let lock_held = crate::assist::held(&data.join("installer/recovery.lock"));
+    let checking = can_start
+        && !running
+        && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
+    let message = match (channel, checking, running) {
+        ("beta", true, _) if lock_held => "You joined the beta. Your server looks for the newest beta when the task that is running now is done, if that is within 3 hours, and offers it here then. The Backups page shows that task. Otherwise the next daily check offers the beta.",
+        ("beta", true, _) => "You joined the beta. Your server is looking for the newest beta now. It shows up here in a minute or two.",
+        ("beta", _, true) => "You joined the beta. An update check was already running, and it started before you joined. When it is done, press Check for updates to look for the newest beta.",
+        ("beta", ..) => "You joined the beta. The newest beta shows up here after the next daily check.",
+        _ => "You left the beta. From now on you are offered only stable releases. Your server keeps the release it has now until a newer stable one comes out.",
     };
     json!({"ok": true, "message": message})
 }
+/// "Upgrade NekoServer" to the release the daily check offered: upgrade.py, as a
+/// background service (nekoserver-upgrade@<tag>), so closing the page stops nothing.
 fn start_upgrade(config: &Path, tag: &str) -> Value {
     let cfg = common::json(config, 64000);
-    let offered = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-        .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-        .is_ok_and(|data| crate::updates::offered(&data, tag));
+    let offered = guarded_ssd(config, &cfg).is_ok_and(|data| crate::updates::offered(&data, tag));
     if !offered || crate::updates::release_version(tag).is_none() {
         return refuse(
             "E42",
-            "That release is not the one offered any more; Check for updates looks again",
+            "That release is no longer the one on offer. Press Check for updates to check again.",
         );
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+    // An interrupted monthly update is left out: upgrade.py has the newer release finish it
+    // first, which is the way on when this release can't finish it. An app backup's record
+    // is said as for Update now, as no upgrade finishes it.
+    let mut journals = apps::journals();
+    journals[0] = Path::new("");
+    if let Some(refused) = job_waits(apps::Change::Apps(None), &journals) {
+        return refused;
     }
-    if let Some(drive) = upgrade_drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
-        return refuse("E47", &format!("The {drive} is not connected, so NekoServer can't be upgraded now: the upgrade needs every drive. Nothing was changed. Connect it, then press Upgrade again."));
+    if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
+        return refuse("E47", &filled(
+            "Your {drive} is not plugged in, or your server can't open it. NekoServer can't upgrade now, because the upgrade needs every drive. Nothing was changed. Connect the drive, then start the upgrade again.",
+            &[("drive", &drive)],
+        ));
     }
     let unit = format!("nekoserver-upgrade@{tag}.service");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => json!({"ok": true, "message": format!("Upgrading NekoServer to {tag}. It goes on if you close this page; the Updates page shows how far it is.")}),
-        _ => refuse("E47", "The upgrade could not be started. Is an update or a backup running? Backups shows which one."),
+        (0, _) => json!({"ok": true, "message": filled(
+            "Upgrading NekoServer to {tag}. You can close this page: the upgrade continues. The NekoServer upgrade section of the Updates page shows its progress.",
+            &[("tag", &Technical(tag))],
+        )}),
+        _ => refuse("E47", "The upgrade couldn't start. An update or a backup may be running. The Backups page shows which one."),
     }
 }
-/// The drive the upgrade needs that is not connected, as the page names it, if any. The
-/// upgrade's service needs the SSD and the HDD mounted (RequiresMountsFor), and so does
-/// the setup it runs: with one unplugged, systemd never started the service, and the
-/// page said "Upgrading" and then nothing (deep check 352). A folder a NAS shares, or a
-/// folder of the system disk, has no disk to look for.
-fn upgrade_drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
-    [("data_ssd", "application SSD"), ("media_hdd", "media HDD")]
-        .into_iter()
-        .find(|(key, _)| {
-            let record = &cfg["storage"][*key];
-            let uuid = record["uuid"].as_str().unwrap_or("");
-            let own_disk = record["folder"].is_null()
-                && !uuid.is_empty()
-                && !uuid.contains('/')
-                && !common::is_nfs_identity(uuid);
-            own_disk && !by_uuid.join(uuid).exists()
-        })
-        .map(|(_, name)| name)
+/// The service that adds `item` (nekoserver-add@<instance>.service), its instance built
+/// only from the items and ticks shared.json lists ("add_apps"), never from the page's
+/// words: None for anything else. `option`: the page's tick, for an item that has one.
+fn add_unit(item: &str, option: bool) -> Option<String> {
+    let facts = &common::SHARED["add_apps"];
+    let known = facts["items"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|known| *known == item)?;
+    let instance = match facts["choices"][known].as_str() {
+        Some(choice) if option => format!("{known}:{choice}"),
+        _ => known.to_string(),
+    };
+    Some(format!(
+        "{}{instance}.service",
+        facts["unit"].as_str().unwrap_or("nekoserver-add@")
+    ))
+}
+/// "Add" on the Add apps page (the PIN is already checked): setup for one app or extra,
+/// started as a background service. Refused when the page's list says it can't be on this
+/// PC, while an upgrade or an unfinished app update is at work, and with a drive away
+/// (setup needs them all). Another add, a drives job or a drive move holds the operation
+/// lock, and app changes wait for it (apps_held).
+fn start_add(config: &Path, request: &Value) -> Value {
+    let item = request["item"].as_str().unwrap_or("");
+    let Some(unit) = add_unit(item, request["option"] == true) else {
+        return refuse("E42", "This can't be added from the dashboard");
+    };
+    let cfg = common::json(config, 2_000_000);
+    let listed = cfg["add_apps"]["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i["id"] == item));
+    if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
+        return refuse(
+            "E42",
+            &filled(
+                "This can't be added on this server: {why}",
+                &[("why", &why)],
+            ),
+        );
+    }
+    if let Some(refused) = job_waits(apps::Change::Apps(None), &apps::journals()) {
+        return refused;
+    }
+    if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
+        return refuse("E47", &filled(
+            "Your {drive} is not plugged in, or your server can't open it. Setup needs every drive. Nothing was changed. Connect the drive, then press Add again.",
+            &[("drive", &drive)],
+        ));
+    }
+    let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
+    match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
+        (0, _) => json!({"ok": true, "message": filled(
+            "Adding {title}. You can close this page: adding continues. The Add apps page shows its progress.",
+            &[("title", &title)],
+        )}),
+        _ => refuse("E47", "NekoServer couldn't start this. Setup, an upgrade or a backup may be running. Try again when it is done."),
+    }
+}
+/// The drive a background job needs that is not connected, as the page names it, if any.
+/// The services the dashboard's buttons start (an upgrade, Update now, Check for updates,
+/// the recommended download sources, the TMDB key, the download VPN, Neko's backup run)
+/// need the SSD and the HDD mounted (RequiresMountsFor): with one unplugged, systemd never
+/// starts the service while `systemctl start --no-block` still succeeds, and the page
+/// would say "started" and then nothing, so the button is refused first (joining the beta
+/// keeps the choice and leaves the release check to a later daily one). A folder a NAS
+/// shares, or a folder of the system disk, has no disk to look for; a folder of the one
+/// drive both roles share (common::ONE_DRIVE) is looked for as that drive. A drive that
+/// is there but did not mount (a Btrfs mirror that lost a disk, an ext4 disk that needs a
+/// check) stops the services the same way.
+fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
+    [
+        ("data_ssd", "data_mount", "apps drive"),
+        ("media_hdd", "media_mount", "media drive"),
+    ]
+    .into_iter()
+    .find(|(key, mount, _)| {
+        let record = &cfg["storage"][*key];
+        let uuid = record["uuid"].as_str().unwrap_or("");
+        let own_disk = record["folder"]
+            .as_str()
+            .is_none_or(|f| Path::new(f).starts_with(common::ONE_DRIVE))
+            && !uuid.is_empty()
+            && !uuid.contains('/')
+            && !common::is_nfs_identity(uuid);
+        own_disk
+            && (!by_uuid.join(uuid).exists()
+                || cfg[*mount]
+                    .as_str()
+                    .is_some_and(|m| !common::mounted(Path::new(m))))
+    })
+    .map(|(.., name)| name)
+}
+/// The refusal of a button whose background job needs a drive that is not connected.
+fn job_drive_missing(cfg: &Value) -> Option<Value> {
+    drive_missing(cfg, Path::new("/dev/disk/by-uuid")).map(|drive| {
+        refuse("E47", &filled(
+            "Your {drive} is not plugged in, or your server can't open it. This needs every drive. Nothing was changed. Connect the drive, then try again.",
+            &[("drive", &drive)],
+        ))
+    })
 }
 /// "Update now" for one app, to the version `sig` shown on the page
 /// (nekoserver-update-now@<app>:<sig>: the same snapshot, update, checks and undo as on
 /// the update night), or "Check for updates" (the daily check, now).
 fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
+    let cfg = common::json(config, 64000);
+    if let Some(refused) = job_drive_missing(&cfg) {
+        return refused;
+    }
     let unit = if op == "app_update_check" {
         "nekoserver-update-check.service".to_string()
     } else {
-        let cfg = common::json(config, 64000);
         let Some(app) = apps::installed(&cfg).into_iter().find(|a| *a == app) else {
-            return refuse("E42", "That app isn't installed on this server");
+            // A part beside the apps (maintenance/parts.rs) has no Update now.
+            let part = crate::maintenance::parts::PARTS
+                .iter()
+                .any(|p| p.name == app);
+            return refuse("E42", match part {
+                true => "This part updates only on an update night. On the Updates page, choose to install it at the next update night.",
+                false => "That app is not installed on this server",
+            });
         };
         let waiting = crate::updates::valid_signature(sig)
-            && common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))
-                .and_then(|data| crate::backup::guard_data(config, &data).map(|()| data))
-                .is_ok_and(|data| {
-                    crate::updates::exact(&crate::updates::pending(&data), app, sig, &|_| true)
-                        .is_some()
-                });
+            && guarded_ssd(config, &cfg).is_ok_and(|data| {
+                crate::updates::exact(&crate::updates::pending(&data), app, sig, &|_| true)
+                    .is_some()
+            });
         if !waiting {
             return refuse(
                 "E42",
-                "That version is not waiting any more; Check for updates looks again",
+                "That version is no longer waiting to be installed. Press Check for updates to check again.",
             );
         }
         format!("nekoserver-update-now@{app}:{sig}.service")
     };
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job} is still waiting to be finished; NekoServer finishes it on its own. Try again after that."));
+    if let Some(refused) = job_waits(apps::Change::Apps(None), &apps::journals()) {
+        return refused;
     }
     let started = common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 == 0;
     update_job_answer(op, app, started)
 }
 /// What "Update now" and "Check for updates" answer: the app by its name ("Jellyfin",
-/// not "jellyfin"), and a check that could not start called a check, not an update
-/// (deep check 309).
+/// not "jellyfin"), and a check that could not start called a check, not an update.
 fn update_job_answer(op: &str, app: &str, started: bool) -> Value {
     let check = op == "app_update_check";
     match (check, started) {
-        (true, true) => json!({"ok": true, "message": "Looking for new versions now. The Updates page shows what it finds."}),
-        (false, true) => json!({"ok": true, "message": format!("{}: updating now, with a snapshot first. It goes on if you close this page; the Updates page shows how far it is.", apps::app_name(app))}),
-        (true, false) => refuse("E47", "The check for updates could not be started. Is an update or a backup running? Backups shows which one."),
-        (false, false) => refuse("E47", &format!("The update of {} could not be started. Is another update or backup running? Backups shows which one.", apps::app_name(app))),
+        (true, true) => json!({"ok": true, "message": "Checking for app updates now. The Updates page shows what it finds."}),
+        (false, true) => json!({"ok": true, "message": filled(
+            "Updating {app} now. A snapshot is taken first, so the previous version can be put back. You can close this page: the update continues. The Updates page shows its progress.",
+            &[("app", &apps::app_name(app))],
+        )}),
+        (true, false) => refuse("E47", "The check for app updates couldn't start. An update or a backup may be running. The Backups page shows which one."),
+        (false, false) => refuse("E47", &filled(
+            "The update of {app} couldn't start. Another update or a backup may be running. The Backups page shows which one.",
+            &[("app", &apps::app_name(app))],
+        )),
     }
 }
 /// The temperatures detection watches: every sensor that can be read when it starts.
@@ -1855,18 +2619,20 @@ fn detect_unsafe(c: &Controller, watched: &[String]) -> Option<&'static str> {
         .map(|id| c.temperature(id))
         .collect::<Vec<_>>();
     if readings.iter().any(Option::is_none) {
-        return Some("Detection stopped: a temperature could no longer be read");
+        return Some("Fan detection stopped because a temperature could no longer be read");
     }
     // The same limits as normal fan control (near a sensor's own critical limit, or
     // 95 °C), with detection's lower 85 °C ceiling on top.
     if c.emergency().is_some() {
-        return Some("Detection stopped: a sensor reached its critical temperature");
+        return Some(
+            "Fan detection stopped because a sensor got close to its highest safe temperature",
+        );
     }
     readings
         .iter()
         .flatten()
         .any(|v| *v >= 85.0)
-        .then_some("Detection stopped: the computer got too warm (85 °C)")
+        .then_some("Fan detection stopped because your server got too warm (85 °C)")
 }
 /// Wait `seconds`, watching for a stop, a cancel and the temperatures.
 fn detect_wait(
@@ -1881,10 +2647,18 @@ fn detect_wait(
             return Some(why);
         }
         if cancel.load(Ordering::SeqCst) || STOP.load(Ordering::SeqCst) {
-            return Some("Detection stopped; the motherboard is in charge again");
+            return Some("Fan detection stopped. The motherboard controls the fans again.");
         }
     }
     None
+}
+/// Detection's error in words: when it stopped because of something its wait saw
+/// (`why`: too warm, Stop pressed), that reason.
+fn detect_error_said(e: fans::DetectError, why: Option<&str>) -> String {
+    match (e, why) {
+        (fans::DetectError::Stopped, Some(reason)) => reason.to_string(),
+        (e, _) => e.to_string(),
+    }
 }
 fn detect_finished(
     f: &mut Fans,
@@ -1893,13 +2667,14 @@ fn detect_finished(
     match result {
         Ok(found) => {
             for (output, fans_found) in &found {
+                let min = fans::floor_of(output);
                 let entry = f
                     .controller
                     .settings
                     .entry(output.clone())
                     .or_insert(Setting {
                         mode: fans::Mode::Automatic,
-                        min: fans::MIN_FLOOR,
+                        min,
                         name: String::new(),
                         fans: vec![],
                     });
@@ -1908,7 +2683,7 @@ fn detect_finished(
             f.detect = match f.save() {
                 Ok(()) => json!({"running": false, "result": found}),
                 Err(_) => {
-                    json!({"running": false, "result": found, "error": "Found the fans, but couldn't save it (E46)"})
+                    json!({"running": false, "result": found, "error": "The fans were found, but the result couldn't be saved (E46)"})
                 }
             };
         }
@@ -1917,6 +2692,10 @@ fn detect_finished(
 }
 fn start_detect(service: &Arc<Service>) -> Value {
     let mut f = service.fans();
+    let total = f.controller.inventory.detectable().len();
+    if total == 0 {
+        return refuse("E42", "There is no fan output to test");
+    }
     if f.detecting.swap(true, Ordering::SeqCst) {
         return refuse("E42", "Fan detection is already running");
     }
@@ -1926,7 +2705,7 @@ fn start_detect(service: &Arc<Service>) -> Value {
         f.detecting.store(false, Ordering::SeqCst);
         return refuse(
             "E42",
-            "No temperature can be read, so fans can't be tested safely",
+            "No temperature can be read, so the fans can't be tested safely",
         );
     }
     f.cancel.store(false, Ordering::SeqCst);
@@ -1936,11 +2715,10 @@ fn start_detect(service: &Arc<Service>) -> Value {
         f.detecting.store(false, Ordering::SeqCst);
         return refuse(
             "E42",
-            "A fan didn't go back to the motherboard, so detection can't start",
+            "A fan didn't go back to motherboard control, so fan detection can't start",
         );
     }
     let inventory = f.controller.inventory.clone();
-    let total = inventory.outputs.len();
     f.detect = json!({"running": true, "done": 0, "total": total, "step": "Starting"});
     let (detecting, cancel) = (f.detecting.clone(), f.cancel.clone());
     // Its own journal: a crash mid-test still hands these fans back.
@@ -1952,7 +2730,7 @@ fn start_detect(service: &Arc<Service>) -> Value {
         let mut why = None;
         let result = fans::detect(&mut probe, |c, seconds| {
             if seconds == 7 {
-                let step = format!("Testing output {} of {total}", done + 1);
+                let step = format!("Testing fan output {} of {total}", done + 1);
                 service.fans().detect =
                     json!({"running": true, "done": done, "total": total, "step": step});
                 done += 1;
@@ -1960,10 +2738,7 @@ fn start_detect(service: &Arc<Service>) -> Value {
             why = detect_wait(c, seconds, &cancel, &watched);
             why.is_none()
         });
-        let result = result.map_err(|e| match (e.as_str(), why) {
-            ("Stopped", Some(reason)) => reason.to_string(),
-            _ => e,
-        });
+        let result = result.map_err(|e| detect_error_said(e, why));
         {
             let mut f = service.fans();
             detect_finished(&mut f, result);
@@ -1979,12 +2754,12 @@ fn start_detect(service: &Arc<Service>) -> Value {
     json!({"ok": true})
 }
 
-fn load_settings(config: &Path) -> BTreeMap<String, Setting> {
+pub(crate) fn load_settings(config: &Path) -> BTreeMap<String, Setting> {
     common::json(&config.join("fans.json"), 1_000_000)["outputs"]
         .as_object()
         .map(|m| {
             m.iter()
-                .filter_map(|(k, v)| Some((k.clone(), fans::setting_from(v).ok()?)))
+                .filter_map(|(k, v)| Some((k.clone(), fans::setting_for(&[k], v).ok()?)))
                 .collect()
         })
         .unwrap_or_default()
@@ -1996,11 +2771,10 @@ pub fn restore(hwmon: &Path, saved: &Value) -> (usize, BTreeMap<String, fans::Or
     let mut restored = 0;
     let mut left = BTreeMap::new();
     for (id, original) in fans::originals_from(saved) {
-        match inventory.outputs.iter().find(|x| x.id == id) {
-            Some(out) if fans::restore_output(out, &original) => restored += 1,
-            _ => {
-                left.insert(id, original);
-            }
+        if fans::restore_in(&inventory, &id, &original) {
+            restored += 1;
+        } else {
+            left.insert(id, original);
         }
     }
     (restored, left)
@@ -2066,9 +2840,12 @@ fn unreadable_journals(run_dir: &Path) -> Vec<PathBuf> {
 fn report_unreadable(run_dir: &Path) -> Option<String> {
     let bad = unreadable_journals(run_dir);
     (!bad.is_empty()).then(|| {
-        format!(
-            "A fan recovery record can't be read and was kept for checking: {}. Check that every fan is back with the motherboard (Help, Fans don't change)",
-            bad.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+        filled(
+            "Some fans may not be back under motherboard control: NekoServer couldn't read the file that says which fans it changed. Check that every fan behaves normally again. In Help, \"Fans don't change\" says how. The file was saved for checking: {files}",
+            &[(
+                "files",
+                &Technical(listed(bad.iter().map(|p| p.display()), How::And)),
+            )],
         )
     })
 }
@@ -2078,6 +2855,7 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
     let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     // SAFETY: getgrnam reads the group database; the name is a NUL-terminated constant.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let gid = unsafe {
         let g = libc::getgrnam(GROUP.as_ptr() as *const libc::c_char);
         if g.is_null() {
@@ -2092,6 +2870,12 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
     } else {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
+    answer_on(listener, service);
+    Ok(())
+}
+
+/// The web server's requests on `listener`, each answered on a thread of its own.
+pub(crate) fn answer_on(listener: UnixListener, service: Arc<Service>) {
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             // One thread per request: a slow lighting answer never holds up a fan change.
@@ -2102,7 +2886,9 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
                 let Ok(reading) = stream.try_clone() else {
                     return;
                 };
-                if BufReader::new(reading.take(65536))
+                // Room for the largest request the web service passes on: a VPN file
+                // (serve.rs VPN_FILE_BODY) with the PIN and the login.
+                if BufReader::new(reading.take(REQUEST_LINE))
                     .read_line(&mut line)
                     .is_err()
                 {
@@ -2110,14 +2896,16 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
                 }
                 let reply = match serde_json::from_str::<Value>(&line) {
                     Ok(request) if request.is_object() => answer(&service, &request),
-                    _ => refuse("E42", "Request not supported"),
+                    _ => refuse(
+                        "E42",
+                        "This request is not supported. Reload the page and try again.",
+                    ),
                 };
                 let mut stream = stream;
                 let _ = writeln!(stream, "{reply}");
             });
         }
     });
-    Ok(())
 }
 
 /// Lighting is re-applied at start (OpenRGB may start later) and after a failed change,
@@ -2139,6 +2927,28 @@ fn retry_lights(service: Arc<Service>) {
             }
         }
     });
+}
+
+/// How often the other programs that control a Mac's fans are looked for.
+const PROGRAMS_EVERY: Duration = Duration::from_secs(10);
+/// On a thread of its own, so a slow answer from systemd never holds up a fan step. Until
+/// the first answer, a Mac's fans stay with the Mac. It is started once, and only when
+/// `needed`: a computer without a Mac's fan never has it. True once it runs.
+pub(crate) fn watch_programs(service: &Arc<Service>, watched: bool, needed: bool) -> bool {
+    if watched || !needed {
+        return watched;
+    }
+    let service = service.clone();
+    thread::spawn(move || {
+        while !STOP.load(Ordering::SeqCst) {
+            service.look_after_programs();
+            let looked = Instant::now();
+            while looked.elapsed() < PROGRAMS_EVERY && !STOP.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
+    true
 }
 
 /// One step of fan control (outputs found again every minute, or when one moved).
@@ -2189,9 +2999,13 @@ pub fn run(a: &Args) -> Result<()> {
         }
         if !left.is_empty() {
             return Err(Error::new(
-                "Some fan outputs did not go back to the motherboard; they are retried when the service starts",
+                "Some fan outputs didn't go back to the motherboard. NekoServer tries again when this service starts",
             ));
         }
+        return Ok(());
+    }
+    if a.flag("await-drives") {
+        crate::startup::await_drives(&common::json(&a.path("config")?, 2_000_000));
         return Ok(());
     }
     let config = PathBuf::from(CONFIG_DIR);
@@ -2200,6 +3014,7 @@ pub fn run(a: &Args) -> Result<()> {
         return set_pin(&config);
     }
     // SAFETY: installing a handler that only stores to an atomic flag.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe {
         libc::signal(
             libc::SIGTERM,
@@ -2250,6 +3065,7 @@ pub fn run(a: &Args) -> Result<()> {
     fans_state.recovery = recovery;
     let options = Options {
         fans: fans_on,
+        lights_missing: a.0.get("lights-missing").cloned(),
         config: a
             .0
             .contains_key("config")
@@ -2257,6 +3073,7 @@ pub fn run(a: &Args) -> Result<()> {
             .transpose()?,
         media: media_folders::Folders::default(),
         storage: storage::Storage::default(),
+        programs: FanPrograms::new(&config, Arc::new(|a| common::probe(a, 30))),
     };
     // An app restart cut off part-way (the service stopped by force, or the computer
     // restarted): its parts run again once no backup or update needs the apps stopped.
@@ -2276,8 +3093,13 @@ pub fn run(a: &Args) -> Result<()> {
     if lighting {
         retry_lights(service.clone());
     }
+    // A program switched off before is put back even when the Mac's fan is gone.
+    let held = service.programs().holds_any();
+    let mut watched = watch_programs(&service, false, held);
     let mut rediscovered = Instant::now();
     while !STOP.load(Ordering::SeqCst) {
+        let mac = service.fans().controller.inventory.has_mac_fan();
+        watched = watch_programs(&service, watched, mac);
         fan_step(&service, &hwmon, &mut rediscovered);
         for _ in 0..20 {
             if STOP.load(Ordering::SeqCst) {
@@ -2302,7 +3124,7 @@ pub fn run(a: &Args) -> Result<()> {
     let _ = fs::remove_file(SOCKET);
     if !left.is_empty() {
         return Err(Error::new(
-            "Some fan outputs did not go back to the motherboard; they are retried when the service starts",
+            "Some fan outputs didn't go back to the motherboard. NekoServer tries again when this service starts",
         ));
     }
     Ok(())
@@ -2311,57 +3133,153 @@ pub fn run(a: &Args) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// "Old backups may go" lets go only origins as the page shows them: anything else
+    /// is refused before anything is written.
+    #[test]
+    fn old_backups_may_go_only_for_origins_shown() {
+        let config = Path::new("/nonexistent/settings.json");
+        let good = "a".repeat(32);
+        for origins in [
+            json!({}),
+            json!([good.clone()]),
+            json!({"apps": []}),
+            json!({"apps": ["../x"]}),
+            json!({"apps": [good.clone(), 5]}),
+            json!({"photos": [good.clone()]}),
+            Value::Null,
+        ] {
+            let said = old_backups_go(config, &json!({"origins": origins}));
+            assert_eq!(said["ok"], json!(false), "{said}");
+            assert!(said.to_string().contains("Which old backups?"), "{said}");
+        }
+    }
     #[test]
     fn update_answers_name_the_app_and_say_what_did_not_start() {
-        // Deep check 309: "jellyfin: updating now", and a check that could not start
-        // said "The update could not be started".
+        // The app is named as people know it ("Jellyfin", not "jellyfin"), and a check
+        // that could not start is called a check, not an update.
         let said = |op: &str, started: bool| {
             update_job_answer(op, "jellyfin", started)["message"]
                 .as_str()
                 .unwrap()
                 .to_string()
         };
-        assert!(said("app_update_run", true).starts_with("Jellyfin: updating now"));
-        assert!(said("app_update_run", false)
-            .starts_with("The update of Jellyfin could not be started"));
-        assert!(said("app_update_check", false)
-            .starts_with("The check for updates could not be started"));
-        assert!(said("app_update_check", true).starts_with("Looking for new versions now"));
+        assert!(said("app_update_run", true).starts_with("Updating Jellyfin now"));
+        assert!(said("app_update_run", false).starts_with("The update of Jellyfin couldn't start"));
+        assert!(
+            said("app_update_check", false).starts_with("The check for app updates couldn't start")
+        );
+        assert!(said("app_update_check", true).starts_with("Checking for app updates now"));
     }
 
     #[test]
+    fn install_at_the_next_update_night_names_the_day_it_is_set_to() {
+        assert_eq!(update_night(&json!({}), None), "Wednesday night");
+        assert_eq!(
+            update_night(&json!({"maintenance": {"update_day": "Sat"}}), None),
+            "Saturday night"
+        );
+        // The timer's next run says the date: next week's, once tonight's run is past.
+        let next = update_night(&json!({}), Some(1_797_422_400.0)); // 16 December 2026, noon UTC
+        assert!(next.contains(" on Wednesday 16 December"), "{next}");
+        // The answer uses it, not a fixed day.
+        let source = include_str!("control.rs");
+        let answer = &source[source.find("fn update_now(").unwrap()..];
+        let answer = &answer[..answer.find("\n}\n").unwrap()];
+        assert!(answer.contains("update_night(&cfg, next)"));
+        assert!(!answer.contains(concat!("(Wednes", "day night)")));
+    }
+    #[test]
     fn an_upgrade_is_refused_while_a_drive_is_unplugged() {
-        // Deep check 352: the page said "Upgrading" and the service never started.
+        // Without this, the page would say "Upgrading" and the service would never start.
         let by_uuid =
-            std::env::temp_dir().join(format!("neko-upgrade-drives-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-upgrade-drives-{}", std::process::id()));
         fs::create_dir_all(&by_uuid).unwrap();
         fs::write(by_uuid.join("ssd-1"), "").unwrap();
         let cfg =
             json!({"storage": {"data_ssd": {"uuid": "ssd-1"}, "media_hdd": {"uuid": "hdd-1"}}});
-        assert_eq!(upgrade_drive_missing(&cfg, &by_uuid), Some("media HDD"));
+        assert_eq!(drive_missing(&cfg, &by_uuid), Some("media drive"));
         fs::write(by_uuid.join("hdd-1"), "").unwrap();
-        assert_eq!(upgrade_drive_missing(&cfg, &by_uuid), None);
+        assert_eq!(drive_missing(&cfg, &by_uuid), None);
         // A folder a NAS shares, or one of the system disk, has no disk to look for.
         let shared = json!({"storage": {"data_ssd": {"uuid": "ssd-1"},
             "media_hdd": {"uuid": "nfs-0123456789abcdef", "network": {"transport": "nfs"}}}});
-        assert_eq!(upgrade_drive_missing(&shared, &by_uuid), None);
+        assert_eq!(drive_missing(&shared, &by_uuid), None);
         let folder = json!({"storage": {"data_ssd": {"uuid": "gone", "folder": "/var/lib/nekoserver/apps"},
             "media_hdd": {"uuid": "hdd-1"}}});
-        assert_eq!(upgrade_drive_missing(&folder, &by_uuid), None);
+        assert_eq!(drive_missing(&folder, &by_uuid), None);
+        // One drive of its own for both roles: away, it is missing.
+        let one = json!({"storage": {"data_ssd": {"uuid": "gone", "folder": "/mnt/nekoserver-drives/one/nekoserver/apps"},
+            "media_hdd": {"uuid": "hdd-1"}}});
+        assert_eq!(drive_missing(&one, &by_uuid), Some("apps drive"));
+        // Plugged in but not mounted (a Btrfs mirror that lost a disk): refused too.
+        let unmounted = json!({"storage": {"data_ssd": {"uuid": "ssd-1"}, "media_hdd": {"uuid": "hdd-1"}},
+            "data_mount": "/", "media_mount": by_uuid});
+        assert_eq!(drive_missing(&unmounted, &by_uuid), Some("media drive"));
         fs::remove_dir_all(&by_uuid).unwrap();
-        // Asked before the service is started.
+        // Asked before the service is started, by every button that starts one of these
+        // services, and before anything is written.
         let source = include_str!("control.rs");
-        let start = &source[source.find("fn start_upgrade(").unwrap()..];
-        assert!(start.find("upgrade_drive_missing(").unwrap() < start.find("systemctl").unwrap());
+        for button in [
+            "fn start_upgrade(",
+            "fn start_add(",
+            "fn start_update_job(",
+            "fn start_recommended_sources(",
+            "fn start_streaming_key(",
+            "fn download_vpn(",
+            "fn choose_channel(",
+            "\"run_job\" => {",
+        ] {
+            let start = &source[source.find(button).unwrap()..];
+            let asked = start.find("drive_missing(").unwrap();
+            assert!(asked < start.find("systemctl").unwrap(), "{button}");
+            for write in ["keep_streaming_key(&", "vpn::keep(&"] {
+                assert!(start.find(write).is_none_or(|w| asked < w), "{button}");
+            }
+            // Each of these services starts Docker, and with it every app, so none starts
+            // while a job left unfinished keeps the apps stopped (a Drives move, say).
+            if button != "\"run_job\" => {" {
+                let waits = ["unfinished_job(", "job_waits("]
+                    .iter()
+                    .filter_map(|w| start.find(w))
+                    .min()
+                    .unwrap();
+                // A backup does not refuse these: apps::Change::Settings leaves it out.
+                let changes = [
+                    "fn start_recommended_sources(",
+                    "fn start_streaming_key(",
+                    "fn download_vpn(",
+                ];
+                assert_eq!(
+                    changes.contains(&button),
+                    start.find("job_waits(apps::Change::Settings,") == Some(waits),
+                    "{button}"
+                );
+                assert!(waits < start.find("systemctl").unwrap(), "{button}");
+                for write in ["keep_streaming_key(&", "vpn::keep(&"] {
+                    assert!(start.find(write).is_none_or(|w| waits < w), "{button}");
+                }
+            }
+        }
+        // The Backup cards page's buttons that start the card service ask first as well.
+        let cards = &source[source.find("if op.starts_with(\"cards_\")").unwrap()..];
+        assert!(
+            cards.find("job_drive_missing(").unwrap() < cards.find("cards::page::answer(").unwrap()
+        );
+        // Joining the beta asks whether a check is at work already before starting one.
+        let joining = &source[source.find("fn choose_channel(").unwrap()..];
+        assert!(joining.find("unit_active(").unwrap() < joining.find("\"start\"").unwrap());
+        // It says the check waits while a job holds the jobs' lock, looked at before the
+        // check starts and takes that lock itself.
+        assert!(joining.find("assist::held(").unwrap() < joining.find("\"start\"").unwrap());
     }
 
-    fn service(board: &fans::tests::Board, pin: Option<&str>, port: u16) -> Arc<Service> {
+    fn service(board: &fans::tests::Board, pin: Option<&str>, openrgb: &Path) -> Arc<Service> {
         let config = board.0.join("config");
         let run_dir = board.0.join("run");
         fs::create_dir_all(&config).unwrap();
         fs::create_dir_all(&run_dir).unwrap();
         let controller = Controller::new(fans::discover(&board.hwmon()), BTreeMap::new());
-        let mut lights = Lighting::new(json!({}), port, config.clone());
+        let mut lights = Lighting::new(json!({}), openrgb.to_path_buf(), config.clone());
         lights.pending = false;
         Service::new(
             Fans::new(controller, config, run_dir),
@@ -2376,16 +3294,49 @@ mod tests {
             .clone()
     }
 
+    /// The VPN card's request: a switch that is neither on nor off, or nothing to do, is
+    /// refused before anything is looked at; with the app SSD not there, nothing changes.
+    #[test]
+    fn the_vpn_card_says_what_was_wrong_and_changes_nothing_without_the_ssd() {
+        let config = Path::new("/nonexistent/neko-tests/config.json");
+        let said = |request: Value| {
+            let answer = download_vpn(config, &request);
+            (
+                answer["error"].as_str().unwrap_or("").to_string(),
+                answer["message"].as_str().unwrap_or("").to_string(),
+            )
+        };
+        assert_eq!(
+            said(json!({"switch": "maybe"})).1,
+            "Switch it on, or off? Reload the page and try again."
+        );
+        assert_eq!(
+            said(json!({})).1,
+            "Which VPN file? Reload the page and try again."
+        );
+        assert_eq!(
+            said(json!({"file": "  "})).1,
+            "Which VPN file? Reload the page and try again."
+        );
+        let (code, message) = said(json!({"switch": "on"}));
+        assert_eq!(code, "E47");
+        assert!(message.contains("apps drive is not connected"), "{message}");
+    }
+
     #[test]
     fn the_tmdb_key_waits_in_its_own_folder_and_a_missing_one_is_said_plainly() {
-        // From 1.2.3 to 1.2.8 the key went into the secrets folder itself, which this
-        // service may not write to, so every save failed with "Is it connected?".
-        let data = std::env::temp_dir().join(format!("neko-streaming-key-{}", std::process::id()));
+        // The key waits in a folder of its own: the secrets folder itself is one this service
+        // may not write to, and a save there fails with "Is it connected?".
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-streaming-key-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("secrets")).unwrap();
         let key = "0123456789abcdef0123456789abcdef";
         let said = keep_streaming_key(&data, key).unwrap_err();
-        assert!(said.contains("Run the upgrade again, or setup"), "{said}");
+        assert!(
+            said.contains("Run the upgrade again, or run setup again"),
+            "{said}"
+        );
         assert!(!said.contains("connected"), "{said}");
         assert_eq!(fs::read_dir(data.join("secrets")).unwrap().count(), 0);
         fs::create_dir(data.join("secrets/streaming-key")).unwrap();
@@ -2420,11 +3371,12 @@ mod tests {
         }
         assert!(!tmdb_key_shape(&format!("eyJ{}", "a;".repeat(30))));
     }
-    /// Review of 0.49.0: the question went back to the page as typed, so a password typed
-    /// into it ended up in the bug report people copy and share.
+    /// The question goes back to the page for the bug report people copy and share, so a
+    /// password typed into it must be taken out first.
     #[test]
     fn the_question_goes_back_to_the_page_with_its_secrets_removed() {
-        let data = std::env::temp_dir().join(format!("neko-ask-question-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-ask-question-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("secrets/accounts")).unwrap();
         // Planted values, put together here so nothing in this file is shaped like one.
@@ -2467,15 +3419,16 @@ mod tests {
         let _ = fs::remove_dir_all(&data);
     }
 
-    /// Deep check 642: "Why did the backup fail?", then "How do I fix that?". Each
-    /// question reached the model alone, so it never knew what "that" was. The page's last
-    /// question and answer now come before the new one, with their secrets taken out.
+    /// "Why did the backup fail?", then "How do I fix that?": the model can only know what
+    /// "that" is when the page's last question and answer come before the new one, with
+    /// their secrets taken out.
     #[test]
     fn a_follow_up_question_comes_with_the_one_before_and_its_answer() {
-        let data = std::env::temp_dir().join(format!("neko-ask-follow-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-ask-follow-{}", std::process::id()));
         let spoken = ["Blue", "-Horse-", "77"].concat();
         let earlier = json!({"question": format!("Why did the backup fail? my password is {spoken}"),
-            "answer": "The Host and user snapshot failed: the HDD is full."});
+            "answer": "The Server settings backup failed: the HDD is full."});
         let ready = ask(
             &json!({}),
             &data,
@@ -2494,7 +3447,7 @@ mod tests {
             .starts_with("Why did the backup fail?"));
         assert_eq!(
             m[2]["content"],
-            "The Host and user snapshot failed: the HDD is full."
+            "The Server settings backup failed: the HDD is full."
         );
         let new = m[3]["content"].as_str().unwrap();
         assert!(
@@ -2502,7 +3455,7 @@ mod tests {
             "{new}"
         );
         assert!(!ready.to_string().contains(&spoken), "{ready}");
-        // A first question, or a "before" that is not one, is asked alone, as before.
+        // A first question, or a "before" that is not one, is asked alone.
         for before in [
             json!(null),
             json!({"question": "x"}),
@@ -2525,7 +3478,7 @@ mod tests {
     /// late (run here, not read from the source): the model is told both.
     #[test]
     fn the_model_is_told_how_old_the_readings_are_and_that_a_log_is_late() {
-        let data = std::env::temp_dir().join(format!("neko-ask-old-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-ask-old-{}", std::process::id()));
         let status = json!({"generated_at": common::now() - 7200.0, "alerts": [
             {"id": "backup:music", "title": "Music library backup failed", "detail": "It stopped", "level": "warning"}]});
         // No time left for the log: its command is not started, and that is said.
@@ -2564,7 +3517,7 @@ mod tests {
     #[test]
     fn an_approved_update_goes_on_only_with_the_signature_the_card_showed() {
         let board = fans::tests::Board::new("ask-approve");
-        let s = service(&board, Some("4321"), 1);
+        let s = service(&board, Some("4321"), &openrgb::tests::nowhere());
         let config = board.0.join("no-settings.json");
         let (shown, newer) = ("a".repeat(16), "b".repeat(16));
         let waiting = |sig: &str| assist::Repair {
@@ -2590,9 +3543,25 @@ mod tests {
         let went_on = run_repair(&s, &config, &waiting(&shown), &shown);
         assert_eq!(went_on["changed"], Value::Null, "{went_on}");
         assert_eq!(
-            went_on["message"], "That app isn't installed on this server",
+            went_on["message"], "That app is not installed on this server",
             "{went_on}"
         );
+    }
+
+    #[test]
+    fn update_now_on_a_part_points_to_the_update_night() {
+        let config = Path::new("/nonexistent/settings.json");
+        let sig = "a".repeat(16);
+        let part = start_update_job(config, "app_update_run", "tailscale", &sig);
+        assert!(
+            part["message"]
+                .as_str()
+                .unwrap()
+                .contains("next update night"),
+            "{part}"
+        );
+        let app = start_update_job(config, "app_update_run", "jellyfin", &sig);
+        assert_eq!(app["message"], "That app is not installed on this server");
     }
 
     #[test]
@@ -2641,19 +3610,84 @@ mod tests {
     }
 
     #[test]
+    fn the_add_service_is_named_only_from_the_items_shared_json_lists() {
+        assert_eq!(
+            add_unit("media_music", false).as_deref(),
+            Some("nekoserver-add@media_music.service")
+        );
+        // The tick of an item that has one names its choice; of one that has none, nothing.
+        assert_eq!(
+            add_unit("media_music", true).as_deref(),
+            Some("nekoserver-add@media_music:downloads.service")
+        );
+        assert_eq!(
+            add_unit("tv", true).as_deref(),
+            Some("nekoserver-add@tv:big_picture.service")
+        );
+        assert_eq!(
+            add_unit("family_nest", true).as_deref(),
+            Some("nekoserver-add@family_nest.service")
+        );
+        // Anything else is refused: free text, another unit's name, a part added elsewhere.
+        for item in [
+            "",
+            "Media_Music",
+            "media_music ",
+            "media_music:downloads",
+            "media_music.service",
+            "../tv",
+            "tv;reboot",
+            "download_vpn",
+            "notifications",
+            "network_storage",
+        ] {
+            assert_eq!(add_unit(item, true), None, "{item}");
+        }
+        let start = start_add(
+            Path::new("/nonexistent/settings.json"),
+            &json!({"item": "nope"}),
+        );
+        assert_eq!(start["error"], "E42");
+    }
+
+    #[test]
+    fn adding_an_app_needs_the_pin_even_on_the_server() {
+        let board = fans::tests::Board::new("add-pin");
+        let add = json!({"op": "app_add", "item": "media_music", "local": true});
+        let none = service(&board, None, &openrgb::tests::nowhere());
+        let refused = answer(&none, &add);
+        assert_eq!(refused["error"], "E43");
+        assert!(refused["message"].as_str().unwrap().contains("need a PIN"));
+        let s = service(&board, Some("2468"), &openrgb::tests::nowhere());
+        assert_eq!(answer(&s, &add)["error"], "E43");
+        let token = answer(&s, &json!({"op": "unlock", "pin": "2468"}))["token"].clone();
+        let mut unlocked = add.clone();
+        unlocked["token"] = token;
+        // Unlocked: the request reaches the app checks (no settings here, so they're off).
+        assert!(answer(&s, &unlocked)["message"]
+            .as_str()
+            .unwrap()
+            .contains("switched off"));
+        assert!(
+            CHANGES_APPS.contains(&"app_add"),
+            "waits for a drives job or another add"
+        );
+    }
+
+    #[test]
     fn app_controls_always_need_the_pin_even_on_the_server() {
         let board = fans::tests::Board::new("app-pin");
         let restart = json!({"op": "app_restart", "app": "jellyfin", "local": true});
         let close = json!({"op": "desktop_force", "pid": 4242, "start": 1, "local": true});
         // No PIN chosen: app controls are off everywhere, and the page says why.
-        let none = service(&board, None, 1);
+        let none = service(&board, None, &openrgb::tests::nowhere());
         for request in [&restart, &close] {
             let refused = answer(&none, request);
             assert_eq!(refused["error"], "E43");
             assert!(refused["message"].as_str().unwrap().contains("need a PIN"));
         }
         // A PIN chosen: being on the server itself is not enough (fans and lights are).
-        let s = service(&board, Some("2468"), 1);
+        let s = service(&board, Some("2468"), &openrgb::tests::nowhere());
         for request in [&restart, &close] {
             assert_eq!(answer(&s, request)["error"], "E43", "{request}");
         }
@@ -2674,64 +3708,161 @@ mod tests {
                 &s,
                 &json!({"op": "desktop_close", "pid": pid, "start": 1, "token": token}),
             );
-            assert_eq!(r["message"], "Which program?", "{pid}");
+            assert_eq!(
+                r["message"], "Which program? Reload the page and try again.",
+                "{pid}"
+            );
         }
+        // An unknown app control is refused too: with app controls off, as switched off.
+        let unknown = answer(&s, &json!({"op": "app_format", "token": token}));
+        assert_eq!(unknown["error"], "E42");
         assert_eq!(
-            answer(&s, &json!({"op": "app_format", "token": token}))["error"],
-            "E42"
+            unknown["message"],
+            "App controls are switched off on this server"
         );
     }
 
-    /// 1.0.1 contract §3: the Drives page needs the PIN like every app control, and the
+    /// The Drives page needs the PIN like every app control, and the
     /// PIN typed again to erase a drive or delete an old copy (wrong ones count as unlock's).
     #[test]
     fn no_app_is_changed_while_a_drives_job_holds_the_lock() {
         use std::os::unix::io::AsRawFd;
-        let lock = std::env::temp_dir().join(format!("neko-op-lock-{}", std::process::id()));
+        let lock = crate::testkit::temp_dir().join(format!("neko-op-lock-{}", std::process::id()));
         fs::write(&lock, "").unwrap();
         let holder = fs::File::open(&lock).unwrap();
         // SAFETY: flock on a descriptor this test owns, as the Python job takes it.
         assert_eq!(unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX) }, 0);
-        for op in CHANGES_APPS {
-            let refused = apps_held(op, &lock).expect(op);
+        for op in CHANGES_APPS.iter().chain(&NEST_JOBS).chain(&NEST_LIBRARY) {
+            let refused = apps_held(op, &Value::Null, &lock).expect(op);
             assert_eq!(refused["error"], "E47", "{op}");
-            assert!(refused["message"].as_str().unwrap().contains("drives job"));
+            assert!(refused["message"]
+                .as_str()
+                .unwrap()
+                .contains("change to your drives"));
         }
         // Looking goes on: the Drives page follows its own job, checks only look.
         for op in [
             "app_storage_state",
             "app_storage_look",
-            "app_update_check",
             "app_media_state",
             "desktop_close",
+            "nest_state",
         ] {
-            assert!(apps_held(op, &lock).is_none(), "{op}");
+            assert!(apps_held(op, &Value::Null, &lock).is_none(), "{op}");
         }
-        // Ask Neko: an approved restart or update is refused too; asking and checking a
-        // repair only look, and a backup run has job_blocked of its own.
-        for kind in ["restart_app", "update_app"] {
+        // A look at the media folders changes nothing (media_locations.py takes no lock).
+        let look = json!({"change": "look"});
+        assert!(apps_held("app_media_change", &look, &lock).is_none());
+        let add = json!({"change": "add"});
+        assert!(apps_held("app_media_change", &add, &lock).is_some());
+        // Ask Neko: an approved restart, update or update check is refused too; asking
+        // and checking a repair only look, and a backup run has job_blocked of its own.
+        for kind in ["restart_app", "update_app", "update_check"] {
             assert_eq!(
                 repair_held(kind, &lock).expect(kind)["error"],
                 "E47",
                 "{kind}"
             );
         }
-        for kind in ["update_check", "run_job"] {
-            assert!(repair_held(kind, &lock).is_none(), "{kind}");
-        }
+        assert!(repair_held("run_job", &lock).is_none());
         for op in ["app_ask", "app_assist_check"] {
-            assert!(apps_held(op, &lock).is_none(), "{op}");
+            assert!(apps_held(op, &Value::Null, &lock).is_none(), "{op}");
         }
         drop(holder);
         assert!(repair_held("restart_app", &lock).is_none());
         assert!(
-            apps_held("app_restart", &lock).is_none(),
+            apps_held("app_restart", &Value::Null, &lock).is_none(),
             "let go: allowed again"
         );
         fs::remove_file(&lock).unwrap();
         assert!(
-            apps_held("app_restart", &lock).is_none(),
+            apps_held("app_restart", &Value::Null, &lock).is_none(),
             "no lock file: nothing at work"
+        );
+    }
+
+    #[test]
+    fn no_nest_job_starts_while_a_drives_job_waits_to_be_finished() {
+        let journal =
+            crate::testkit::temp_dir().join(format!("neko-nest-journal-{}", std::process::id()));
+        let none = Path::new("/nonexistent/neko-tests/journal.json");
+        let journals = [none, none, none, none, none, none, journal.as_path()];
+        assert!(nest_waits("nest_restore", &journals).is_none());
+        fs::write(&journal, "{}").unwrap();
+        let backup_or_update = [journal.as_path(), none, none, none, none, none, none];
+        assert!(
+            nest_waits("nest_restore", &backup_or_update).is_none(),
+            "a nightly backup or app update does not hold the Family Nest"
+        );
+        for op in NEST_JOBS {
+            let refused = nest_waits(op, &journals).expect(op);
+            assert_eq!(refused["error"], "E47", "{op}");
+            assert!(refused["message"]
+                .as_str()
+                .unwrap()
+                .contains("Finish without that drive"));
+        }
+        assert!(
+            nest_waits("nest_state", &journals).is_none(),
+            "looking goes on"
+        );
+        // The family library writes into the apps: a failed app update waiting to be
+        // undone would put their settings back over it.
+        for op in NEST_LIBRARY {
+            let refused = nest_waits(op, &backup_or_update).expect(op);
+            assert!(refused["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("An app update"));
+        }
+        assert!(nest_waits("nest_library", &backup_or_update).is_none());
+        fs::remove_file(&journal).unwrap();
+    }
+
+    #[test]
+    fn the_tmdb_key_and_sources_wait_for_an_app_update_not_a_backup() {
+        let journal =
+            crate::testkit::temp_dir().join(format!("neko-change-journal-{}", std::process::id()));
+        fs::write(&journal, "{}").unwrap();
+        let none = Path::new("/nonexistent/neko-tests/journal.json");
+        let waits = |at: usize| {
+            let mut journals = [none; 7];
+            journals[at] = &journal;
+            job_waits(apps::Change::Settings, &journals)
+        };
+        assert!(waits(1).is_none(), "an app backup");
+        // A failed app update waiting to be undone would wipe what the service writes.
+        let refused = waits(0).unwrap();
+        assert!(refused["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("An app update"));
+        assert!(waits(6).is_some(), "a Drives change");
+        // A Media folders change restarts the media apps and tells them their folders; a
+        // look at them changes nothing, so it goes on.
+        let mut journals = [none; 7];
+        journals[0] = &journal;
+        let asked = |change: &str| media_change_waits(&json!({ "change": change }), &journals);
+        assert!(asked("add").is_some(), "a change");
+        assert!(asked("look").is_none(), "a look");
+        // An update of an app the change does not write into is waited for too: the job's
+        // shared lock waits for every app update, and the button must not promise more.
+        fs::write(&journal, r#"{"models": {"immich": {}}}"#).unwrap();
+        let refused = asked("add").expect("an Immich update");
+        let said = refused["message"].as_str().unwrap();
+        assert!(said.starts_with("An app update of Immich"), "{said}");
+        assert!(
+            !said.contains("sudo") && !said.contains("monthly update"),
+            "{said}"
+        );
+        fs::remove_file(&journal).unwrap();
+        let source = include_str!("control.rs");
+        let media = &source[source.find("fn media_request(").unwrap()..];
+        assert!(
+            media
+                .find("media_change_waits(request, &apps::journals())")
+                .unwrap()
+                < media.find("media_folders::answer(").unwrap()
         );
     }
 
@@ -2753,7 +3884,7 @@ mod tests {
         let controller = Controller::new(fans::discover(&board.hwmon()), BTreeMap::new());
         let s = Service::with(
             Fans::new(controller, config.clone(), run_dir),
-            Lighting::new(json!({}), 1, config),
+            Lighting::new(json!({}), openrgb::tests::nowhere(), config),
             Gate::new(Some(pin_record("2468", "salt"))),
             false,
             Options {
@@ -2765,6 +3896,7 @@ mod tests {
                     board.0.join("storage-state"),
                     run,
                 ),
+                ..Options::default()
             },
         );
         let erase = json!({"op": "app_drive_use", "local": true, "disk": "ata-X_1", "serial": "1",
@@ -2794,13 +3926,13 @@ mod tests {
         assert!(past["message"]
             .as_str()
             .unwrap()
-            .contains("app SSD is not connected"));
+            .contains("apps drive is not connected"));
         let mut delete = json!({"op": "app_data_delete_old", "token": token, "kind": "music",
             "copy": "0123456789abcdef", "confirm": "delete music"});
         assert_eq!(answer(&s, &delete)["error"], "E44");
         delete["pin"] = json!("2468");
         assert_eq!(answer(&s, &delete)["error"], "E47");
-        // Try again and Give it up (T1-18): the PIN again too.
+        // Try again and Finish without that drive: the PIN again too.
         for op in ["app_data_retry", "app_data_give_up"] {
             let mut finish = json!({"op": op, "token": token});
             assert_eq!(answer(&s, &finish)["error"], "E44", "{op}");
@@ -2838,7 +3970,7 @@ mod tests {
         let controller = Controller::new(fans::discover(&board.hwmon()), BTreeMap::new());
         let s = Service::with(
             Fans::new(controller, config.clone(), run_dir),
-            Lighting::new(json!({}), 1, config),
+            Lighting::new(json!({}), openrgb::tests::nowhere(), config),
             Gate::new(Some(pin_record("2468", "salt"))),
             false,
             Options {
@@ -2850,6 +3982,7 @@ mod tests {
                     board.0.join("storage-state"),
                     Arc::new(|_: &[&str]| (3, String::new())),
                 ),
+                ..Options::default()
             },
         );
         let change = json!({"op": "app_media_change", "change": "look", "local": true});
@@ -2867,7 +4000,7 @@ mod tests {
         assert!(refused["message"]
             .as_str()
             .unwrap()
-            .contains("app SSD is not connected"));
+            .contains("apps drive is not connected"));
         assert!(started.lock().unwrap().iter().all(|a| !a.contains("start")));
         // Looking needs no SSD: the last answer (none yet) and whether one is at work.
         let state = answer(&s, &json!({"op": "app_media_state", "token": token}));
@@ -2894,7 +4027,7 @@ mod tests {
             "cards_take_back",
             "cards_check",
         ];
-        let none = service(&board, None, 1);
+        let none = service(&board, None, &openrgb::tests::nowhere());
         for op in ops {
             let refused = answer(&none, &json!({"op": op, "local": true}));
             assert_eq!(refused["error"], "E43");
@@ -2903,7 +4036,7 @@ mod tests {
                 .unwrap()
                 .contains("Backup cards page needs a PIN"));
         }
-        let s = service(&board, Some("2468"), 1);
+        let s = service(&board, Some("2468"), &openrgb::tests::nowhere());
         for op in ops {
             assert_eq!(
                 answer(&s, &json!({"op": op, "local": true}))["error"],
@@ -2940,7 +4073,7 @@ mod tests {
         let output = controller.inventory.outputs[0].id.clone();
         let s = Service::with(
             Fans::new(controller, config.clone(), run_dir),
-            Lighting::new(json!({}), 1, config),
+            Lighting::new(json!({}), openrgb::tests::nowhere(), config),
             Gate::new(None),
             false,
             Options {
@@ -2969,7 +4102,7 @@ mod tests {
     #[test]
     fn changes_need_the_server_itself_or_the_pin() {
         let board = fans::tests::Board::new("gate");
-        let s = service(&board, Some("2468"), 1);
+        let s = service(&board, Some("2468"), &openrgb::tests::nowhere());
         let output = first_output(&s, 0);
         let change = |extra: Value| {
             let mut r =
@@ -3041,7 +4174,7 @@ mod tests {
     #[test]
     fn a_crashed_service_still_hands_fans_back() {
         let board = fans::tests::Board::new("restore");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let output = first_output(&s, 1);
         answer(
             &s,
@@ -3056,6 +4189,29 @@ mod tests {
         assert!(!board.0.join("run/originals.json").exists());
     }
 
+    /// "Run now" refused while setup runs says when to try again once (it said
+    /// "Try again when it is done" twice).
+    #[test]
+    fn a_backup_refused_while_setup_runs_says_when_to_try_again_once() {
+        assert_eq!(
+            not_now(assist::SETUP_RUNNING),
+            "Setup is running. Try again when it is done."
+        );
+    }
+    /// Detection that its wait stopped says the wait's reason (too warm, Stop pressed);
+    /// a failure is said as it is, even one whose words happen to be "Stopped".
+    #[test]
+    fn a_detection_stopped_by_its_wait_says_why() {
+        let warm = "detection stopped because your server got too warm";
+        let stopped = detect_error_said(fans::DetectError::Stopped, Some(warm));
+        assert_eq!(stopped, warm);
+        assert_eq!(
+            detect_error_said(fans::DetectError::Stopped, None),
+            "Stopped"
+        );
+        let failed = fans::DetectError::Failed("Stopped".into());
+        assert_eq!(detect_error_said(failed, Some(warm)), "Stopped");
+    }
     /// Detection's own journal holds every output it drives while it tests them.
     #[test]
     fn a_crash_during_detection_still_hands_fans_back() {
@@ -3093,7 +4249,7 @@ mod tests {
     #[test]
     fn stopping_waits_for_detection_to_hand_fans_back() {
         let board = fans::tests::Board::new("detect-stop");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         assert_eq!(
             answer(&s, &json!({"op": "detect", "local": true}))["ok"],
             true
@@ -3126,12 +4282,11 @@ mod tests {
         let body = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
         // OpenRGB takes 2 s for each answer (the light change needs two); the fans must
         // not wait for even one. Each answer still comes within the client's 3 s read
-        // limit, so the light change itself succeeds. Before 0.28.5 the fake answered
-        // after 4 s, past that limit, so this test failed whenever the operating system
-        // didn't happen to deliver it early (it failed in CI, but rarely on a desktop).
+        // limit, so the light change itself succeeds. Keep the fake's delay under that
+        // limit, or the test fails at random on a busy CI machine.
         let (port, _) = openrgb::tests::fake_server(vec![body], Duration::from_millis(2000));
         let board = fans::tests::Board::new("slow-rgb");
-        let s = service(&board, None, port);
+        let s = service(&board, None, &port);
         let output = first_output(&s, 0);
         let busy = s.clone();
         let slow = thread::spawn(move || {
@@ -3173,9 +4328,9 @@ mod tests {
         ];
         let (port, seen) = openrgb::tests::fake_server(devices, Duration::ZERO);
         let board = fans::tests::Board::new("twins");
-        let s = service(&board, None, port);
-        // A choice saved by 0.27.0 for both sticks at once goes to each of them.
-        s.lights.lock().unwrap().chosen = json!({"Vengeance · Desk strip": {"color": "#00ff00"}});
+        let s = service(&board, None, &port);
+        s.lights.lock().unwrap().chosen =
+            json!({"Vengeance · Desk strip · I2C: address 0x58": {"color": "#00ff00"}});
         let status = answer(&s, &json!({"op": "status"}));
         let keys = status["lights"]["devices"]
             .as_array()
@@ -3190,7 +4345,8 @@ mod tests {
                 "Vengeance · Desk strip · I2C: address 0x59"
             ]
         );
-        assert_eq!(status["lights"]["devices"][1]["chosen"]["color"], "#00ff00");
+        assert_eq!(status["lights"]["devices"][0]["chosen"]["color"], "#00ff00");
+        assert!(status["lights"]["devices"][1]["chosen"].is_null());
         // Now each stick has its own colour, and only that stick is sent it.
         seen.lock().unwrap().clear();
         let r = answer(
@@ -3201,7 +4357,6 @@ mod tests {
         let chosen = s.lights.lock().unwrap().chosen.clone();
         assert_eq!(chosen[&keys[0]]["color"], "#00ff00");
         assert_eq!(chosen[&keys[1]]["color"], "#0000ff");
-        assert!(chosen.get("Vengeance · Desk strip").is_none());
         thread::sleep(Duration::from_millis(300)); // the last packets have no answer
         let sent = seen
             .lock()
@@ -3240,7 +4395,7 @@ mod tests {
     fn detection_needs_a_temperature_it_can_read() {
         let board = fans::tests::Board::new("detect-blind");
         fs::remove_file(board.hwmon().join("hwmon1/temp1_input")).unwrap();
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let r = answer(&s, &json!({"op": "detect", "local": true}));
         assert_eq!(r["error"], "E42");
         assert!(r["message"].as_str().unwrap().contains("temperature"));
@@ -3251,7 +4406,7 @@ mod tests {
     #[test]
     fn detection_stops_when_a_temperature_stops_reading() {
         let board = fans::tests::Board::new("detect-lost");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         assert_eq!(
             answer(&s, &json!({"op": "detect", "local": true}))["ok"],
             true
@@ -3289,7 +4444,7 @@ mod tests {
     #[test]
     fn a_change_that_cant_be_saved_is_refused() {
         let board = fans::tests::Board::new("readonly");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let output = first_output(&s, 0);
         // The settings folder is gone (a full or broken disk behaves the same).
         fs::remove_dir_all(board.0.join("config")).unwrap();
@@ -3321,7 +4476,7 @@ mod tests {
     #[test]
     fn a_fan_that_wont_go_back_is_kept_and_retried() {
         let board = fans::tests::Board::new("stuck");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let output = first_output(&s, 0);
         let set = |mode: Value| {
             answer(
@@ -3386,7 +4541,7 @@ mod tests {
     #[test]
     fn detection_wont_start_while_a_fan_isnt_back() {
         let board = fans::tests::Board::new("detect-stuck");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let output = first_output(&s, 0);
         answer(
             &s,
@@ -3408,7 +4563,7 @@ mod tests {
     #[test]
     fn detection_keeps_its_journal_until_the_records_are_moved() {
         let board = fans::tests::Board::new("detect-move");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let run = board.0.join("run");
         assert_eq!(
             answer(&s, &json!({"op": "detect", "local": true}))["ok"],
@@ -3423,19 +4578,37 @@ mod tests {
         assert_eq!(kept.values().next().unwrap().enable, "5");
     }
 
-    /// Lighting stays pending until every saved device has been found and sent its
-    /// lighting, so a device that shows up late still gets it.
+    /// A saved light that is not there keeps only a change to it waiting: the lights that
+    /// are there are set and nothing stays pending (or they would be sent their lighting
+    /// every 10 s for as long as it is away), and a light that shows up late is noticed
+    /// by the look at the devices, which makes the lighting pending again.
     #[test]
-    fn lights_stay_pending_until_every_device_got_its_setting() {
-        let body = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
-        let (port, seen) = openrgb::tests::fake_server(vec![body], Duration::ZERO);
+    fn a_missing_light_keeps_only_itself_waiting() {
+        let strip = openrgb::tests::device_bytes("Strip", &[("Direct", 0)], 2, false);
+        let (port, seen) = openrgb::tests::fake_server(vec![strip.clone()], Duration::ZERO);
         let board = fans::tests::Board::new("late-light");
-        let s = service(&board, None, port);
+        let s = service(&board, None, &port);
         let mut l = s.lights.lock().unwrap();
-        l.chosen = json!({"Strip · Desk strip · HID": {"color": "#ff0000"}, "Fan hub · Desk strip · HID": {"color": "#00ff00"}});
-        assert!(l.apply(None).is_err(), "the fan hub isn't there yet");
+        let hub = openrgb::tests::device_at("Fan hub", "HID: hub", &[("Direct", 0)], 2, false);
+        let (both, _) = openrgb::tests::fake_server(vec![strip, hub], Duration::ZERO);
+        l.openrgb = both.clone();
+        let hub_key = l.status()["devices"][1]["key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        l.openrgb = port;
+        l.chosen = json!({"Strip · Desk strip · HID": {"color": "#ff0000"}, hub_key.clone(): {"color": "#00ff00"}});
+        assert!(
+            l.apply(None).is_ok(),
+            "the strip is set while the fan hub is away"
+        );
         assert!(l.apply(Some("Strip · Desk strip · HID")).is_ok());
-        assert!(l.apply(Some("Fan hub · Desk strip · HID")).is_err());
+        assert!(l.apply(Some(&hub_key)).is_err(), "a change to it waits");
+        l.pending = false;
+        l.openrgb = both;
+        l.devices = None;
+        l.devices();
+        assert!(l.pending, "the fan hub came back without its lighting");
         drop(l);
         thread::sleep(Duration::from_millis(200));
         assert!(
@@ -3444,36 +4617,34 @@ mod tests {
         );
     }
 
-    /// A choice saved by 0.27.1 under a /dev/hidraw path moves to the device's
-    /// lasting name (its serial number), and keeps working when the path changes.
+    /// A device with a serial number is named by it, not by its /dev/hidraw path, so its
+    /// choice keeps working when the path changes.
     #[test]
-    fn lighting_saved_under_a_changing_path_moves_to_the_serial() {
+    fn lighting_follows_the_serial_when_the_path_changes() {
         let modes = [("Direct", 0)];
         let keyboard =
             |path| openrgb::tests::device_full("Keyboard", "KB7731A", path, &modes, 2, false);
         let (port, _) =
             openrgb::tests::fake_server(vec![keyboard("HID: /dev/hidraw5")], Duration::ZERO);
         let board = fans::tests::Board::new("hidraw");
-        let s = service(&board, None, port);
+        let s = service(&board, None, &port);
         s.lights.lock().unwrap().chosen =
-            json!({"Keyboard · Desk strip · HID: /dev/hidraw5": {"color": "#123456"}});
+            json!({"Keyboard · Desk strip · serial KB7731A": {"color": "#123456"}});
         let status = answer(&s, &json!({"op": "status"}));
         let device = &status["lights"]["devices"][0];
         assert_eq!(device["key"], "Keyboard · Desk strip · serial KB7731A");
         assert_eq!(device["chosen"]["color"], "#123456");
-        let chosen = s.lights.lock().unwrap().chosen.clone();
-        assert_eq!(chosen.as_object().unwrap().len(), 1, "{chosen}");
         // After a restart the same keyboard is /dev/hidraw2: same name, same colour.
         let (port, _) =
             openrgb::tests::fake_server(vec![keyboard("HID: /dev/hidraw2")], Duration::ZERO);
-        s.lights.lock().unwrap().openrgb = port.into();
+        s.lights.lock().unwrap().openrgb = port;
         s.lights.lock().unwrap().devices = None;
         let status = answer(&s, &json!({"op": "status"}));
         assert_eq!(status["lights"]["devices"][0]["chosen"]["color"], "#123456");
     }
 
-    /// A record with missing or wrong fields is never "restored" (that switched the fan
-    /// to mode 2 and deleted the record): it is kept and reported.
+    /// A record with missing or wrong fields is never "restored" (that would switch the
+    /// fan to mode 2 and delete the record): it is kept and reported.
     #[test]
     fn malformed_recovery_records_are_kept_not_applied() {
         let board = fans::tests::Board::new("journal-fields");
@@ -3559,39 +4730,32 @@ mod tests {
         assert!(!shows(&device(), &json!({"off": true})));
     }
 
-    /// Two different devices with the same serial string: 0.27.2 named them by their
-    /// i2c place, 0.27.3 by serial. Choices saved by 0.27.2 must follow.
+    /// Chosen in setup, on a Linux without OpenRGB (Debian): the page is told what is missing.
     #[test]
-    fn lighting_saved_by_0_27_2_moves_to_the_serial_names() {
-        let modes = [("Direct", 0)];
-        let stick =
-            |name, place| openrgb::tests::device_full(name, "SAME5678", place, &modes, 2, false);
-        let devices = vec![
-            stick("Vengeance", "I2C: /dev/i2c-1, address 0x58"),
-            stick("Dominator", "I2C: /dev/i2c-1, address 0x59"),
-        ];
-        let (port, _) = openrgb::tests::fake_server(devices, Duration::ZERO);
-        let board = fans::tests::Board::new("v272");
-        let s = service(&board, None, port);
-        s.lights.lock().unwrap().chosen = json!({
-            "Vengeance · Desk strip · I2C: i2c, address 0x58": {"color": "#111111"},
-            "Dominator · Desk strip · I2C: i2c, address 0x59": {"color": "#222222"},
-        });
-        let status = answer(&s, &json!({"op": "status"}));
-        let shown = status["lights"]["devices"].as_array().unwrap();
-        assert_eq!(shown[0]["key"], "Vengeance · Desk strip · serial SAME5678");
-        assert_eq!(shown[0]["chosen"]["color"], "#111111");
-        assert_eq!(shown[1]["chosen"]["color"], "#222222");
-        let mut l = s.lights.lock().unwrap();
-        assert_eq!(l.chosen.as_object().unwrap().len(), 2, "{}", l.chosen);
-        assert!(l.apply(None).is_ok(), "every saved light found");
-        let saved = common::json(&board.0.join("config/lights.json"), 100000);
-        assert_eq!(
-            saved["Dominator · Desk strip · serial SAME5678"]["color"],
-            "#222222"
+    fn lighting_this_linux_cannot_have_is_not_said_to_be_switched_off() {
+        let board = fans::tests::Board::new("lights-missing");
+        let (config, run_dir) = (board.0.join("config"), board.0.join("run"));
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(&run_dir).unwrap();
+        let controller = Controller::new(fans::discover(&board.hwmon()), BTreeMap::new());
+        let s = Service::with(
+            Fans::new(controller, config.clone(), run_dir),
+            Lighting::new(json!({}), PathBuf::from("/nonexistent"), config),
+            Gate::new(None),
+            false,
+            Options {
+                lights_missing: Some("openrgb".into()),
+                ..Options::default()
+            },
         );
+        let status = answer(&s, &json!({"op": "status"}));
+        assert_eq!(status["lights"]["status"], "not_available");
+        assert_eq!(status["lights"]["missing"], "openrgb");
+        let refused = answer(&s, &json!({"op": "light", "local": true, "device": "x"}));
+        assert_eq!(refused["error"], "E42");
+        let message = refused["message"].as_str().unwrap();
+        assert!(!message.contains("switched off"), "{message}");
     }
-
     /// RGB switched off in setup: OpenRGB is never asked or changed, even when one is
     /// running (its own app with the SDK server on), and lighting changes are refused.
     #[test]
@@ -3664,7 +4828,7 @@ mod tests {
         let body =
             openrgb::tests::device_bytes("Strip", &[("Direct", 0), ("Breathing", 1)], 2, false);
         let (port, seen) = openrgb::tests::fake_server(vec![body], Duration::ZERO);
-        let mut client = openrgb::Client::connect(port).unwrap();
+        let mut client = openrgb::Client::connect(&port).unwrap();
         let devices = client.devices().unwrap();
         apply_light(
             &mut client,
@@ -3710,11 +4874,12 @@ mod tests {
     fn quick_pin(pin: &str) -> Value {
         json!({"format": "neko-pin-v1", "salt": "s", "rounds": 1000, "hash": pin_hash("s", pin, 1000)})
     }
-    /// Wrong PINs were kept in memory only: each restart of this service (setup, an upgrade,
-    /// a Drives job) gave every device fresh tries and the shared 50 again.
+    /// Wrong PINs are kept on disk: otherwise each restart of this service (setup, an
+    /// upgrade, a Drives job) would give every device fresh tries and the shared 50 again.
     #[test]
     fn wrong_pins_and_a_lockout_last_over_a_restart_of_the_service() {
-        let folder = std::env::temp_dir().join(format!("neko-strikes-{}", std::process::id()));
+        let folder =
+            crate::testkit::temp_dir().join(format!("neko-strikes-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("unlocks.json");
         let phone = json!({"source": "phone@example.com"});
@@ -3728,13 +4893,32 @@ mod tests {
         // the devices used are still used.
         assert_eq!(again.unlock("4321", &phone)["ok"], false);
         assert!(again.shared.left <= left);
+        // So are the server's own.
+        assert_eq!(again.unlock("0000", &json!({"local": true}))["ok"], false);
+        let server_left = again.on_server.left;
+        assert!(server_left < SHARED_TRIES);
+        let restarted = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        assert_eq!(restarted.on_server.left, server_left);
+        // A lockout that ended while the service ran on is not started again by a restart.
+        let mut record: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let row = &mut record["strikes"]["remote:phone@example.com"];
+        assert!(row["locked_until"].as_u64().unwrap() > seconds_now());
+        row["locked_until"] = json!(seconds_now() - 60);
+        fs::write(&file, record.to_string()).unwrap();
+        let mut later = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        assert_eq!(later.unlock("4321", &phone)["ok"], true);
+        // A new PIN chosen in setup starts with no lockouts and the shared tries full.
+        let mut fresh = Gate::new(Some(quick_pin("9876"))).kept_in(file.clone());
+        assert_eq!(fresh.shared.left, SHARED_TRIES);
+        assert_eq!(fresh.unlock("9876", &phone)["ok"], true);
         fs::remove_dir_all(&folder).unwrap();
     }
-    /// 1.1.0: a job of the Drives page starts this service again (it runs setup), and the
-    /// page asked for the PIN a second time in the middle of adding a drive.
+    /// A job of the Drives page starts this service again (it runs setup); the page must
+    /// not ask for the PIN a second time in the middle of adding a drive.
     #[test]
     fn an_unlock_lasts_over_a_restart_of_the_service_and_not_over_a_new_pin() {
-        let folder = std::env::temp_dir().join(format!("neko-unlocks-{}", std::process::id()));
+        let folder =
+            crate::testkit::temp_dir().join(format!("neko-unlocks-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("unlocks.json");
         let phone = json!({"source": "phone@example.com"});
@@ -3802,8 +4986,8 @@ mod tests {
         let pretend = json!({"source": "local"});
         assert_eq!(source_of(&pretend), "remote");
         assert_eq!(source_of(&json!({"local": true, "source": "x"})), "local");
-        // The audit of 0.45.6: every account on the server shared one lockout, so another
-        // account's program could lock out the person at the server for up to a day.
+        // Each account has its own lockout: a shared one would let another account's
+        // program lock out the person at the server for up to a day.
         let mine = json!({"local": true, "source": "account:1000"});
         let other = json!({"local": true, "source": "account:1001"});
         assert_eq!(source_of(&mine), "local:1000");
@@ -3837,21 +5021,30 @@ mod tests {
         assert_eq!(gate.unlock("4321", &tablet)["error"], "E45");
         assert_eq!(gate.unlock("4321", &phone)["ok"], true);
     }
-    /// Programs on the server pretending to be devices can't use up what the devices
-    /// share; when the devices did, the refusal says so instead of blaming this device.
+    /// Programs on the server pretending to be devices use up the server's shared tries,
+    /// never the devices'; when the devices used theirs, the refusal says so instead of
+    /// blaming this device.
     #[test]
     fn local_programs_never_use_up_the_devices_allowance() {
         let mut gate = Gate::new(Some(quick_pin("4321")));
-        for n in 0..SHARED_TRIES as usize * 2 {
+        for n in 0..SHARED_TRIES as usize {
             let program = json!({"source": format!("program:{}", 1000 + n)});
             assert_eq!(gate.unlock("0000", &program)["error"], "E44");
         }
+        let refused = gate.unlock("4321", &json!({"source": "program:999"}));
+        assert_eq!(
+            (refused["error"].as_str(), refused["message"].as_str()),
+            (Some("E45"), Some(SERVER_USED_UP))
+        );
+        // Whose wrong PINs it waits for, for the page, whatever the words.
+        assert_eq!(refused["lockout"], "server");
         assert_eq!(gate.shared.left, SHARED_TRIES);
         assert_eq!(
             gate.unlock("4321", &json!({"source": "ip:100.64.0.7"}))["ok"],
             true
         );
         // A program has its own lockout, with the usual message.
+        gate.on_server.left = SHARED_TRIES;
         let program = json!({"source": "program:1000"});
         for _ in 0..MAX_TRIES {
             gate.unlock("0000", &program);
@@ -3860,8 +5053,9 @@ mod tests {
         assert_eq!(refused["error"], "E45");
         assert_eq!(
             refused["message"],
-            "Too many wrong PINs: this device can try again in 5 minutes"
+            "Too many PIN attempts. You can try again on this device in 5 minutes"
         );
+        assert_eq!(refused["lockout"], "device");
         // The devices' allowance used up: the message names that cause.
         gate.shared.left = 0.0;
         let refused = gate.unlock("4321", &json!({"source": "ip:100.64.0.9"}));
@@ -3881,17 +5075,18 @@ mod tests {
             let refused = gate.unlock("0000", &phone);
             assert_eq!(refused["error"], "E44");
             assert_eq!(refused["tries_left"], left, "{refused}");
-            let plural = if left == 1 { "try" } else { "tries" };
-            assert_eq!(
-                refused["message"],
-                format!("Wrong PIN. {left} {plural} left on this device")
-            );
+            let said = if left == 1 {
+                "Incorrect PIN. You have 1 attempt left on this device".to_string()
+            } else {
+                format!("Incorrect PIN. You have {left} attempts left on this device")
+            };
+            assert_eq!(refused["message"], said);
         }
         let last = gate.unlock("0000", &phone);
         assert_eq!(last["error"], "E44");
         assert_eq!(
             last["message"],
-            "Wrong PIN. That was too many: this device can try again in 5 minutes"
+            "Incorrect PIN. That was the last attempt, so you can try again on this device in 5 minutes"
         );
         let wait = last["wait_seconds"].as_u64().unwrap();
         assert!((295..=300).contains(&wait), "{last}");
@@ -3900,7 +5095,7 @@ mod tests {
             let refused = gate.unlock(pin, &phone);
             assert_eq!(refused["error"], "E45");
             assert!(refused["wait_seconds"].as_u64().is_some_and(|w| w <= 300));
-            assert!(text_of(&refused).contains("try again in 5 minutes"));
+            assert!(text_of(&refused).contains("try again on this device in 5 minutes"));
         }
         // Nothing in any answer says anything about the PIN itself.
         assert!(!last.to_string().contains("4321"));
@@ -3913,11 +5108,43 @@ mod tests {
         let mut gate = Gate::new(Some(quick_pin("4321")));
         gate.shared.left = 1.0;
         let refused = gate.unlock("0000", &phone);
-        assert_eq!(refused["message"], format!("Wrong PIN. {SHARED_USED_UP}"));
+        assert_eq!(
+            refused["message"],
+            format!("Incorrect PIN. {SHARED_USED_UP}")
+        );
         assert!(refused["wait_seconds"].as_u64().is_some_and(|w| w > 3600));
+        assert_eq!(refused["lockout"], "shared");
     }
     fn text_of(answer: &Value) -> String {
         answer["message"].as_str().unwrap_or("").to_string()
+    }
+    /// However many accounts the server itself names, together they have the server's
+    /// one shared allowance, and the list of sources stays bounded.
+    #[test]
+    fn the_servers_accounts_share_one_allowance() {
+        let mut gate = Gate::new(Some(quick_pin("4321")));
+        let account = |n: usize| json!({"local": true, "source": format!("account:{n}")});
+        let mut tried = 0;
+        while gate.unlock("0000", &account(tried))["error"] == "E44" {
+            tried += 1;
+            assert!(tried <= 100, "never stopped");
+        }
+        assert_eq!(tried, SHARED_TRIES as usize);
+        let refused = gate.unlock("4321", &account(1000));
+        assert_eq!(
+            (refused["error"].as_str(), refused["message"].as_str()),
+            (Some("E45"), Some(SERVER_USED_UP))
+        );
+        // Phones and tablets are not held up by it.
+        assert_eq!(
+            gate.unlock("4321", &json!({"source": "ip:100.64.0.7"}))["ok"],
+            true
+        );
+        for n in 0..MAX_SOURCES + 10 {
+            gate.on_server.left = SHARED_TRIES;
+            gate.unlock("0000", &account(5000 + n));
+        }
+        assert!(gate.strikes.len() <= MAX_SOURCES + 2);
     }
     #[test]
     fn many_devices_guessing_side_by_side_are_still_stopped() {
@@ -3966,7 +5193,7 @@ mod tests {
     #[test]
     fn a_curve_needs_a_temperature_the_board_has() {
         let board = fans::tests::Board::new("curve-sensor");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let output = first_output(&s, 0);
         let sensor = s.fans.lock().unwrap().controller.inventory.temps[0]
             .id
@@ -3980,17 +5207,20 @@ mod tests {
         };
         let refused = curve("hwmon9/temp7_input");
         assert_eq!(refused["error"], "E42");
-        assert_eq!(refused["message"], "Unknown temperature sensor");
+        assert_eq!(
+            refused["message"],
+            "That temperature sensor was not found. Reload the page and try again."
+        );
         assert_eq!(board.get("pwm1_enable"), "5", "nothing changed");
         assert_eq!(curve(&sensor)["ok"], true);
     }
-    /// 1.1.0: a group gives every member its setting (each keeps its own name and fans),
+    /// A group gives every member its setting (each keeps its own name and fans),
     /// a member can only be changed through its group, and leaving a group (or removing
     /// it) keeps the setting the fan had. Groups and fan names survive a restart.
     #[test]
     fn fan_groups_share_one_setting_and_are_kept() {
         let board = fans::tests::Board::new("groups");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let (a, b) = (first_output(&s, 0), first_output(&s, 1));
         let ask = |request: Value| {
             let mut r = request;
@@ -4068,7 +5298,7 @@ mod tests {
     #[test]
     fn fans_can_be_named_and_unnamed() {
         let board = fans::tests::Board::new("fan-names");
-        let s = service(&board, None, 1);
+        let s = service(&board, None, &openrgb::tests::nowhere());
         let fan = s.fans.lock().unwrap().controller.inventory.fans[0]
             .id
             .clone();
@@ -4091,7 +5321,7 @@ mod tests {
     }
     #[test]
     fn an_unreadable_journal_is_reported_not_taken_for_absent() {
-        let root = std::env::temp_dir().join(format!("neko-journal-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-journal-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         assert!(matches!(
@@ -4108,14 +5338,15 @@ mod tests {
         ));
         let report = report_unreadable(&root).unwrap();
         assert!(
-            report.contains(JOURNALS[1]) && report.contains("can't be read"),
+            report.contains(JOURNALS[1]) && report.contains("couldn't read"),
             "{report}"
         );
         let _ = fs::remove_dir_all(root);
     }
     #[test]
     fn saved_fan_settings_are_loaded_at_start() {
-        let root = std::env::temp_dir().join(format!("neko-fan-settings-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-fan-settings-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         assert!(load_settings(&root).is_empty());
@@ -4198,32 +5429,6 @@ mod review_extra_tests {
 mod review_rgb_extra_tests {
     use super::*;
     #[test]
-    fn review_startup_apply_persists_migrated_lighting_names() {
-        let b = fans::tests::Board::new("review-rgb-startup");
-        let config = b.0.join("config");
-        fs::create_dir_all(&config).unwrap();
-        let body = openrgb::tests::device_full(
-            "Keyboard",
-            "KB7731A",
-            "HID: /dev/hidraw5",
-            &[("Direct", 0)],
-            2,
-            false,
-        );
-        let (port, _) = openrgb::tests::fake_server(vec![body], Duration::ZERO);
-        let old = json!({"Keyboard · Desk strip · HID: /dev/hidraw5":{"color":"#123456"}});
-        common::atomic_json(&config.join("lights.json"), &old).unwrap();
-        let mut lighting = Lighting::new(old, port, config.clone());
-        lighting.apply(None).unwrap();
-        let saved = common::json(&config.join("lights.json"), 100000);
-        assert!(
-            saved
-                .get("Keyboard · Desk strip · serial KB7731A")
-                .is_some(),
-            "migration only in memory; saved={saved}"
-        );
-    }
-    #[test]
     fn review_restarted_openrgb_is_reconfigured_even_after_an_earlier_success() {
         let b = fans::tests::Board::new("review-rgb-restart");
         let config = b.0.join("config");
@@ -4245,7 +5450,7 @@ mod review_rgb_extra_tests {
         lighting.apply(None).unwrap();
         lighting.pending = false;
         let (port2, seen) = openrgb::tests::fake_server(vec![body], Duration::ZERO);
-        lighting.openrgb = port2.into();
+        lighting.openrgb = port2;
         lighting.devices = None;
         let status = lighting.status();
         assert_eq!(status["devices"][0]["chosen"]["color"], "#00ff00");
@@ -4254,6 +5459,37 @@ mod review_rgb_extra_tests {
             "fresh server's actual colour is #ff0080, but no retry is scheduled; packets={:?}",
             seen.lock().unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod held_words_tests {
+    use super::*;
+    #[test]
+    fn the_job_holding_the_operation_lock_is_named() {
+        for (unit, words) in [
+            ("nekoserver-add@immich.service", "An app is being added"),
+            (
+                "nekoserver-media-folders.service",
+                "A change from the Media folders page",
+            ),
+            (
+                "nekoserver-media-overflow.service",
+                "A change from the Media folders page",
+            ),
+            (
+                "nekoserver-upgrade@v2.0.0.service",
+                "NekoServer is upgrading",
+            ),
+            (
+                "nekoserver-upgrade-resume.service",
+                "NekoServer is upgrading",
+            ),
+            ("", "A change to your drives"),
+        ] {
+            let listed = format!("  {unit} loaded active running NekoServer\n");
+            assert!(held_words(&listed).contains(words), "{unit}");
+        }
     }
 }
 
@@ -4287,7 +5523,7 @@ mod review_tests {
         let controller = Controller::new(fans::discover(&board.hwmon()), BTreeMap::new());
         let s = Service::new(
             Fans::new(controller, config.clone(), run_dir),
-            Lighting::new(json!({}), 1, config),
+            Lighting::new(json!({}), openrgb::tests::nowhere(), config),
             Gate::new(None),
             false,
         );

@@ -59,7 +59,7 @@
   --cat-box: light-dark(#e7ebe9, #262c2a);
 }
 
-/* More colours for the Professional layout (1.1.0, the Themes page): the root says
+/* More colours for the Professional layout (chosen on the Themes page): the root says
  * data-neko-look="professional" for the layout and data-neko-colours for these. Each is
  * measured as Professional's own are (tests/test_theme_colours.py). */
 /* High contrast: black on white and white on black, strong lines, for eyes that

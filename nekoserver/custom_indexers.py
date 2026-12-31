@@ -27,6 +27,8 @@ DEFINITIONS = {
     ),
 }
 # The first line of every file NekoServer writes there, so it knows its own.
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 MARK = '# Installed by NekoServer (custom_indexers.py); setup replaces this file, edits are lost.\n'
 
 
@@ -36,7 +38,9 @@ def custom_folder(data_root):
     root = os.path.realpath(data_root)
     folder = os.path.realpath(os.path.join(root, 'appdata', 'prowlarr', 'Definitions', 'Custom'))
     if not folder.startswith(root + os.sep):
-        raise RuntimeError("Prowlarr's custom definitions folder would be outside the app SSD")
+        raise RuntimeError(
+            "Prowlarr's folder for extra download sources is a link to a place outside the apps drive, so setup writes nothing there. Replace the link with a plain folder, then run setup again."
+        )
     return Path(folder)
 
 
@@ -77,7 +81,7 @@ def to_write(found, target, name, wanted, log):
     if found is None:
         return True
     if not found.startswith(MARK):
-        log(f"Prowlarr: {target} was put there by someone else; NekoServer's {name} is not installed")
+        log(f"Prowlarr: {target} is not NekoServer's, so setup leaves it as it is and does not add its own {name}.")
         return False
     return found != wanted
 
@@ -91,7 +95,7 @@ def install(data_root, uid, gid, log=print):
         folder = open_folder_below(data_root, CUSTOM_PARTS, make=2, owner=(uid, gid))
     except OSError as exc:
         raise RuntimeError(
-            f"Prowlarr's custom definitions folder {shown}, or a folder above it, is a link or not a folder now "
+            f"Prowlarr's folder for extra download sources, {shown}, or a folder above it, is a link or not a folder "
             f'({exc.strerror}), so nothing was written there: NekoServer never writes through a link. '
             'Put it back as a plain folder (or remove it), then run setup again.'
         ) from None
@@ -104,7 +108,7 @@ def install(data_root, uid, gid, log=print):
                 continue
             atomic_write_at(folder, name, wanted, 0o644, owner=(uid, gid))
             written.append(name)
-            log(f"Prowlarr: the download source {DEFINITIONS[name][0]} added to its catalogue ({target})")
+            log(f'Prowlarr: the download source {DEFINITIONS[name][0]} was added to its list ({target}).')
     finally:
         os.close(folder)
     return written

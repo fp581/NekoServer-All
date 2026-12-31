@@ -30,7 +30,7 @@ def rust_version(rustc):
 
 def pairs(which=shutil.which, listing=None):
     """Every (cargo, rustc) on PATH: the plain pair, then the versioned ones Ubuntu
-    installs beside an older plain Rust (cargo-1.85 with rustc-1.85), newest first."""
+    installs beside an older plain Rust (cargo-1.89 with rustc-1.89), newest first."""
     found = []
     if which('cargo') and which('rustc'):
         found.append((which('cargo'), which('rustc')))
@@ -108,6 +108,34 @@ def free_megabytes(path=ROOT, statvfs=os.statvfs):
     return s.f_bavail * s.f_frsize // (1024 * 1024)
 
 
+# A full build (link-time optimised in one piece, as Cargo.toml asks) needs about this
+# much free memory: the compiler alone takes 1.3 GB at the end. With less, it is built
+# one step at a time without that optimisation, which works the same and takes longer;
+# a 2.5 GB server with its apps running had the compiler killed for lack of memory.
+FULL_BUILD_MB = 3072
+LIGHT_BUILD = ['-j1', '--config', 'profile.release.lto=false', '--config', 'profile.release.codegen-units=16']
+
+
+def kernel_figure(pattern, path):
+    """A number the kernel says in `path` (/proc), or None when it cannot be read."""
+    try:
+        found = re.search(pattern, Path(path).read_text(), re.MULTILINE)
+    except OSError:
+        return None
+    return int(found[1]) if found else None
+
+
+def available_megabytes(meminfo='/proc/meminfo'):
+    """The memory free for a new program, in MB (Linux's MemAvailable), or None."""
+    kilobytes = kernel_figure(r'^MemAvailable:\s+(\d+) kB$', meminfo)
+    return None if kilobytes is None else kilobytes // 1024
+
+
+def oom_kills(vmstat='/proc/vmstat'):
+    """How many programs Linux has stopped for lack of memory since it started, or None."""
+    return kernel_figure(r'^oom_kill (\d+)$', vmstat)
+
+
 def built_path(target, arguments, environ=os.environ):
     """Where cargo put the executable: under CARGO_TARGET_DIR when that is set (a shared
     build folder), else runtime/target; in the target's own folder for a cross build."""
@@ -129,18 +157,20 @@ def fetch(cargo, target_arguments, run=None, sleep=time.sleep, say=print):
             return
         if attempt < FETCH_TRIES:
             say(
-                f'Downloading the runtime\'s dependencies failed; trying again in {FETCH_PAUSE} seconds ({attempt + 1} of {FETCH_TRIES})...'
+                f'Downloading what the background program is built from did not work. Trying again in {FETCH_PAUSE} seconds (attempt {attempt + 1} of {FETCH_TRIES})...'
             )
             sleep(FETCH_PAUSE)
     raise RuntimeError(
-        f'Downloading the runtime\'s dependencies failed {FETCH_TRIES} times (the lines above say why). Check that this PC is connected to the internet, then run  sudo bash install.sh  again.'
+        f'Downloading what the background program is built from did not work {FETCH_TRIES} times. The lines above say why. Check that this server is connected to the internet, then run  sudo bash install.sh  again.'
     )
 
 
 def cargo_step(argv, what):
     """One cargo step; a failure is said in one line (cargo has printed why just above)."""
     if subprocess.run(argv, cwd=ROOT, check=False).returncode:
-        raise RuntimeError(f'{what} failed (the lines above say why). Fix that, then run  sudo bash install.sh  again.')
+        raise RuntimeError(
+            f'{what} did not work. The lines above say why. Fix that, then run  sudo bash install.sh  again.'
+        )
 
 
 # ---- How far the compile is: crates compiled of those Cargo.lock holds for this build ----
@@ -231,14 +261,20 @@ class Compiled:
 def compile_runtime(argv, compiled, popen=None):
     """cargo build, its messages read as they come (compiled.line); its own words and its
     progress bar go to the terminal as usual (standard error). A failure is said in one line."""
+    killed = oom_kills()
     with (popen or subprocess.Popen)(
         [*argv, '--message-format', 'json-render-diagnostics'], cwd=ROOT, stdout=subprocess.PIPE, text=True
     ) as process:
         for text in process.stdout:
             compiled.line(text)
+    if process.returncode and oom_kills() != killed:
+        raise RuntimeError(
+            'This server ran out of memory while building the background program of NekoServer, so Linux stopped it. '
+            'Stop some apps for a while, or give this server more memory, then run  sudo bash install.sh  again.'
+        )
     if process.returncode:
         raise RuntimeError(
-            'Compiling the runtime failed (the lines above say why). Fix that, then run  sudo bash install.sh  again.'
+            'Building the background program of NekoServer did not work. The lines above say why. Fix that, then run  sudo bash install.sh  again.'
         )
 
 
@@ -297,7 +333,14 @@ def main():
     mark = secrets.token_hex(16)
     os.environ[MARK_VARIABLE] = mark
     compiled = Compiled(crates_to_build(cargo, target), progress)
-    compile_runtime([cargo, 'build', '--release', '--locked', '--offline', *arguments], compiled)
+    memory = available_megabytes()
+    light = LIGHT_BUILD if memory is not None and memory < FULL_BUILD_MB else []
+    if light:
+        print(
+            f'{memory} MB of memory is free, less than the {FULL_BUILD_MB} MB a full build wants: the runtime is '
+            'compiled one step at a time without link-time optimisation. It takes longer and works the same.'
+        )
+    compile_runtime([cargo, 'build', '--release', '--locked', '--offline', *arguments, *light], compiled)
     built = built_path(target, arguments)
     # The binary first, its record (build.json) last: install.sh compares the two, so a
     # build cut off between them is built again.
@@ -335,6 +378,7 @@ def cli():
         print('\nStopped. Run  sudo bash install.sh  again to build the runtime.', file=sys.stderr)
         return 130
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        sys.stdout.flush()  # the last line of the log says why, not the progress held back
         print('ERROR: building the runtime: ' + str(exc), file=sys.stderr)
         return 1
     return 0

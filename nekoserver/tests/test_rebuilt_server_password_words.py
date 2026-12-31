@@ -1,7 +1,8 @@
-"""T3-R8b (after T1-R8): on a rebuilt server, a backup made before the rebuild opens only
-with the old server's backup password, not the one the new setup chose. The recovery
-texts said "the backup password chosen during setup", and the person typed the new one."""
+"""On a rebuilt server, a backup made before the rebuild opens only with the old server's
+backup password, not the one the new setup chose. The recovery texts say so, or a person
+told "the backup password chosen during setup" types the new one."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import shutil
 import sys
 import tempfile
@@ -39,12 +40,12 @@ class RebuiltServerPasswordWordsTests(unittest.TestCase):
         ):
             # The list, then "no" at the review: nothing is unpacked.
             recovery_wizard.restore_password_list(
-                {}, [(run, '2026-11-01 (copy on the USB drive)')], answers('1', 'no'), out.append
+                {}, [(run, '2026-11-01 (copy on the USB backup drive)')], answers('1', 'no'), out.append
             )
         said = ' '.join(' '.join(out).split())
         self.assertIn('the backup password of the server that made this list', said)
         self.assertIn(THE_OLD_ONE, said)
-        self.assertIn('before 0.28.5: the sudo password you had then', said)
+        self.assertIn('before 0.28.5, it is the sudo password you had then', said)
         self.assertNotIn('chosen during setup', said)
         self.assertFalse((root / 'restored').exists())
 

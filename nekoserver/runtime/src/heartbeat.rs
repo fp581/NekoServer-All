@@ -1,10 +1,12 @@
-//! Endpoint secrets stay in a private curl config, never arguments/public status.
+//! The heartbeat: a regular check-in to an outside monitoring service. The endpoint URL is a
+//! secret, so it goes to curl through a private config file, never on the command line or
+//! in the public status.
 use crate::{
     common::{self, Error, Result},
     Args,
 };
 use serde_json::{json, Value};
-use std::{os::unix::fs::MetadataExt, path::Path};
+use std::path::Path;
 fn endpoint(value: &str) -> bool {
     regex::Regex::new(
         r"^https://[A-Za-z0-9][A-Za-z0-9.-]*(?::([0-9]{1,5}))?/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$",
@@ -21,27 +23,29 @@ fn endpoint(value: &str) -> bool {
 fn send(cfg: &Value, runtime: &Path) -> Result<()> {
     let url = cfg["endpoint"].as_str().unwrap_or("");
     if !endpoint(url) {
-        return Err(Error::new("Invalid heartbeat endpoint"));
+        return Err(Error::new("The check-in address for the outage warnings is not valid. Run setup again: sudo bash install.sh"));
     }
     let config = format!("url = {}\nrequest = \"GET\"\n", serde_json::to_string(url)?);
     common::deliver(
         runtime,
         "request.curl",
         &config,
-        "Heartbeat delivery failed",
+        "The check-in with the outside service did not work",
     )
 }
-/// How the heartbeat's settings file is called when it is missing or damaged.
-const WHOSE: &str = "The heartbeat's";
+/// Where the heartbeat keeps its status (the dashboard's collector reads it).
+pub const RUNTIME: &str = "/run/nekoserver-heartbeat";
+/// How error messages name the heartbeat's settings file when it is missing or damaged.
+const WHAT_FOR: &str = "the outage warnings";
 pub fn run(a: &Args) -> Result<()> {
-    common::require_root()?;
-    let private = common::safe(&a.path("config")?)?;
-    let m = common::settings_there(&private, WHOSE)?;
-    if m.uid() != 0 || m.mode() & 0o077 != 0 {
-        return Err(Error::new("Private heartbeat configuration required"));
-    }
-    let cfg = common::settings_json(&private, WHOSE, 64000)?;
-    let runtime = Path::new("/run/nekoserver-heartbeat");
+    // Run as a user of its own since 2.1: the settings come as systemd's copy.
+    let private = common::private_settings(
+        &a.path("config")?,
+        WHAT_FOR,
+        "Other accounts on this server can read the settings of the outage warnings, so NekoServer does not use them. Run setup again: sudo bash install.sh",
+    )?;
+    let cfg = common::settings_json(&private, WHAT_FOR, 64000)?;
+    let runtime = &common::unit_folder(Path::new(RUNTIME));
     common::directory(runtime, 0o755)?;
     let _lock = common::lock(&runtime.join("worker.lock"))?;
     let previous = common::json(&runtime.join("status.json"), 64000);
@@ -53,8 +57,8 @@ pub fn run(a: &Args) -> Result<()> {
     )?;
     result
 }
-/// The status after one check-in. A failed one keeps the last success as it was saved,
-/// also one from a clock that was ahead (the dashboard shows that one as now).
+/// The status after one check-in. A failed check-in keeps the last success as it was saved,
+/// even one stamped by a clock that was ahead (the dashboard shows such a time as now).
 fn status(sent: bool, now: f64, previous: &Value) -> Value {
     json!({"format":"neko-heartbeat-v1","status":if sent{"pass"}else{"fail"},"last_attempt":now,"last_success":if sent{json!(now)}else{common::kept_time(&previous["last_success"])},"provider_notifications_verified":false})
 }

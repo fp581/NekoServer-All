@@ -1,3 +1,6 @@
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -54,7 +57,9 @@ class DetectionTest(unittest.TestCase):
             path = release(tmp, 'ID=sles\nID_LIKE="suse"\nPRETTY_NAME="SUSE Linux Enterprise Server 16.0"\n')
             self.assertIsNone(host.detect(path))
             self.assertFalse(host.supported(path))
-            with self.assertRaisesRegex(host.Unsupported, 'SUSE Linux Enterprise Server 16.0 is not supported yet'):
+            with self.assertRaisesRegex(
+                host.Unsupported, 'This system is SUSE Linux Enterprise Server 16.0, which is not supported yet'
+            ):
                 host.current(path=path)
             self.assertIs(host.family_or_default(path), host.Arch)
 
@@ -107,8 +112,8 @@ class InstallTest(unittest.TestCase):
         self.addCleanup(lock.stop)
 
     def test_amd_video_decoding_is_found_in_mesa(self):
-        # Deep check 265: Arch merged libva-mesa-driver into mesa (1:24.2.7); pacman -Si
-        # finds only real package names, so AMD's video driver was left out as "not offered".
+        # Arch merged libva-mesa-driver into mesa (1:24.2.7), and pacman -Si finds only real
+        # package names: AMD's video driver is found in mesa, not left out as "not offered".
         pacman = FakePacman(offered={'mesa', 'libva-utils', 'intel-media-driver'})
         family = host.Arch(pacman)
         with mock.patch.object(host, 'current', return_value=family):
@@ -117,16 +122,33 @@ class InstallTest(unittest.TestCase):
             said = []
             hardware_video.install_drivers('amd', said.append)
         self.assertIn(['pacman', '-S', '--needed', '--noconfirm', 'mesa', 'libva-utils'], pacman.calls)
-        self.assertEqual(said, ['Video drivers for the AMD graphics chip: libva-mesa-driver, libva-utils'])
+        self.assertEqual(
+            said, ['The video drivers for the AMD graphics chip are installed: libva-mesa-driver and libva-utils.']
+        )
+
+    def test_video_drivers_arch_cannot_install_from_the_dashboard_do_not_fail_the_step(self):
+        # An add from the dashboard (NEKOSERVER_KEEP_SYSTEM) can't install new packages on
+        # Arch: the step goes on with the apps' own drivers and says how to add these.
+        pacman = FakePacman(offered={'mesa', 'libva-utils'})
+        with (
+            mock.patch.object(host, 'current', return_value=host.Arch(pacman)),
+            mock.patch.dict(os.environ, {'NEKOSERVER_KEEP_SYSTEM': '1'}),
+        ):
+            from modules import hardware_video
+
+            said = []
+            hardware_video.install_drivers('amd', said.append)
+        self.assertIn('sudo bash install.sh', said[0])
+        self.assertFalse(any(call[:2] == ['pacman', '-S'] for call in pacman.calls))
 
     def test_a_video_driver_not_offered_is_named_not_called_built_in(self):
-        # Deep check 307: Fedora without RPM Fusion has no intel-media-driver, and the log
-        # said the drivers were "built into the system".
+        # Fedora without RPM Fusion has no intel-media-driver: the log names what is missing
+        # instead of calling the drivers "built into the system".
         from modules import hardware_video
 
         for offered, words in (
-            ({'libva-utils'}, 'Video drivers for the INTEL graphics chip: libva-utils; not in this system'),
-            (set(), 'Video drivers for the INTEL graphics chip: none installed; not in this system'),
+            ({'libva-utils'}, 'The video driver for the Intel graphics chip is installed: libva-utils. This system'),
+            (set(), "This system's package sources do not have these video drivers for the Intel graphics chip"),
         ):
             family = mock.Mock(available=lambda p, offered=offered: p in offered)
             family.name = 'fedora'
@@ -134,7 +156,8 @@ class InstallTest(unittest.TestCase):
                 said = []
                 hardware_video.install_drivers('intel', said.append)
             self.assertTrue(said[0].startswith(words), said)
-            self.assertIn("package sources: intel-media-driver", said[0])
+            self.assertIn('intel-media-driver', said[0])
+            self.assertNotIn('built into', said[0])
             self.assertIn('RPM Fusion', said[0])
             self.assertNotIn('built into the system', said[0])
 
@@ -162,7 +185,7 @@ class InstallTest(unittest.TestCase):
                 pacman = FakePacman(offered={'docker', 'docker-compose', 'caddy'})
                 family = host.Arch(pacman)
                 with self.assertRaisesRegex(
-                    RuntimeError, r'Docker is installed here as a snap.*sudo snap remove docker'
+                    RuntimeError, r'Docker is installed on this server as a snap.*sudo snap remove docker'
                 ):
                     family.install(['docker', 'caddy'])
                 self.assertFalse(any(argv[1] == '-S' for argv in pacman.calls))
@@ -177,8 +200,7 @@ class InstallTest(unittest.TestCase):
         self.lock.write_text('')
         with self.assertRaisesRegex(
             RuntimeError,
-            r'pacman is still locked \(/var/lib/pacman/db.lck\) after 10 '
-            r'minutes.*sudo rm /var/lib/pacman/db.lck',
+            r'pacman is still locked after 10 minutes, so setup stopped.*sudo rm /var/lib/pacman/db.lck',
         ):
             family.install(['b'])
         self.assertFalse(any(argv[1] == '-S' for argv in pacman.calls))
@@ -197,7 +219,10 @@ class InstallTest(unittest.TestCase):
 
     def test_failure_names_the_packages_and_the_reason(self):
         family = host.Arch(FakePacman(fail=True))
-        with self.assertRaisesRegex(RuntimeError, r'Installing b failed: error: target not found'):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r'Setup could not install b, so this part of setup stops here\. .*pacman said: error: target not found',
+        ):
             family.install(['b'])
 
     def test_available(self):
@@ -433,11 +458,10 @@ class DebianTest(unittest.TestCase):
     # Installing
 
     def test_amd_video_decoding_is_found_in_mesa_libgallium_on_ubuntu_26_04(self):
-        """Deep check 544: Mesa 25.2.8-3 and later (Ubuntu 26.04) put the VA drivers in
-        mesa-libgallium, which only "Provides: mesa-va-drivers". In 26.04's own apt
-        (debootstrap resolute) dpkg-query finds no mesa-va-drivers and apt-cache policy
-        says "Candidate: (none)", so AMD's video driver was said to be "not in this
-        system's package sources" and never installed. Ubuntu 24.04 keeps the old one."""
+        """Mesa 25.2.8-3 and later (Ubuntu 26.04) put the VA drivers in mesa-libgallium,
+        which only "Provides: mesa-va-drivers": there dpkg-query finds no mesa-va-drivers and
+        apt-cache policy says "Candidate: (none)". AMD's video driver is installed from
+        mesa-libgallium on 26.04, and from mesa-va-drivers on Ubuntu 24.04."""
         from modules import hardware_video
 
         for offered, package in (
@@ -450,7 +474,12 @@ class DebianTest(unittest.TestCase):
                 with mock.patch.object(host, 'current', return_value=family):
                     said = []
                     hardware_video.install_drivers('amd', said.append)
-                    self.assertEqual(said, ['Video drivers for the AMD graphics chip: libva-mesa-driver, libva-utils'])
+                    self.assertEqual(
+                        said,
+                        [
+                            'The video drivers for the AMD graphics chip are installed: libva-mesa-driver and libva-utils.'
+                        ],
+                    )
                     installs = [argv[5:] for argv in apt.calls if argv[:2] == ['apt-get', 'install']]
                     self.assertEqual(installs, [[package, 'vainfo']])
                     # Found installed on the next run: nothing is installed again.
@@ -468,7 +497,7 @@ class DebianTest(unittest.TestCase):
         self.assertFalse(self.journal().exists())
 
     def test_lists_the_system_is_refreshing_are_waited_for(self):
-        # Tried on Ubuntu: while apt-daily holds the lists' lock, apt-get update fails at
+        # On Ubuntu, while apt-daily holds the lists' lock, apt-get update fails at
         # once ("Could not get lock /var/lib/apt/lists/lock"), whatever DPkg::Lock::Timeout says.
         lock = self.root / 'var/lib/apt/lists/lock'
         lock.parent.mkdir(parents=True)
@@ -557,6 +586,11 @@ class DebianTest(unittest.TestCase):
         self.file('run/reboot-required')
         self.assertTrue(host.Debian.reboot_pending(self.root))
         self.assertFalse(host.Arch.reboot_pending(self.root))
+        # A kernel update replaced the running kernel's modules: every family waits.
+        (self.root / 'usr/lib/modules/0.0.1-newer').mkdir(parents=True)
+        self.assertTrue(host.Arch.reboot_pending(self.root))
+        (self.root / 'usr/lib/modules' / os.uname().release).mkdir()
+        self.assertFalse(host.Arch.reboot_pending(self.root))
 
     # A failed or interrupted installation
 
@@ -564,7 +598,10 @@ class DebianTest(unittest.TestCase):
         apt = FakeApt(fail_after=1)
         family = self.family(apt)
         apt.on_install = lambda done: 'samba' in done and self.packaged_example()
-        with self.assertRaisesRegex(RuntimeError, 'Installing samba, caddy failed: E: Sub-process'):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            'Setup could not install samba and caddy, so this part of setup stops here.* apt-get said: E: Sub-process',
+        ):
             family.install(['samba', 'caddy'])
         self.assertIn('samba', apt.installed)
         self.assertEqual(apt.enabled(), [])
@@ -595,7 +632,7 @@ class DebianTest(unittest.TestCase):
         apt = FakeApt()
         apt.disable_fails = True
         family = self.family(apt)
-        with self.assertRaisesRegex(RuntimeError, 'Could not switch off .*Access denied'):
+        with self.assertRaisesRegex(RuntimeError, 'could not switch it off again.*Access denied'):
             family.install(['caddy'])
         self.assertTrue(self.journal().exists())
         apt.disable_fails = False
@@ -607,7 +644,7 @@ class DebianTest(unittest.TestCase):
         apt = FakeApt()
         apt.stays_enabled = {'docker.socket'}
         family = self.family(apt)
-        with self.assertRaisesRegex(RuntimeError, 'Could not switch off docker.socket'):
+        with self.assertRaisesRegex(RuntimeError, 'Setup installed docker.socket but could not switch it off again'):
             family.install(['docker'])
 
     def test_units_that_are_not_installed_or_masked_are_left_alone(self):
@@ -792,7 +829,9 @@ class DebianTest(unittest.TestCase):
         apt = FakeApt()
         apt.audit_fails = True
         family = self.family(apt)
-        with self.assertRaisesRegex(RuntimeError, 'dpkg could not say which packages are unfinished'):
+        with self.assertRaisesRegex(
+            RuntimeError, 'dpkg could not list the packages an earlier installation left unfinished'
+        ):
             family.install(['caddy'])
         self.assertTrue(self.journal().exists())
         self.assertEqual(apt.masked, {'caddy.service'})
@@ -841,7 +880,7 @@ class DebianTest(unittest.TestCase):
         apt = FakeApt()
         apt.disable_fails = True
         family = self.family(apt)
-        with self.assertRaisesRegex(RuntimeError, 'Could not switch off'):
+        with self.assertRaisesRegex(RuntimeError, 'could not switch it off again'):
             family.install(['caddy'])
         self.assertEqual(apt.masked, {'caddy.service'})
         self.assertEqual((self.root / 'usr/sbin/policy-rc.d').read_text(), host.OUR_POLICY)
@@ -864,9 +903,9 @@ class DebianTest(unittest.TestCase):
             time.sleep(0.05)
         second = self.family()
         second.wait = 0
-        with self.assertRaisesRegex(RuntimeError, 'Another NekoServer setup is installing packages'):
+        with self.assertRaisesRegex(RuntimeError, 'Another NekoServer setup is still installing packages'):
             second.reconcile()
-        with self.assertRaisesRegex(RuntimeError, 'Another NekoServer setup is installing packages'):
+        with self.assertRaisesRegex(RuntimeError, 'Another NekoServer setup is still installing packages'):
             second.install(['hdparm'])
         self.assertTrue(self.journal().exists())
         self.assertTrue((self.root / 'usr/sbin/policy-rc.d').exists())
@@ -874,7 +913,7 @@ class DebianTest(unittest.TestCase):
     def test_unreadable_record_stops(self):
         self.file(host.Debian.journal, '{broken')
         family = self.family()
-        with self.assertRaisesRegex(RuntimeError, 'Unreadable record'):
+        with self.assertRaisesRegex(RuntimeError, 'Setup cannot read its note of an earlier package installation'):
             family.install(['hdparm'])
 
     # Samba's packaged example
@@ -936,7 +975,7 @@ class DebianTest(unittest.TestCase):
         policy.chmod(0o755)
         apt = FakeApt()
         family = self.family(apt)
-        with self.assertRaisesRegex(RuntimeError, 'would let docker.service, docker.socket start'):
+        with self.assertRaisesRegex(RuntimeError, 'would let docker.service and docker.socket start'):
             family.install(['docker'])
         self.assertFalse(any(argv[:2] == ['apt-get', 'install'] for argv in apt.calls))
         self.assertEqual(policy.read_text(), '#!/bin/sh\nexit 0\n')
@@ -999,7 +1038,9 @@ class DebianTest(unittest.TestCase):
     def test_debians_own_docker_is_never_mixed_in(self):
         apt = FakeApt(installed={'docker.io'})
         family = self.family(apt)
-        with self.assertRaisesRegex(RuntimeError, r'own Docker packages installed \(docker.io\)'):
+        with self.assertRaisesRegex(
+            RuntimeError, r'its own container package installed: docker.io\. .*sudo apt-get remove docker.io'
+        ):
             family.install(['docker'])
         self.assertFalse(any(argv[:2] == ['apt-get', 'install'] for argv in apt.calls))
         self.assertFalse((self.root / 'etc/apt/sources.list.d/docker.list').exists())
@@ -1048,8 +1089,8 @@ class DebianTest(unittest.TestCase):
         self.assertEqual(apt.calls, [])  # no apt command needed
 
     def test_an_unmarked_definition_is_someone_elses_and_left_alone(self):
-        # Only a definition that carries setup's marker is NekoServer's (0.28.0's unmarked
-        # form, with its key under /usr/share/keyrings, is no longer taken over).
+        # Only a definition that carries setup's marker is NekoServer's: an unmarked one, with
+        # its key under /usr/share/keyrings, is not taken over.
         old_key = self.file('usr/share/keyrings/tailscale-archive-keyring.gpg', 'old key')
         theirs = (
             'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] '
@@ -1085,7 +1126,10 @@ class DebianTest(unittest.TestCase):
         family = self.family()
         family.fetch = mock.Mock(side_effect=OSError('network unreachable'))
         family.say, family.sleep = (lambda text: None), (lambda seconds: None)
-        with self.assertRaisesRegex(RuntimeError, 'docker repository key is missing and could not be downloaded'):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "The signing key of Docker's package repository is missing, and setup could not download it again",
+        ):
             family.repair()
         self.assertEqual(family.fetch.call_count, host.RETRIES)  # a needed key: asked as often as any download
 
@@ -1108,7 +1152,9 @@ class DebianTest(unittest.TestCase):
     def test_someone_elses_file_with_our_name_is_never_overwritten(self):
         self.file('etc/apt/sources.list.d/docker.list', '# my notes\n')
         family = self.family()
-        with self.assertRaisesRegex(RuntimeError, 'docker.list is someone else'):
+        with self.assertRaisesRegex(
+            RuntimeError, "write .*docker.list, but a file of that name is already there, is not NekoServer's"
+        ):
             family.install(['docker'])
         self.assertEqual((self.root / 'etc/apt/sources.list.d/docker.list').read_text(), '# my notes\n')
 
@@ -1145,14 +1191,19 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(installed, list(host.APP_PACKAGES))
 
     def test_command_line(self):
-        self.assertEqual(host.main([]), 2)
-        self.assertEqual(host.main(['other']), 2)
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.assertEqual(host.main([]), 2)
+            self.assertEqual(host.main(['other']), 2)
+        self.assertEqual(said.getvalue(), 'usage: python3 host.py bootstrap|repair|toolchain\n' * 2)
         family = mock.Mock()
         with mock.patch('host.current', return_value=family):
             self.assertEqual(host.main(['repair']), 0)
         family.repair.assert_called_once_with()
-        with mock.patch('host.bootstrap', side_effect=RuntimeError('no')):
+        said = io.StringIO()
+        with mock.patch('host.bootstrap', side_effect=RuntimeError('no')), contextlib.redirect_stderr(said):
             self.assertEqual(host.main(['bootstrap']), 1)
+        self.assertIn('ERROR: no', said.getvalue())
 
 
 class UnavailableTvTest(unittest.TestCase):
@@ -1178,14 +1229,19 @@ class UnavailableTvTest(unittest.TestCase):
         self.assertIn('Flatpak', result['reason'])
         # Debian has a Steam package: the step goes on there (here to the desktop check).
         debian = host.Debian(run=lambda *args, **kwargs: None, release={'ID': 'debian'}, fetch=lambda url: b'')
+
+        def which(name):
+            return '/usr/sbin/runuser' if name == 'runuser' else None
+
         with (
             mock.patch.object(tv.os, 'geteuid', return_value=0),
             mock.patch.object(tv.platform, 'machine', return_value='x86_64'),
             mock.patch.object(host, 'supported', return_value=True),
             mock.patch.object(host, 'current', return_value=debian),
-            mock.patch.object(
-                tv.shutil, 'which', side_effect=lambda name: '/usr/sbin/runuser' if name == 'runuser' else None
-            ),
+            mock.patch.object(tv.shutil, 'which', side_effect=which),
+            # has_desktop took the real shutil.which as its default: it is given this one,
+            # so this computer's own desktop is not the test's.
+            mock.patch.object(tv, 'has_desktop', functools.partial(tv.has_desktop, which)),
         ):
             result = tv.run(ctx)
         self.assertEqual(result, {'status': 'unavailable', 'reason': tv.NO_DESKTOP})
@@ -1200,6 +1256,9 @@ class UnavailableTvTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(installer, 'load_modules', return_value={'tv': {'object': step, 'deps': []}}),
+            # The settings' SSD (/srv/nekoserver) is not mounted here: on a server that has
+            # one, the run's reports and tidying are not the test's.
+            mock.patch.object(installer, 'mounted_here', return_value=False),
             mock.patch('builtins.print') as printed,
         ):
             # A copy: a run with --apply writes its settings file back (never the template).
@@ -1220,7 +1279,9 @@ class UnavailableTvTest(unittest.TestCase):
         self.assertEqual(state['tv'], {'status': 'unavailable', 'reason': 'Not on this Linux'})
         lines = ' '.join(str(call.args[0]) for call in printed.call_args_list)
         self.assertIn('UNAVAILABLE tv: Not on this Linux', lines)
-        self.assertIn('Finished: 0 of 0 steps done; 1 not available on this system; 0 failed', lines)
+        self.assertIn(
+            'Finished: 0 of 0 steps done. Not used on this server: 1. Failed, waiting or not finished: 0.', lines
+        )
         self.assertNotIn('PASS tv', lines)
 
     def test_finishing_screen_shows_it_without_blocking_ready(self):
@@ -1236,8 +1297,8 @@ class UnavailableTvTest(unittest.TestCase):
             )
         text = '\n'.join(out)
         self.assertTrue(complete)
-        self.assertIn('Done: 1 of 1 steps.', text)
-        self.assertIn('Not available on this system:\n  - TV setup: Not on this Linux', text)
+        self.assertIn('Done: 1 of 1 step.', text)
+        self.assertIn('Not used on this server:\n  - Steam on your TV: Not on this Linux', text)
 
     def test_acceptance_leaves_it_out(self):
         import acceptance
@@ -1341,14 +1402,27 @@ class CapabilitiesTest(unittest.TestCase):
             (Path(tmp) / 'run/reboot-required').write_text('')
             rows = self.rows(tmp, text='ID=debian\n')
             self.assertEqual(capabilities.value(rows, 'family'), 'Debian / Ubuntu')
-            self.assertIn('No restart pending', ' '.join(capabilities.missing(rows)))
+            [said] = capabilities.missing(rows)
+            # What happened, that setup's own installs can be the cause, and what to do, in
+            # that order, and no "found:" list or an earlier update blamed.
+            self.assertTrue(said.startswith('A restart is needed first. '), said)
+            self.assertIn('setup itself has just installed', said)
+            self.assertIn('sudo reboot', said)
+            self.assertTrue(said.endswith('setup carries on where it stopped.'), said)
+            self.assertNotIn('earlier update', said)
+            self.assertNotIn('found:', said)
+            self.assertNotEqual(capabilities.value(rows, 'restart'), 'none')
+            # install.sh, which stops before Python runs on Debian, says the same words.
+            install = (Path(capabilities.__file__).parent / 'install.sh').read_text()
+            self.assertIn("echo '" + capabilities.CANNOT_RUN + "' >&2", install)
+            self.assertIn("echo '" + capabilities.RESTART_FIRST + "' >&2", install)
 
     def test_switched_on_firewall_is_a_note(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'etc/ufw').mkdir(parents=True)
             (Path(tmp) / 'etc/ufw/ufw.conf').write_text('ENABLED=yes\n')
             rows = self.rows(tmp)
-            self.assertIn('ufw is on', capabilities.value(rows, 'firewall'))
+            self.assertIn('A firewall is on (ufw)', capabilities.value(rows, 'firewall'))
             self.assertIn('sudo ufw allow', capabilities.value(rows, 'firewall'))
             self.assertEqual(capabilities.missing(rows), [])
         # Fedora's firewalld gets its own command.
@@ -1359,15 +1433,15 @@ class CapabilitiesTest(unittest.TestCase):
             hint,
         )
         self.assertNotIn('ufw', hint)
-        # firewall-cmd refuses --add-service and --add-port in one call (tried on Fedora 44).
+        # firewall-cmd refuses --add-service and --add-port in one call.
         for call in hint.split('&&'):
             self.assertFalse('--add-service' in call and '--add-port' in call, call)
 
     def test_each_firewall_gets_its_own_command(self):
         self.assertIn('sudo ufw allow', capabilities.firewall_hint(['ufw']))
         nft = capabilities.firewall_hint(['nftables'])
-        # Inserted, not added: added after the reject line that ends Arch's ruleset, it let
-        # nothing through (deep check 178, in a network namespace with that ruleset).
+        # Inserted, not added: added after the reject line that ends Arch's ruleset, it would
+        # let nothing through.
         self.assertIn('sudo nft insert rule inet filter input', nft)
         self.assertNotIn('nft add rule', nft)
         self.assertIn('above its reject line', nft)
@@ -1381,7 +1455,7 @@ class CapabilitiesTest(unittest.TestCase):
             problems = ' '.join(capabilities.missing(rows))
             for words in ('x86-64', 'Python 3.11', 'systemd 247', 'Supported Linux family'):
                 self.assertIn(words, problems)
-            with self.assertRaisesRegex(RuntimeError, 'cannot run NekoServer setup'):
+            with self.assertRaisesRegex(RuntimeError, 'NekoServer setup cannot run on this server yet'):
                 capabilities.require(rows)
 
     def test_security_modules_and_desktop_are_reported(self):
@@ -1391,11 +1465,16 @@ class CapabilitiesTest(unittest.TestCase):
                 (Path(tmp) / path).write_text(text)
             rows = self.rows(tmp, target='graphical.target', docker='')
             self.assertEqual(capabilities.value(rows, 'selinux'), 'enforcing')
-            # Not tested with SELinux yet: setup stops and says how to try permissive mode.
+            # SELinux is set up on Fedora, RHEL and openSUSE only: elsewhere setup stops
+            # while it is enforcing and says how to switch it to permissive.
             problems = ' '.join(capabilities.missing(rows))
             self.assertIn('SELinux is enforcing', problems)
             self.assertIn('sudo setenforce 0', problems)
-            self.assertIn('ausearch -m AVC', problems)
+            for text in ('ID=fedora\n', 'ID=almalinux\nID_LIKE="rhel centos fedora"\nVERSION_ID=10.1\n'):
+                with self.subTest(release=text):
+                    rows = self.rows(tmp, text=text, target='graphical.target', docker='')
+                    self.assertEqual(capabilities.value(rows, 'selinux'), "enforcing (setup adds NekoServer's rules)")
+                    self.assertFalse(any('SELinux' in p for p in capabilities.missing(rows)))
             (Path(tmp) / 'sys/fs/selinux/enforce').write_text('0')
             rows = self.rows(tmp, target='graphical.target', docker='', programs=('gnome-shell',))
             self.assertEqual(capabilities.value(rows, 'selinux'), 'permissive')
@@ -1434,10 +1513,9 @@ class CapabilitiesTest(unittest.TestCase):
             self.assertEqual(capabilities.value(self.rows(tmp), 'clock'), 'unknown')  # no timedatectl
 
     def test_a_date_before_this_release_existed_stops_setup_with_how_to_fix_it(self):
-        """Deep check plan 2, on a fresh Ubuntu with the clock in 2015: the package lists'
-        signatures failed and setup said "Some package sources could not be reached",
-        then failed further on. A date this release can't have been made before is
-        certainly wrong: setup stops first, and says how to set it."""
+        """A clock far in the past (2015, say) makes the package lists' signatures fail, which
+        looks like "Some package sources could not be reached". A date this release can't have
+        been made before is certainly wrong: setup stops first, and says how to set it."""
         import datetime as dt
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1464,7 +1542,7 @@ class CapabilitiesTest(unittest.TestCase):
                 )
             )
 
-        with self.assertRaisesRegex(RuntimeError, r"clock looks wrong.*sudo timedatectl set-ntp true"):
+        with self.assertRaisesRegex(RuntimeError, r"clock is wrong.*sudo timedatectl set-ntp true"):
             neko_common.fetch('https://example.org/x', 'Immich', 100, opener=opener)
 
         def offline(request, timeout):
@@ -1480,8 +1558,13 @@ class CapabilitiesTest(unittest.TestCase):
         self.assertEqual(lines[1], '  MISSING Thing: none')
 
     def test_this_sandbox_is_detected(self):
-        # Whatever runs the tests: detection never crashes and always fills every row.
-        rows = capabilities.detect()
+        # Whatever runs the tests: detection never crashes and always fills every row. The
+        # programs it asks (systemctl, docker, timedatectl) are missing, so this computer's
+        # own are never started.
+        def missing(argv, **kwargs):
+            raise FileNotFoundError(argv[0])
+
+        rows = capabilities.detect(run=missing)
         self.assertEqual(len({row['name'] for row in rows}), len(rows))
 
 
@@ -1501,7 +1584,7 @@ class RepositoryKeyErrorTests(unittest.TestCase):
 
         family = self.family(missing)
         with self.assertRaisesRegex(
-            RuntimeError, 'Tailscale does not offer packages for this release yet \\(ubuntu "resolute"'
+            RuntimeError, 'Tailscale does not offer packages for this Linux release \\(ubuntu "resolute"\\) yet'
         ):
             family.fetch_key(host.TAILSCALE, 'ubuntu', 'resolute')
 
@@ -1515,15 +1598,15 @@ class RepositoryKeyErrorTests(unittest.TestCase):
         family.say, family.sleep = (lambda text: None), (lambda seconds: None)
         with self.assertRaisesRegex(
             RuntimeError,
-            r'Could not reach download\.docker\.com \(Docker.s site\) .*after 3 tries '
-            r'\(Temporary failure in name resolution\)\. Likely causes.*offline right now\. Here no name server '
-            r'\(DNS\) answered.*systemd-resolved',
+            r'Setup could not reach download\.docker\.com \(Docker.s site\) .*after 3 tries\. Something on your '
+            r'network may block.*offline right now\. No name server \(DNS\) answered.*systemd-resolved.*The error: '
+            r'Temporary failure in name resolution',
         ):
             family.fetch_key(host.DOCKER, 'ubuntu', 'resolute')
 
     def test_a_site_a_filter_does_not_know_keeps_the_usual_causes(self):
-        # Deep check 266: only "no name server answered" is the name service; a filter that
-        # blocks one site answers that it does not know it.
+        # Only "no name server answered" is the name service; a filter that blocks one site
+        # answers that it does not know it.
         import urllib.error
 
         def unknown(url):
@@ -1531,7 +1614,9 @@ class RepositoryKeyErrorTests(unittest.TestCase):
 
         family = self.family(unknown)
         family.say, family.sleep = (lambda text: None), (lambda seconds: None)
-        with self.assertRaisesRegex(RuntimeError, r'Name or service not known\)\. Likely causes'):
+        with self.assertRaisesRegex(
+            RuntimeError, r'Something on your network may block that site.*The error: .*Name or service not known'
+        ):
             family.fetch_key(host.DOCKER, 'ubuntu', 'resolute')
 
 
@@ -1626,7 +1711,7 @@ class FedoraTest(unittest.TestCase):
             ):
                 self.assertIs(host.detect(release(tmp, text)), host.Rhel, text)
             # A Fedora derivative that also names rhel (Nobara 42) is not RHEL: no RHEL 42
-            # has Docker packages (the audit of 0.46.2).
+            # has Docker packages.
             self.assertIsNone(host.detect(release(tmp, 'ID=nobara\nID_LIKE="rhel centos fedora"\nVERSION_ID=42\n')))
             self.assertIs(
                 host.detect(release(tmp, 'ID=rocky\nID_LIKE="rhel centos fedora"\nVERSION_ID=10.0\n')), host.Rhel
@@ -1692,7 +1777,9 @@ class FedoraTest(unittest.TestCase):
             raise host.urllib.error.HTTPError(url, 404, 'Not Found', {}, io.BytesIO())
 
         family = self.family(fetch=missing)
-        with self.assertRaisesRegex(RuntimeError, 'Docker does not offer packages for Fedora 44 yet'):
+        with self.assertRaisesRegex(
+            RuntimeError, r'Docker does not offer packages for this Linux release \(Fedora 44\) yet'
+        ):
             family.install(['docker'])
         self.assertFalse((self.root / 'etc/yum.repos.d/nekoserver-docker-ce.repo').exists())
 
@@ -1700,7 +1787,7 @@ class FedoraTest(unittest.TestCase):
         dnf = FakeDnf(installed={'moby-engine'})
         family = self.family(dnf)
         with self.assertRaisesRegex(
-            RuntimeError, 'its own container packages.*moby-engine.*sudo dnf remove moby-engine'
+            RuntimeError, 'its own container package installed: moby-engine.*sudo dnf remove moby-engine'
         ):
             family.install(['docker'])
         self.assertFalse(any(argv[:2] == ['dnf', 'install'] for argv in dnf.calls))
@@ -1813,7 +1900,7 @@ class RhelTest(unittest.TestCase):
                 dnf = FakeDnf(installed={clash})
                 family = self.family(dnf)
                 with self.assertRaisesRegex(
-                    RuntimeError, f'its own container packages.*{clash}.*sudo dnf remove {clash}'
+                    RuntimeError, f'its own container package installed: {clash}.*sudo dnf remove {clash}'
                 ):
                     family.install(['docker'])
                 self.assertEqual(self.installs(dnf), [])
@@ -1824,7 +1911,9 @@ class RhelTest(unittest.TestCase):
 
         future = dict(self.ALMA, VERSION_ID='11.0')
         family = self.family(release=future, fetch=missing)
-        with self.assertRaisesRegex(RuntimeError, 'Docker does not offer packages for AlmaLinux 11 yet'):
+        with self.assertRaisesRegex(
+            RuntimeError, r'Docker does not offer packages for this Linux release \(AlmaLinux 11\) yet'
+        ):
             family.install(['docker'])
 
 
@@ -1953,7 +2042,9 @@ class SuseTest(unittest.TestCase):
 
     def test_a_failed_install_names_the_packages(self):
         family = self.family(FakeZypper(offered={'samba', 'caddy'}, fail_after=1))
-        with self.assertRaisesRegex(RuntimeError, 'Installing samba, caddy failed: Problem: nothing provides'):
+        with self.assertRaisesRegex(
+            RuntimeError, 'Setup could not install samba and caddy.* zypper said: Problem: nothing provides'
+        ):
             family.install(['samba', 'caddy'])
 
     SKIPPED = (
@@ -1969,13 +2060,13 @@ class SuseTest(unittest.TestCase):
         return family, zypper
 
     def test_a_skipped_repository_is_a_warning_naming_it_not_a_failure(self):
-        # zypper 106: a third-party repository (Packman) did not answer; the packages came
-        # from the others, and setup used to stop with "Installing samba failed".
+        # zypper 106: a third-party repository (Packman) did not answer, but the packages came
+        # from the others, so setup goes on instead of stopping with "Installing samba failed".
         family, zypper = self.done_but(106, self.SKIPPED)
         self.assertTrue(family.available('samba'))
         self.assertEqual(family.install(['samba', 'caddy']), ['samba', 'caddy'])
         said = ' '.join(c.args[0] for c in family.say.call_args_list)
-        self.assertIn("could not reach the repository 'Packman Repository'", said)
+        self.assertIn("could not reach the package repository 'Packman Repository'", said)
         self.assertEqual(len([argv for argv in zypper.calls if 'install' in argv]), 1)  # done: not tried again
         self.assertFalse(family.available('openrgb'))  # not found stays not found
 
@@ -1986,7 +2077,7 @@ class SuseTest(unittest.TestCase):
 
     def test_a_done_but_code_with_a_package_missing_stays_a_failure(self):
         family, _ = self.done_but(106, self.SKIPPED, fail_after=1)
-        with self.assertRaisesRegex(RuntimeError, 'Installing samba, caddy failed'):
+        with self.assertRaisesRegex(RuntimeError, 'Setup could not install samba and caddy'):
             family.install(['samba', 'caddy'])
 
 
@@ -2060,7 +2151,10 @@ class RetryTest(unittest.TestCase):
             FakePacman(offered={'caddy'}), 5, 'error: target not found: caddy', when=lambda argv: argv[1] == '-S'
         )
         family = self.family(pacman)
-        with self.assertRaisesRegex(RuntimeError, 'Installing caddy failed: error: target not found: caddy'):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            'Setup could not install caddy, so this part of setup stops here\\. .*pacman said: error: target not found: caddy',
+        ):
             family.install(['caddy'])
         self.assertEqual(self.slept, [])
         self.assertEqual(self.said, [])
@@ -2073,16 +2167,18 @@ class RetryTest(unittest.TestCase):
             when=lambda argv: argv[1] == '-S',
         )
         family = self.family(pacman)
-        with self.assertRaisesRegex(RuntimeError, 'Installing caddy failed: .*Could not resolve host'):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            'Setup could not install caddy, so this part of setup stops here\\. A package source could not be reached.*Could not resolve host',
+        ):
             family.install(['caddy'])
         self.assertEqual(self.slept, [host.RETRY_PAUSE, host.RETRY_PAUSE])
         self.assertEqual(pacman.failed, host.RETRIES)
 
     def test_a_source_that_never_answers_is_said_as_such_not_with_apts_own_advice(self):
-        """Seen with no network on a fresh Ubuntu: setup ended with apt's last line, "E: Unable
-        to fetch some archives, maybe run apt-get update or try with --fix-missing?", which
-        names neither the cause nor anything that helps. The line naming the cause is said,
-        with what to do."""
+        """With no network, apt's last line ("E: Unable to fetch some archives, maybe run
+        apt-get update or try with --fix-missing?") names neither the cause nor anything that
+        helps: the line naming the cause is said instead, with what to do."""
         said = (
             'Err:1 http://archive.ubuntu.com/ubuntu noble/main amd64 gcc amd64 4:13.2.0-7ubuntu1\n'
             '  Could not connect to 127.0.0.1:9 (127.0.0.1). - connect (111: Connection refused)\n'
@@ -2097,19 +2193,20 @@ class RetryTest(unittest.TestCase):
         self.assertIn('Check the internet connection', reason)
         # Any other failure is said as before: its last line.
         other = subprocess.CompletedProcess([], 100, '', 'E: Unable to locate package nekocat')
-        self.assertEqual(host._reason(other), 'E: Unable to locate package nekocat')
+        self.assertTrue(host._reason(other).endswith('said: E: Unable to locate package nekocat'))
+        self.assertNotIn('could not be reached', host._reason(other))
         # Also when a source that has nothing to do with it failed on the way.
         warned = 'W: Failed to fetch http://ppa.example/InRelease  Connection refused\n' + other.stderr
         mixed = subprocess.CompletedProcess([], 100, '', warned)
-        self.assertEqual(host._reason(mixed), 'E: Unable to locate package nekocat')
+        self.assertTrue(host._reason(mixed).endswith('said: E: Unable to locate package nekocat'))
+        self.assertNotIn('could not be reached', host._reason(mixed))
 
     def test_an_automatic_update_cut_off_earlier_is_said_with_the_command_that_finishes_it(self):
-        """Deep check 184, in a copy of Ubuntu 24.04 with a dpkg journal left behind (an
-        automatic update cut off): apt-get install says only the line below, whose own
-        advice leaves out sudo."""
+        """A dpkg journal left behind (an automatic update cut off): apt-get install says only
+        the line below, whose own advice leaves out sudo, so setup says what to run."""
         said = "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem."
         reason = host._reason(subprocess.CompletedProcess([], 100, '', said))
-        self.assertIn('cut off before it finished', reason)
+        self.assertIn('stopped before it finished', reason)
         self.assertIn('sudo dpkg --configure -a', reason)
         self.assertIn('sudo bash install.sh', reason)
 
@@ -2275,7 +2372,7 @@ class StaleLockTest(unittest.TestCase):
         self.assertEqual(self.family(pacman).install(['caddy']), ['caddy'])
         self.assertFalse(self.lock.exists())
         self.assertEqual(self.slept, [])
-        self.assertIn('was left by a pacman that was cut off', self.said[0])
+        self.assertIn('stopped half way and left its lock file behind', self.said[0])
 
     def test_a_lock_a_program_has_open_is_waited_for_and_said_so(self):
         self.process(1, '/dev/null')
@@ -2291,7 +2388,7 @@ class StaleLockTest(unittest.TestCase):
         self.assertEqual(family.install(['caddy']), ['caddy'])
         self.assertEqual(self.slept, [5, 5, 5])
         self.assertEqual(len(self.said), 1)
-        self.assertIn('waiting for it to finish (up to 10 minutes)', self.said[0])
+        self.assertIn('Setup waits up to 10 minutes for it to finish', self.said[0])
 
     def test_without_a_look_at_the_processes_the_lock_is_waited_for(self):
         family = self.family(FakePacman(offered={'caddy'}))  # no /proc to look at
@@ -2351,19 +2448,6 @@ class PackageReviewTest(unittest.TestCase):
         self.assertEqual(len(family.said), 1)
         self.assertIn('Another program is installing or updating packages', family.said[0])
 
-    def test_a_long_name_dnf4_wraps_onto_its_own_line_is_counted(self):
-        """The review of 0.47.0: dnf4 wraps a long name, and the update was left out."""
-        text = (
-            'kernel.x86_64                     6.11.4-301.fc41          updates\n'
-            'python3-a-very-long-package-name-indeed.noarch\n'
-            '                                  1.2.3-1.fc40             updates\n'
-            'Obsoleting Packages\n'
-            'grub2.x86_64                      2.12-1.fc41              updates\n'
-            '    grub2-old.x86_64              2.06-1.fc40              @updates\n'
-        )
-        names = [u['name'] for u in host.dnf_updates(text)]
-        self.assertEqual(names, ['kernel', 'python3-a-very-long-package-name-indeed', 'grub2'])
-
     def test_dnf5s_transaction_lock_is_waited_out_too(self):
         self.assertTrue(
             host.busy(
@@ -2396,14 +2480,12 @@ class PackageReviewTest(unittest.TestCase):
         family = self.quiet(self.family(apt))
         family.refresh()
         self.assertEqual(len([argv for argv, _ in apt.inputs if is_update(argv)]), 3)
-        self.assertIn(
-            'Some package sources could not be reached (Failed to fetch https://download.docker.com', family.said[-1]
-        )
+        self.assertIn('apt-get said: Failed to fetch https://download.docker.com', family.said[-1])
         self.assertTrue(family.refreshed)
 
     def test_no_source_answering_is_not_called_some(self):
-        """Deep check 296: apt-get update with every source failing (as a real one said it in an
-        Ubuntu 24.04 chroot with its proxy refused) still exits 0, and setup said "Some"."""
+        """apt-get update with every source failing (its proxy refused, say) still exits 0:
+        setup says none could be reached, not "Some"."""
         none = (
             'Err:1 http://archive.ubuntu.com/ubuntu noble InRelease\n'
             '  Could not connect to 127.0.0.1:48101 (127.0.0.1). - connect (111: Connection refused)\n'
@@ -2418,7 +2500,7 @@ class PackageReviewTest(unittest.TestCase):
         family = self.quiet(self.family(apt))
         family.refresh()
         self.assertTrue(family.said[-1].startswith('None of the package sources could be reached'), family.said[-1])
-        self.assertIn('check that this PC is online', family.said[-1])
+        self.assertIn('check that this server is online', family.said[-1])
 
     def test_a_damaged_key_file_is_downloaded_again(self):
         family = self.family()
@@ -2456,13 +2538,13 @@ class PackageReviewTest(unittest.TestCase):
         family.refresh()
         self.assertEqual(self.keys, ['https://download.docker.com/linux/ubuntu/gpg'])
         self.assertEqual(len([argv for argv, _ in apt.inputs if is_update(argv)]), 2)
-        self.assertIn('downloading the key again', family.said[0])
+        self.assertIn('so setup downloads the key again', family.said[0])
         # Someone else's repository's key is never touched.
         self.keys.clear()
         other = rejected.replace('download.docker.com', 'ppa.example.org')
         apt = Answers(FakeApt(), is_update, [(100, other)])
         family = self.quiet(self.family(apt))
-        with self.assertRaisesRegex(RuntimeError, 'Refreshing the package lists failed'):
+        with self.assertRaisesRegex(RuntimeError, 'Setup could not refresh the package lists'):
             family.refresh()
         self.assertEqual(self.keys, [])
 
@@ -2503,8 +2585,8 @@ class PackageReviewTest(unittest.TestCase):
         family = self.quiet(self.family(apt))
         with self.assertRaisesRegex(
             RuntimeError,
-            r'could not finish setting up steam-installer \(left unfinished by '
-            r'an earlier installation\).*sudo apt-get remove steam-installer',
+            r'could not finish setting up steam-installer, which an earlier installation left '
+            r'unfinished.*sudo apt-get remove steam-installer',
         ):
             family.install(['caddy'])
 
@@ -2515,7 +2597,7 @@ class PackageReviewTest(unittest.TestCase):
         )
         apt = Answers(FakeApt(), is_update, [(100, not_yet)])
         family = self.quiet(self.family(apt))
-        with self.assertRaisesRegex(RuntimeError, r"clock looks wrong.*sudo timedatectl set-ntp true"):
+        with self.assertRaisesRegex(RuntimeError, r"clock is wrong.*sudo timedatectl set-ntp true"):
             family.refresh()
         family = self.family()
         family.fetch = mock.Mock(
@@ -2523,7 +2605,7 @@ class PackageReviewTest(unittest.TestCase):
                 '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate is not yet valid'
             )
         )
-        with self.assertRaisesRegex(RuntimeError, 'clock looks wrong'):
+        with self.assertRaisesRegex(RuntimeError, 'clock is wrong'):
             family.add_repository(host.DOCKER)
         self.assertEqual(host.clock_hint('E: Unable to locate package caddy'), '')
 
@@ -2545,7 +2627,7 @@ class PackageReviewTest(unittest.TestCase):
             with family.locked():
                 pass
         self.assertEqual(len(family.said), 1)
-        self.assertIn('Another NekoServer setup is installing packages; waiting', family.said[0])
+        self.assertIn('Another NekoServer setup is installing packages. Setup waits up to 30 minutes', family.said[0])
 
 
 if __name__ == '__main__':

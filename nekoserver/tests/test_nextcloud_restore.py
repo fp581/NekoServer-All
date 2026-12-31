@@ -1,8 +1,9 @@
-"""Blocker T1-R5 of the 1.0 round, the user's design "Setup brings it back": only the SSD
-broke and was replaced. Setup's Nextcloud step refused ("already holds files"), the
-gateway step failed after it, and a first-time user had no way on. Now setup offers to
-bring this server's own Nextcloud back from its backup on the HDD, and only that."""
+"""Setup brings Nextcloud back: when only the SSD broke and was replaced, the HDD still
+holds Nextcloud's files, so a plain first install refuses ("already holds files") and a
+first-time user has no way on. Setup offers to bring this server's own Nextcloud back from
+its backup on the HDD, and only that."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import hashlib
 import io
@@ -197,6 +198,9 @@ class Server:
                 'compose_up',
                 side_effect=up or (lambda base, *a: self.calls.append((base + ['up'], b''))),
             ),
+            mock.patch.object(
+                nextcloud_restore, 'downloaded', side_effect=lambda base, log: self.calls.append((base + ['pull'], b''))
+            ),
             mock.patch.object(nextcloud_restore.time, 'sleep'),
             mock.patch('backup_secrets.asked_restore', side_effect=self.unseal),
         ):
@@ -218,7 +222,7 @@ class Server:
         return [' '.join(argv) for argv, _ in self.calls]
 
     def add_nightly(self, at, named=OWN, sealed=False, sql_sum=None, version=True, instance=None, pins=None):
-        """A nightly backup (row C-01, T2's layout): the program folder and settings in
+        """A nightly backup: the program folder and settings in
         data.tar (no database folder, no html/data), the database as nextcloud.sql."""
         run = self.media / f'backups/nextcloud-nightly/snapshot-{int(at * 1e6)}-4242'
         run.mkdir(parents=True)
@@ -330,12 +334,37 @@ class YesRestoresTests(unittest.TestCase):
             self.assertLess(database, load)
             self.assertLess(load, up)
             self.assertLess(up, scan)
+            # Synced computers are told to keep their files after the older database is in and
+            # before Nextcloud answers them, in a container that no computer reaches.
+            told = [i for i, c in enumerate(said) if c.endswith(' occ maintenance:data-fingerprint')]
+            self.assertEqual(len(told), 1)
+            self.assertIn(' run --rm -T -u www-data --entrypoint php nextcloud occ ', said[told[0]])
+            pulled = next(i for i, c in enumerate(said) if c.endswith(' pull'))
+            self.assertTrue(load < pulled < told[0] < up)
+            # And the copy is loaded only once the database answers over the network.
+            answers = next(i for i, c in enumerate(said) if ' pg_isready ' in c)
+            self.assertTrue(database < answers < load)
             self.assertEqual(server.calls[load][1], server.dump.read_bytes())
             self.assertTrue(any('RENAME TO nextcloud' in c for c in said))
             self.assertEqual(server.tree(server.files), files_before)
             self.assertFalse((data / nextcloud_restore.STAGING).exists())
             self.assertEqual(server.adopted, ['alice'])
             self.assertIn('Sign in with the Nextcloud login you had before', '\n'.join(server.said))
+
+    def test_an_earlier_try_cut_off_is_cleared_only_when_it_holds_nothing_moved_aside(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            aside = server.data / nextcloud_restore.STAGING / 'before/appdata/nextcloud/kept.txt'
+            aside.parent.mkdir(parents=True)
+            aside.write_text('moved aside and never put back')
+            restored, said = server.offer()
+            self.assertFalse(restored)
+            self.assertEqual(aside.read_text(), 'moved aside and never put back')
+            self.assertIn(str(aside.parents[2]), said)
+            # Only restored copies and empty folders: an earlier try's own, cleared.
+            aside.unlink()
+            (server.data / nextcloud_restore.STAGING / 'appdata/nextcloud/html').mkdir(parents=True)
+            self.assertEqual(server.offer(), (True, None))
 
     def test_a_snapshot_with_a_backup_key_asks_the_backup_password_and_takes_only_nextclouds_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -355,7 +384,7 @@ class NoKeepsTheRefusalTests(unittest.TestCase):
             server = Server(tmp)
             restored, said = server.offer(answer=False)
             self.assertFalse(restored)
-            self.assertIn('you chose not to bring it back', said)
+            self.assertIn('You chose not to bring it back', said)
             self.assertEqual(list(server.data.iterdir()), [])
             with mock.patch.object(nextcloud, 'resolve_image', side_effect=AssertionError('not reached')):
                 with self.assertRaises(RuntimeError) as refused:
@@ -368,16 +397,36 @@ class NoKeepsTheRefusalTests(unittest.TestCase):
                         said,
                     )
             self.assertIn(f'{server.files} already holds files', str(refused.exception))
-            self.assertIn('you chose not to bring it back', str(refused.exception))
-            # It no longer points to a section a first-time user cannot follow.
+            self.assertIn('You chose not to bring it back', str(refused.exception))
+            # It never points to a section a first-time user cannot follow.
             self.assertNotIn('restore it from its backup (RECOVERY.md)', str(refused.exception))
-            self.assertIn('The SSD or the HDD broke', str(refused.exception))
+            self.assertIn('The apps drive or the media drive broke', str(refused.exception))
+
+
+class TryAgainFirstTests(unittest.TestCase):
+    def test_after_a_failed_try_the_refusal_opens_with_trying_again_and_ends_with_an_empty_nextcloud(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            restored, said = server.offer(fail='nextcloud_restoring --single-transaction')
+            self.assertFalse(restored)
+            with (
+                mock.patch.object(nextcloud, 'resolve_image', side_effect=AssertionError('not reached')),
+                self.assertRaises(RuntimeError) as refused,
+            ):
+                nextcloud.first_install(
+                    server.ctx, {}, None, 'auto', (server.data / 'compose/nextcloud', None, None, None), said
+                )
+            told = str(refused.exception)
+            self.assertTrue(told.startswith('Setup could not bring Nextcloud back from the backup of '), told)
+            self.assertLess(told.index('Try again first: choose "Retry this step"'), told.index('did not load'))
+            self.assertLess(told.index('did not load'), told.index('start with a new, empty one'))
+            self.assertIn(f'sudo mv {server.files} {server.files}.before', told)
+            self.assertNotIn('Nextcloud is not set up yet', told)
 
 
 class YoungServerTests(unittest.TestCase):
-    # Coordinator, T1-R5 follow-up: a server before its first night has no backup of Nextcloud
-    # at all (row C-01 added the nightly one), and the refusal pointed to an offer
-    # that could never come.
+    # A server before its first night has no backup of Nextcloud at all: the refusal says
+    # so, and never points to an offer that cannot come.
     def test_with_no_backup_of_its_settings_yet_the_refusal_says_so_and_what_to_do(self):
         with tempfile.TemporaryDirectory() as tmp:
             server = Server(tmp)
@@ -400,9 +449,9 @@ class YoungServerTests(unittest.TestCase):
 
 
 class NightlyBackupTests(unittest.TestCase):
-    # Row C-01 (the user's decision): Nextcloud is backed up nightly in 1.0.0, so a server
-    # younger than a month is brought back too; the newest of the nightly backup, the
-    # weekly database copy and the monthly snapshot is used, through the same checked code.
+    # Nextcloud is backed up nightly, so a server younger than a month is brought back too;
+    # the newest of the nightly backup, the weekly database copy and the monthly snapshot
+    # is used, through the same checked code.
     def test_a_nightly_backup_alone_is_offered_and_brings_nextcloud_back(self):
         for sealed in (False, True):
             with self.subTest(sealed=sealed), tempfile.TemporaryDirectory() as tmp:
@@ -436,7 +485,7 @@ class NightlyBackupTests(unittest.TestCase):
                 self.assertFalse((data / nextcloud_restore.STAGING).exists())
 
     def test_the_database_user_is_made_with_its_password_quoted_for_psql(self):
-        # T5: a password with ' and \ in config.php (PHP writes them as \' and \\) reaches psql as one literal.
+        # A password with ' and \ in config.php (PHP writes them as \' and \\) reaches psql as one literal.
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp)
             php = rb"""<?php $CONFIG = array ('dbuser' => 'oc_alice', 'dbpassword' => 'a\'b\\c$neko:y',);"""
@@ -491,15 +540,15 @@ class NightlyBackupTests(unittest.TestCase):
             restored, said = server.offer()
             self.assertFalse(restored)
             self.assertIn('the backup holds no appdata/nextcloud/html/version.php', said)
-            self.assertIn('the SSD was put back as it was', said)
+            self.assertIn('The apps drive was put back as it was', said)
             self.assertEqual(list(server.data.iterdir()), [])
 
 
 class PinnedImagesTests(unittest.TestCase):
-    """Blocker T1-R9: after a monthly update compose/nextcloud keeps maintenance-images.json,
-    which pins each service to an image ID. Those images lived in Docker on the dead SSD,
-    and Docker cannot download an image by its ID ("pull access denied for sha256"): the
-    bring-back failed on every server that had had a monthly update."""
+    """After a monthly update compose/nextcloud keeps maintenance-images.json, which pins each
+    service to an image ID. Those images lived in Docker on the dead SSD, and Docker cannot
+    download an image by its ID ("pull access denied for sha256"), so the bring-back must
+    not depend on the pins."""
 
     def brought_back(self, backup, gone):
         with tempfile.TemporaryDirectory() as tmp:
@@ -521,7 +570,7 @@ class PinnedImagesTests(unittest.TestCase):
             with self.subTest(backup):
                 kept, told = self.brought_back(backup, gone=True)
                 self.assertFalse(kept)
-                self.assertIn('the monthly update pins them again', told)
+                self.assertIn('the next app update notes them again', told)
 
     def test_pins_to_images_this_pc_has_are_kept(self):
         for backup in ('monthly', 'nightly'):
@@ -532,8 +581,8 @@ class PinnedImagesTests(unittest.TestCase):
 
 
 class PatternTests(unittest.TestCase):
-    # SonarCloud (python:S6353) asked for \d and \w: they keep meaning ASCII digits and
-    # letters only, as [0-9] and [A-Za-z0-9_] did (re.ASCII on the str patterns).
+    # \d and \w mean ASCII digits and letters only, as [0-9] and [A-Za-z0-9_] would
+    # (re.ASCII on the str patterns).
     def test_folder_and_copy_names_take_ascii_digits_only(self):
         self.assertTrue(nextcloud_restore.MONTHLY.fullmatch('1790000000000000-7'))
         self.assertIsNone(nextcloud_restore.MONTHLY.fullmatch(chr(0x661) * 2 + '-7'))  # Arabic-Indic digits
@@ -579,14 +628,14 @@ class UnattendedNeverRestoresTests(unittest.TestCase):
                     restored, said = server.offer(interactive=interactive)
                 self.assertFalse(restored)
                 self.assertEqual(server.asked, [])
-                self.assertIn('never unattended', said)
+                self.assertIn('only when you run it yourself', said)
                 self.assertEqual(list(server.data.iterdir()), [])
                 self.assertEqual(server.calls, [])
 
 
 class OlderPythonTests(unittest.TestCase):
-    """T5's review: tarfile's filter came with Python 3.11.4; on Debian 12 (3.11.2) the
-    restore stopped with a TypeError and nothing came back."""
+    """tarfile's filter came with Python 3.11.4: on Debian 12 (3.11.2) the restore must still
+    work without it, never stop with a TypeError."""
 
     def test_the_restore_works_on_a_python_without_tarfiles_filter(self):
         with tempfile.TemporaryDirectory() as tmp, python_without_the_filter():
@@ -607,14 +656,14 @@ class OlderPythonTests(unittest.TestCase):
                     with python_without_the_filter() if old else contextlib.nullcontext():
                         restored, said = server.offer()
                     self.assertFalse(restored)
-                    self.assertIn('did not work', said)
+                    self.assertIn('Setup could not bring Nextcloud back', said)
                     self.assertEqual(list(server.data.iterdir()), [])
                     self.assertFalse((Path(tmp) / 'evil').exists())
 
     def test_a_chain_of_links_each_inside_as_text_never_climbs_out(self):
-        # T5's review of d58e12e: a -> '.', a/b -> '..', b/b2 -> '..' ... each stays inside as
-        # text, but followed on the disk they climb out; without the filter (Debian 12) the
-        # file after them was written outside the folder, as root.
+        # a -> '.', a/b -> '..', b/b2 -> '..' ... each stays inside as text, but followed on
+        # the disk they climb out; without the filter (Debian 12) the file after them would
+        # be written outside the folder, as root.
         escaped = f'OUT-{os.getpid()}-chain'
         part, path = 'appdata/nextcloud', 'appdata/nextcloud/a/b'
         chain = [odd_member(f'{part}/a', tarfile.SYMTYPE, '.'), odd_member(path, tarfile.SYMTYPE, '..')]
@@ -644,7 +693,9 @@ class FailedStepTests(unittest.TestCase):
             return {'installed': True, 'maintenance': True}
 
         for case, kw in (
+            ('the database never starts', {'fail': 'pg_isready'}),
             ('the database copy does not load', {'fail': 'nextcloud_restoring --single-transaction'}),
+            ('synced computers cannot be told', {'fail': 'maintenance:data-fingerprint'}),
             ('Nextcloud does not start', {'up': broken_up}),
             ('the file scan fails', {'fail': 'files:scan'}),
             ('Nextcloud never answers as ready', {'status': never_ready}),
@@ -655,11 +706,11 @@ class FailedStepTests(unittest.TestCase):
                 (server.data / 'appdata/nextcloud/html').mkdir(parents=True)
                 (server.data / 'compose/nextcloud').mkdir(parents=True)
                 ssd_before, files_before = server.tree(server.data), server.tree(server.files)
-                with mock.patch.object(nextcloud_restore, 'READY_WAIT', 0):
+                with mock.patch.multiple(nextcloud_restore, READY_WAIT=0, DATABASE_WAIT=0):
                     restored, said = server.offer(**kw)
                 self.assertFalse(restored)
-                self.assertIn('did not work', said)
-                self.assertIn('the SSD was put back as it was', said)
+                self.assertIn('Setup could not bring Nextcloud back', said)
+                self.assertIn('The apps drive was put back as it was', said)
                 self.assertEqual(server.tree(server.data), ssd_before)
                 self.assertEqual(server.tree(server.files), files_before)
                 self.assertTrue(any(c.endswith(' down') for c in server.commands()))
@@ -683,6 +734,67 @@ class FailedStepTests(unittest.TestCase):
             self.assertFalse(restored)
             self.assertEqual(server.asked, [])
             self.assertIn('is damaged', said)
+
+
+DAY = 86400
+
+
+class EarlierNextcloudLeftTests(unittest.TestCase):
+    """The Family Nest answered only after setup had made a new, empty Nextcloud: the earlier
+    one's nightly backup came back beside it, and setup says that it was not brought back."""
+
+    OLD, NEW = SNAPSHOT_AT - 90 * DAY, SNAPSHOT_AT  # when each Nextcloud was installed
+
+    def night(self, server, at, installed):
+        run = server.add_nightly(at)
+        rows = f'core\tinstalledat\t{installed}\t2\tf\n' if installed else ''
+        (run / 'nextcloud.sql').write_text(
+            'COPY public.oc_appconfig (appid, configkey, configvalue, type, lazy) FROM stdin;\n'
+            f'core\tinstalled.at\t1\t2\tf\n{rows}\\.\n'
+        )
+        return run
+
+    def said(self, server, running, code=0):
+        answer = subprocess.CompletedProcess([], code, f'{running}\n', '')
+        server.said.clear()
+        nextcloud_restore.earlier_left(server.config, ['compose'], server.said.append, lambda *a, **kw: answer)
+        return server.said
+
+    def test_the_newest_backup_of_the_earlier_nextcloud_is_named_not_the_new_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            self.night(server, self.NEW - 2 * DAY, self.OLD)
+            newest = self.night(server, self.NEW - DAY, self.OLD)
+            self.night(server, self.NEW + DAY, self.NEW)
+            (said,) = self.said(server, self.NEW)
+            self.assertIn(f'with this copy: {newest / "nextcloud.sql"} .', said)
+            self.assertIn('accounts, calendars, contacts and shares from before are missing', said)
+            self.assertIn(str(server.files), said)
+            # The section it names is there.
+            self.assertIn("### Nextcloud's database", (ROOT / 'RECOVERY.md').read_text())
+            # Loaded by hand: the running Nextcloud is the earlier one now, and the backup of
+            # the empty one beside it is nothing to bring back.
+            self.assertEqual(self.said(server, self.OLD), [])
+
+    def test_nothing_is_said_without_an_earlier_nextcloud_or_when_it_cannot_be_told(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            nextcloud_restore.earlier_left(server.config, ['compose'], server.said.append, self.fail)  # no backup
+            self.assertEqual(server.said, [])
+            self.night(server, self.NEW + DAY, self.NEW)
+            self.night(server, self.NEW - 2 * DAY, None)
+            self.assertEqual(self.said(server, self.NEW), [])
+            self.night(server, self.NEW - DAY, self.OLD)
+            self.assertEqual(self.said(server, 'not a time'), [])
+            self.assertEqual(self.said(server, self.NEW, code=1), [])
+
+    def test_nothing_is_said_once_the_owner_let_the_old_backups_go(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            self.night(server, self.NEW - DAY, self.OLD)
+            self.assertEqual(len(self.said(server, self.NEW)), 1)
+            nextcloud_restore.backup_origin.let_go(server.config, {'nextcloud': {'earlier'}})
+            self.assertEqual(self.said(server, self.NEW), [])
 
 
 if __name__ == '__main__':

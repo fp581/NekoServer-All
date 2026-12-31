@@ -1,13 +1,13 @@
 """Collect account choices once before app deployment; never print passwords."""
 
+from translatable import counted, listed
 import os
 import sys
 import account_store
 from neko_common import ADMINISTRATOR, mount_path, verify_storage
-from recovery_tools import lock
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Console per-app login/password choices and private credential inventory'
+DESCRIPTION = 'Choose the login for each app, and save them privately'
 
 
 def navidrome_is_new(config):
@@ -37,21 +37,67 @@ def run(ctx):
     if not account_store.enabled(ctx.config):
         return
     if not ctx.apply:
-        ctx.log('Account credentials: prompt/generate only during apply; no passwords in config/logs')
+        ctx.log('This run only looked: no login was asked for or made.')
         return
     verify_storage(ctx.config)
     plan = getattr(ctx, 'plan', ('media', 'photos', 'nextcloud'))
     apps = account_store.selected(ctx.config, plan)
     if not apps:
         apps = account_store.selected(ctx.config, ('media', 'photos', 'nextcloud'))
-    missing = set(apps) - account_store.load(ctx.config)['apps'].keys()
-    if missing and not sys.stdin.isatty():
-        return {
-            'status': 'needs_setup',
-            'reason': 'Run  sudo bash install.sh  in a terminal window to choose each app\'s login and password',
-        }
+    saved = account_store.load(ctx.config)['apps']
+    missing = set(apps) - saved.keys()
+    unattended = bool(missing) and not sys.stdin.isatty()
+    if unattended:
+        waiting = without_you(ctx.config, sorted(missing), first=not saved and not set_up_already(ctx))
+        if waiting:
+            return waiting
     if 'navidrome' in missing and navidrome_is_new(ctx.config):
         administrator_is_your_music_login(ctx)
-    with lock(ctx.config):
+    # Without the shared lock: only the saved logins change (each write atomic), and the
+    # backups must not wait while a person looks up or types a login.
+    if unattended:
+        account_store.made_for_you(ctx.config, sorted(missing), output=ctx.log)
+    else:
         account_store.collect(ctx.config, apps, allow_corrections=sys.stdin.isatty())
-    ctx.log('Account choices saved under the private SSD secrets/accounts directory')
+    ctx.log('Your choices of logins are saved on the apps drive, in a private folder (secrets/accounts).')
+
+
+def set_up_already(ctx):
+    """An earlier setup run finished this server: setup's record of the steps has its
+    dashboard step done (the step that installs the dashboard, its control service and the
+    Add apps page's unit). A server set up without any app has no logins saved, and is no
+    first installation for that (logins saved already say the same)."""
+    previous = getattr(ctx, 'previous', None) or {}
+    record = previous.get('dashboard')
+    return isinstance(record, dict) and record.get('status') == 'success'
+
+
+# Apps whose data already needs the login it knows, which only a person can give.
+HAS_DATA = {
+    'one': (
+        '{apps} already has data of its own, so setup needs the login it knows. Run  sudo bash install.sh  in a '
+        'terminal on the server and type it in.'
+    ),
+    'other': (
+        '{apps} already have data of their own, so setup needs the logins they know. Run  sudo bash install.sh  in '
+        'a terminal on the server and type them in.'
+    ),
+}
+
+
+def without_you(config, missing, first):
+    """Setup runs without a keyboard (an app added from the dashboard's Add apps page) and
+    these apps have no login yet: None when each one can be given a strong login made for
+    it, as "Create strong passwords for me" makes them, or the step's needs_setup result.
+    A first installation (`first`: no login saved and no earlier setup run finished the
+    server, set_up_already) chooses how logins are made at a terminal, and an app that has
+    data already needs the login it knows, which only a person can give."""
+    if first:
+        return {
+            'status': 'needs_setup',
+            'reason': 'The logins for the apps are not chosen yet. Run  sudo bash install.sh  in a terminal on the server to choose them.',
+        }
+    known = sorted({account_store.APPS[app][0] for app in missing if not account_store.fresh(config, app)})
+    if known:
+        return {'status': 'needs_setup', 'reason': counted(len(known), HAS_DATA, apps=listed(known))}
+    return None

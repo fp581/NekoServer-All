@@ -1,11 +1,13 @@
-"""1.0.1 storage from the dashboard: the one list of reasons a disk is never offered
-(plans/1.0.1-contract.md §5). Every code has a test; no test reads a real disk."""
+"""Storage from the dashboard: the one list of reasons a disk is never offered. Every code
+has a test; no test reads a real disk."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -100,7 +102,7 @@ class RefusalTests(unittest.TestCase):
 
     def test_each_refusal_says_why_in_words(self):
         refused = storage_jobs.refusal(storage_jobs.describe(world(disk(size=10**9)))[0], TB4)
-        self.assertEqual(refused['words'], 'It is too small: at least 4 TB is needed.')
+        self.assertEqual(refused['words'], 'It is too small. It needs at least 4.0 TB.')
 
 
 class SettingsTests(unittest.TestCase):
@@ -135,13 +137,34 @@ class SettingsTests(unittest.TestCase):
 
 class WordsTests(unittest.TestCase):
     def test_sizes_and_the_confirm_words(self):
-        self.assertEqual(storage_jobs.size_words(TB4), '4 TB')
+        self.assertEqual(storage_jobs.size_words(TB4), '4.0 TB')
         self.assertEqual(storage_jobs.size_words(256060514304), '256 GB')
         self.assertEqual(storage_jobs.size_words(1.5 * 10**12), '1.5 TB')
         row = storage_jobs.describe(world(disk()))[0]
         self.assertEqual(storage_jobs.confirm_words(row), '4 TB 4567')
         self.assertTrue(storage_jobs.same_words('4  tb 4567 ', '4 TB 4567'))
         self.assertFalse(storage_jobs.same_words('4 TB 4568', '4 TB 4567'))
+
+    def test_the_words_typed_to_confirm_are_a_format_that_never_changes(self):
+        """The page shows the words a look made, maybe an older release's, and the server makes them
+        again to compare: their bytes are pinned, the kind names in them apart from the words the
+        page says a kind's files in."""
+        row = storage_jobs.describe(world(disk(serial='WD-WCC4E1234567', size=1.5 * 10**12)))[0]
+        self.assertEqual(storage_jobs.confirm_words(row), '1.5 TB 4567')
+        said = {kind: storage_jobs.delete_words(kind) for kind in storage_jobs.KINDS}
+        self.assertEqual(
+            said,
+            {
+                'backups': 'delete backups',
+                'photos': 'delete photos',
+                'movies': 'delete films and shows',
+                'music': 'delete music',
+                'cloud': 'delete Nextcloud files',
+            },
+        )
+        self.assertEqual(storage_jobs.delete_words('movies', kept=True), 'delete kept films and shows')
+        with mock.patch.dict(storage_jobs.KIND_NAMES, movies='Filme und Serien'):
+            self.assertEqual(storage_jobs.delete_words('movies'), 'delete films and shows')
 
 
 if __name__ == '__main__':

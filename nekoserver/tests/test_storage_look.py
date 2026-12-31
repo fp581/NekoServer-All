@@ -1,8 +1,9 @@
-"""1.0.1 storage from the dashboard: look.json (plans/1.0.1-contract.md §5), what the
+"""Storage from the dashboard: look.json, what the
 Drives page shows before anything is done: every disk with its offer or the reason it is
 never offered, each kind's size and where it may go, the old copies, and the disks an
 array that lost a drive may take."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import neko_common  # noqa: E402
 import storage_jobs
 
 ROOT = Path(__file__).resolve().parent.parent  # noqa: E402
@@ -37,7 +39,7 @@ class LookTests(unittest.TestCase):
         self.free = {}
         for patch in (
             mock.patch('neko_common.EXTRA_MOUNTS', self.root / 'drives'),
-            # A drive is there while its folder is (T1-18: the real check asks findmnt).
+            # A drive is there while its folder is (the real check asks findmnt).
             mock.patch('neko_common.mounted_uuid', lambda folder: '' if Path(folder).is_dir() else None, create=True),
             mock.patch.object(storage_jobs, 'FACTS', {'min_bytes': 16 * GB}),
             # Each folder of the test is a drive of its own, with the room the test gives it.
@@ -50,7 +52,7 @@ class LookTests(unittest.TestCase):
     def look(self, *disks, sizes=None, arrays=None):
         sizes = sizes or {}
         measure = lambda paths: sum(sizes.get(str(p), 0) for p in paths)  # noqa: E731
-        return storage_jobs.look(self.config, world(*disks), measure=measure, arrays=arrays or {})
+        return storage_jobs.look(self.config, world(*disks), measure=measure, arrays=arrays or [])
 
     def test_each_disk_says_what_it_offers_and_what_is_on_it(self):
         ext4 = disk('sdc', serial='S-AAAA', children=[part('sdc1', fstype='ext4', label='old', uuid='u-c', size=TB4)])
@@ -74,8 +76,8 @@ class LookTests(unittest.TestCase):
         self.assertEqual(self.look(efi)['disks'][0]['offer'], 'take_over')
 
     def test_memory_used_as_swap_is_no_row_of_the_look(self):
-        """1.1.0, seen on a real server: zram0 was a row, refused as "cannot tell this disk
-        apart" (and the page's own list showed it as a "System drive")."""
+        """Memory used as swap (zram0) is not a disk: no row "refused as cannot tell this
+        disk apart", and not a "System drive" in the page's list."""
         swaps = [
             {**disk(), 'name': name, 'kname': name, 'serial': '', 'fstype': 'swap'} for name in ('zram0', 'zram10')
         ]
@@ -97,7 +99,7 @@ class LookTests(unittest.TestCase):
         to = {t['to']: t for t in shown['targets']['photos']}
         self.assertEqual(sorted(to), ['d3', 'media'])
         self.assertTrue(to['media']['ok'])
-        self.assertEqual(to['d3']['why_not'], 'Not enough room: needs 433 GB, 400 GB free.')
+        self.assertEqual(to['d3']['why_not'], 'Not enough room: this needs 433 GB, and Extra drive d3 has 400 GB free.')
         self.assertEqual(to['d3']['words'], 'Extra drive d3')
 
     def test_backups_never_go_to_the_apps_drive_and_an_unplugged_drive_is_said(self):
@@ -105,10 +107,12 @@ class LookTests(unittest.TestCase):
         shown = self.look()
         to = {t['to']: t for t in shown['targets']['backups']}
         self.assertEqual(
-            to['ssd']['why_not'], 'Your backups are copies of the Apps drive: they must be on another drive.'
+            to['ssd']['why_not'],
+            'Your backups are copies of what is on the Apps drive, so they must be on another drive.',
         )
         self.assertEqual(
-            to['d3']['why_not'], f"Extra drive d3 is not connected (nothing is mounted at {self.root / 'drives/d3'})."
+            to['d3']['why_not'],
+            f"Extra drive d3 is not connected: your server finds nothing at {self.root / 'drives/d3'}.",
         )
 
     def test_the_backups_place_is_media_unless_the_settings_say(self):
@@ -127,24 +131,40 @@ class LookTests(unittest.TestCase):
         self.assertEqual(copies[1]['place_words'], 'Extra drive d3')
 
     def test_an_extra_drive_that_is_not_connected_is_shown_and_can_be_given_up(self):
-        """1.1.0, on a real server: an Extra drive taken out for good was shown nowhere on
-        the Drives page, so its name, its fstab line and its folder could never be removed."""
+        """An Extra drive taken out for good is still shown on the Drives page, so its name,
+        its fstab line and its folder can be removed."""
         d3 = disk(children=[part('sdc1', fstype='ext4', uuid='d3-uuid', size=TB4)])
         self.assertEqual(self.look(d3)['away'], [])  # connected: a disk's own card
         self.assertEqual(
             self.look()['away'],
-            [{'drive': 'd3', 'drive_words': 'Extra drive d3', 'can_release': True, 'why_not': None}],
+            [
+                {
+                    'drive': 'd3',
+                    'drive_words': 'Extra drive d3',
+                    'can_release': True,
+                    'why_not': None,
+                    'old_copy_words': None,
+                }
+            ],
         )
         self.config['locations']['photos'] = 'd3'
         away = self.look()['away'][0]
-        self.assertEqual((away['can_release'], away['why_not']), (False, 'Your photos are on it. Move them first.'))
+        self.assertEqual(
+            (away['can_release'], away['why_not']),
+            (
+                False,
+                'Everything in Photos is on this drive. First move it to another drive with Move to… on the Photos card.',
+            ),
+        )
         page = (ROOT / 'dashboard/app.js').read_text()
         # The page looks again by itself when a disk's contents are no longer what the look
-        # found (blank now, a filesystem then, or the other way round).
+        # found (blank now, a filesystem then, or the other way round), by the look's `blank`.
         self.assertIn("return (blankNow && !!row.fs) || (!blankNow && blankThen);", page)
-        self.assertTrue(storage_jobs.on_it({'filesystems': [], 'partitions': 0}).startswith('Nothing'))
+        self.assertIn('blankThen = lookedBlank(row);', page)
+        self.assertTrue(storage_jobs.blank({'filesystems': [], 'partitions': 0}))
+        self.assertFalse(storage_jobs.blank({'filesystems': [], 'partitions': 1}))
         self.assertIn("nodes.push(drivesGrid(away, row => awayDriveCard(row, busy), 'Not connected', ''));", page)
-        self.assertIn("releaseDisk({ drive: row.drive, drive_words: name })", page)
+        self.assertIn("releaseDisk({ drive: row.drive, drive_words: name, old_copy_words: row.old_copy_words })", page)
 
     def test_an_extra_drive_may_be_given_up_only_when_nothing_is_on_it(self):
         d3 = disk(children=[part('sdc1', fstype='ext4', uuid='d3-uuid', size=TB4)])
@@ -152,35 +172,69 @@ class LookTests(unittest.TestCase):
         self.assertEqual((shown['drive'], shown['can_release'], shown['refused']['code']), ('d3', True, 'settings'))
         self.config['locations']['photos'] = 'd3'
         shown = self.look(d3)['disks'][0]
-        self.assertEqual((shown['can_release'], shown['why_not']), (False, 'Your photos are on it. Move them first.'))
+        self.assertEqual(
+            (shown['can_release'], shown['why_not']),
+            (
+                False,
+                'Everything in Photos is on this drive. First move it to another drive with Move to… on the Photos card.',
+            ),
+        )
         self.config['locations'] = {}
         (self.root / 'drives/d3' / f'nekoserver-old-music-{COPY}').mkdir()
-        self.assertEqual(self.look(d3)['disks'][0]['why_not'], 'An old copy is on it. Delete it or move it back first.')
+        self.assertEqual(
+            self.look(d3)['disks'][0]['why_not'],
+            'An old copy is on it. First press Delete old copy, or switch your files back to it.',
+        )
 
     def test_an_array_that_lost_a_drive_is_offered_the_disks_big_enough(self):
         small = disk('sdc', serial='S-AAAA', size=GB * 100)
         big = disk('sdd', serial='S-BBBB', size=TB4)
-        offers = self.look(small, big, arrays={'md-md0': 2 * 10**12})['mirror_offers']['md-md0']
+        offers = self.look(
+            small, big, arrays=[{'id': 'md-md0', 'min_bytes': 2 * 10**12, 'degraded': True, 'rebuilding': False}]
+        )['mirror_offers']['md-md0']
         self.assertEqual([o['ok'] for o in offers], [False, True])
-        self.assertEqual(offers[0]['words'], 'It is too small: at least 2 TB is needed.')
+        self.assertEqual(offers[0]['words'], 'It is too small. It needs at least 2.0 TB.')
+
+    def test_a_btrfs_pool_that_lost_a_drive_is_offered_the_disks_big_enough(self):
+        from tests.test_mirror_add import SHOW, UUID
+
+        said = {'btrfs filesystem show': SHOW, 'findmnt': '/mnt/nekoserver-media\n', 'btrfs replace': 'Never started\n'}
+
+        def ran(argv, timeout=None):
+            return 0, next(words for start, words in said.items() if ' '.join(argv).startswith(start))
+
+        big = disk('sdd', serial='S-BBBB', size=TB4)
+        with mock.patch.object(storage_jobs, 'ran', ran), mock.patch('mirror_add.SYS_BLOCK', '/nonexistent'):
+            offers = storage_jobs.look(self.config, world(big), measure=lambda paths: 0)['mirror_offers']
+        self.assertEqual([o['ok'] for o in offers[f'btrfs-{UUID}']], [True])
 
 
 class WordsTests(unittest.TestCase):
-    """T4-101-3: "Your music are on Extra drive d3 now". Music is one thing."""
+    """A kind is said by its name ("everything in Music"), so no sentence changes its grammar for it."""
 
-    def test_a_lost_switch_says_music_is_one_thing_and_photos_many(self):
+    def test_a_lost_switch_names_the_kind_and_never_a_power_cut(self):
         music = storage_jobs.lost_words('music', 'Extra drive d3', 'Apps drive', '', False)
-        self.assertIn('your music was being switched to Extra drive d3', music)
-        self.assertIn('It stays on Apps drive, as before.', music)
+        self.assertIn('The switch of Music to Extra drive d3 stopped half way', music)
+        self.assertIn('Everything in Music stays on Apps drive, as before.', music)
+        self.assertNotIn('power', music)
         photos = storage_jobs.lost_words('photos', 'Extra drive d3', 'Apps drive', '', False)
-        self.assertIn('your photos were being switched', photos)
-        self.assertIn('They stay on Apps drive', photos)
+        self.assertIn('Everything in Photos stays on Apps drive', photos)
         away = storage_jobs.lost_words('music', 'Extra drive d3', 'Apps drive', 'Extra drive d3 is gone.', True)
-        self.assertTrue(away.startswith('Extra drive d3 is gone. So your music stays on Apps drive'), away)
+        self.assertTrue(away.startswith('Extra drive d3 is gone. So everything in Music stays on Apps drive'), away)
+
+    def test_the_dashboard_names_each_kind_as_setup_does(self):
+        source = (Path(storage_jobs.__file__).parent / 'runtime/src/storage.rs').read_text(encoding='utf-8')
+        names = re.search(r'fn kind_name\(.*?\n\}', source, re.DOTALL)[0]
+        self.assertEqual(dict(re.findall(r'"(\w+)" => "([^"]+)"', names)), storage_jobs.KIND_NAMES)
+        # The same words inside a sentence: only the first letter differs.
+        self.assertEqual(
+            {kind: name.lower() for kind, name in storage_jobs.KIND_NAMES.items()},
+            {kind: words.lower() for kind, words in neko_common.DATA_WORDS.items()},
+        )
 
     def test_no_kind_sentence_keeps_a_plural_verb_for_every_kind(self):
         source = (Path(storage_jobs.__file__)).read_text(encoding='utf-8')
-        self.assertIsNone(re.search(r"KIND_WORDS(\[kind\]|\.get\(kind, kind\))\} (are|were|stay)\b", source))
+        self.assertIsNone(re.search(r"KIND_NAMES(\[kind\]|\.get\(kind, kind\))\} (are|were|stay)\b", source))
         self.assertIsNone(re.search(r"\{kind\} (are|were|stay)\b", source))
 
 

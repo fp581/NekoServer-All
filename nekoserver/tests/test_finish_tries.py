@@ -1,9 +1,9 @@
-"""Gate run B2 (VM2, photos only): the finishing screen's "You can try these" listed the
-TV's picture, sound, controller and Steam, and "Music restore", and it said "Playback
-verification pending", with Movies and Music off and no player installed. The steps that
-are left out finish too, so a finished step was taken for a set-up part. Only the tries for
-what this server has are listed now."""
+"""The finishing screen's "You can try these" lists only the tries for what this server has: steps
+left out finish too, so a finished step is not taken for a part that is set up (a photos-only
+server has no TV picture, sound, controller, Steam or music restore to try, and no playback to
+verify)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -56,7 +56,7 @@ class FinishTriesTests(unittest.TestCase):
     def tries(self, config):
         summary = finish_states.summary(finish_states.collect(config, PLAN, READ))
         lines = wizard.states_lines(summary)
-        start = lines.index('You can try these whenever you like; nothing waits for them:')
+        start = lines.index(wizard.OPEN_TESTS)
         return summary, lines[start + 1 :]
 
     def test_photos_only_lists_only_the_photos_and_the_server_s_own_restores(self):
@@ -75,13 +75,13 @@ class FinishTriesTests(unittest.TestCase):
         config = self.photos_only()
         out = []
         wizard.finishing_screen(config, {'onboarding': {'status': 'success'}}, output=out.append, ran=['onboarding'])
-        self.assertNotIn('Playback verification pending', '\n'.join(out))
+        self.assertNotIn('Playback not tested yet', '\n'.join(out))
         # With Jellyfin, still said until a playback is confirmed.
         config['media_apps'] = {'photos': True, 'movies': True, 'music': False}
         config['media'] = {**config.get('media', {}), 'services': ['jellyfin']}
         out = []
         wizard.finishing_screen(config, {'onboarding': {'status': 'success'}}, output=out.append, ran=['onboarding'])
-        self.assertIn('Playback verification pending', '\n'.join(out))
+        self.assertIn('Playback not tested yet', '\n'.join(out))
 
     def test_the_tv_tries_come_only_with_a_tv_that_was_set_up(self):
         with_movies = self.settings(media_apps={'photos': True, 'movies': True, 'music': True})
@@ -90,11 +90,12 @@ class FinishTriesTests(unittest.TestCase):
         self.write(('reports', 'tv-setup.json'), {'results': []})
         _, tries = self.tries(with_movies)
         self.assertEqual([t for t in TV_TITLES if any(t in line for line in tries)], TV_TITLES)
-        # Turned down later, or Movies switched off: an old report says nothing.
+        # Turned down later: an old report says nothing.
         _, tries = self.tries({**with_movies, 'tv': {'wanted': False}})
         self.assertFalse([line for line in tries if any(title in line for title in TV_TITLES)])
+        # Steam on your TV needs none of the apps: Movies switched off keeps its tries.
         _, tries = self.tries({**with_movies, 'media_apps': {'photos': True, 'movies': False, 'music': True}})
-        self.assertFalse([line for line in tries if any(title in line for title in TV_TITLES)])
+        self.assertEqual([t for t in TV_TITLES if any(t in line for line in tries)], TV_TITLES)
 
     def test_music_restore_comes_with_music_and_its_backup(self):
         with_music = self.settings(

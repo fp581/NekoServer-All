@@ -1,4 +1,4 @@
-"""1.1.0: after the review is approved, setup runs without stopping for what could be
+"""After the review is approved, setup runs without stopping for what could be
 asked before the approval or can wait until the server is usable. The backup password
 and the drive space question are asked before the approval, a PIN left empty there is
 an answer, and the playback test is left to the finishing page. Each step during the
@@ -6,6 +6,7 @@ run still asks when nothing was answered ahead (an older install run again, no w
 and no accounts page). All of it simulated: no drive is opened and no key is made for
 real here, except in a folder of the test's own."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import copy
 import json
 import sys
@@ -49,7 +50,7 @@ def typed(*answers):
 
 
 class BackupPasswordAheadTests(unittest.TestCase):
-    """Item 1: the backup password on the accounts page, before the approval."""
+    """The backup password on the accounts page, before the approval."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -93,9 +94,9 @@ class BackupPasswordAheadTests(unittest.TestCase):
         asked = typed('short', 'short', CHOSEN, CHOSEN + 'x', 'abc', 'abc')
         got = account_store.asked_backup(asked, self.said.append)
         self.assertIsNone(got)
-        self.assertIn('Use at least 8 characters, and no line breaks', self.said)
-        self.assertIn('The two did not match; try again', self.said)
-        self.assertIn(f'  Backup password: {account_store.BACKUP_LATER}', self.said)
+        self.assertIn('Use at least 8 characters, and no line breaks.', self.said)
+        self.assertIn("The two passwords don't match. Try again.", self.said)
+        self.assertIn(account_store.BACKUP_LATER, self.said)
 
     def test_the_window_shows_it_typed_in_with_either_choice_and_why(self):
         with account_store.accounts_page(settings(self.folder), [], ['dashboard_pin'], backup=True):
@@ -149,7 +150,7 @@ class BackupPasswordAheadTests(unittest.TestCase):
 
 
 class BackupKeyStepTests(unittest.TestCase):
-    """Item 1, during the run: the monthly backups step makes the key with the answer given
+    """During the run: the monthly backups step makes the key with the answer given
     ahead and asks nothing; with none it asks, as before."""
 
     def setUp(self):
@@ -162,6 +163,12 @@ class BackupKeyStepTests(unittest.TestCase):
         patch = mock.patch.object(backup_secrets, 'configured', side_effect=lambda key_dir=self.keys: False)
         patch.start()
         self.addCleanup(patch.stop)
+
+    def first_step(self):
+        from modules import system
+
+        with mock.patch.object(system.selinux_policy, 'setup'):
+            system.run(types.SimpleNamespace(config={}, apply=True, log=self.logs.append))
 
     def test_the_password_chosen_ahead_makes_the_key_without_a_question(self):
         account_store.AHEAD['backup'] = CHOSEN
@@ -177,6 +184,25 @@ class BackupKeyStepTests(unittest.TestCase):
         self.assertEqual(self.logs, [backup_secrets.MADE_AHEAD])
         self.assertNotIn('backup', account_store.AHEAD)  # not kept once used
         self.assertNotIn(CHOSEN, json.dumps(self.logs) + json.dumps(setup_progress.events()))
+
+    def test_the_first_step_makes_the_key_so_a_run_that_stops_later_does_not_ask_again(self):
+        account_store.AHEAD['backup'] = CHOSEN
+        with mock.patch.object(backup_secrets, 'create_key') as made:
+            self.first_step()
+            self.first_step()
+        made.assert_called_once_with(CHOSEN, backup_secrets.KEY_DIR)
+        self.assertEqual(self.logs.count(backup_secrets.MADE_AHEAD), 1)
+        self.logs.clear()
+        # The monthly backups step of the same run does not call it a password from before.
+        with mock.patch.object(backup_secrets, 'configured', return_value=True):
+            maintenance.backup_key(self.ctx)
+        self.assertEqual(self.logs, [])
+
+    def test_a_key_the_first_step_cannot_make_is_left_to_the_backups_step(self):
+        account_store.AHEAD['backup'] = CHOSEN
+        with mock.patch.object(backup_secrets, 'create_key', side_effect=RuntimeError('openssl')):
+            account_store.make_backup_key(self.ctx.log)
+        self.assertEqual((account_store.AHEAD['backup'], self.logs), (CHOSEN, []))
 
     def test_a_key_made_ahead_really_opens_with_that_password(self):
         said = []
@@ -198,11 +224,11 @@ class BackupKeyStepTests(unittest.TestCase):
         ):
             maintenance.backup_key(self.ctx)
         asked.assert_not_called()
-        self.assertIn('Backup key not set up: until you run', self.logs[-1])
+        self.assertIn('There is no backup password yet', self.logs[-1])
 
 
 class PinLeftEmptyTests(unittest.TestCase):
-    """Item 2: no PIN, chosen on the accounts page, is an answer the run does not ask again."""
+    """No PIN, chosen on the accounts page, is an answer the run does not ask again."""
 
     def setUp(self):
         self.addCleanup(account_store.AHEAD.clear)
@@ -256,6 +282,23 @@ class PinLeftEmptyTests(unittest.TestCase):
                 account_store.collect(config, [], never, never, lambda line: None)
                 self.assertEqual(account_store.load(config)['others'], {})
 
+    def test_a_login_saved_by_another_run_meanwhile_is_kept(self):
+        # account-setup.py read the store, then waited on a question while an app added on
+        # the dashboard saved its login.
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder}
+            username, password = account_store.generate('jellyfin')
+            login = {'username': username, 'password': password, 'state': 'verified', 'allow_create': True}
+            with mock.patch.object(account_store, 'check_parent'), mock.patch.object(account_store, 'private'):
+                account_store.save(config, {'format': 1, 'mode': 'generate', 'apps': {'jellyfin': dict(login)}})
+                older = account_store.load(config)
+                account_store.made_for_you(config, ['immich'], lambda line: None)
+                older['apps']['jellyfin']['state'] = 'planned'
+                account_store.save(config, older)
+                saved = account_store.load(config)['apps']
+        self.assertEqual(sorted(saved), ['immich', 'jellyfin'])
+        self.assertEqual(saved['jellyfin']['state'], 'planned')
+
 
 def ahead_settings(folder):
     return {
@@ -274,7 +317,7 @@ FREE = {'ssd-1': 60 * GIB, 'hdd-1': 2000 * GIB}
 
 
 class DriveSpaceAheadTests(unittest.TestCase):
-    """Item 3: the drive space question on the storage page, from the drives chosen there."""
+    """The drive space question on the storage page, from the drives chosen there."""
 
     def setUp(self):
         self.addCleanup(capacity.ACCEPTED.clear)
@@ -290,7 +333,7 @@ class DriveSpaceAheadTests(unittest.TestCase):
         self.assertTrue(self.ask('yes'))
         self.assertIn('\n=== Drive space ===', self.said)
         self.assertTrue(any('The apps drive has 60 GB free' in line for line in self.said), self.said)
-        self.assertEqual(capacity.ACCEPTED['warned'], {'apps drive'})
+        self.assertEqual(capacity.ACCEPTED['warned'], {'apps'})
 
     def test_stop_shows_the_drives_again_and_nothing_is_kept(self):
         self.assertFalse(self.ask('no'))
@@ -328,7 +371,7 @@ class DriveSpaceAheadTests(unittest.TestCase):
         free = {config['data_mount']: 59 * GIB, config['media_mount']: 2000 * GIB}
         result, logs, _ = self.run_step(config, free)
         self.assertIsNone(result)
-        self.assertIn('Drive space: you chose to go on with this on the storage page, before the install started', logs)
+        self.assertIn('Drive space: you chose on the storage page to go on with this.', logs)
 
     def test_the_run_asks_when_nothing_was_answered_ahead_or_something_else_is_found(self):
         config = ahead_settings(self.folder)
@@ -354,7 +397,7 @@ class DriveSpaceAheadTests(unittest.TestCase):
         config['storage']['media_hdd']['uuid'] = 'ssd-1'
         named = []
         warn = capacity.warnings_ahead(config, named, {'ssd-1': 300 * GIB}.get)
-        self.assertEqual(named, ['disk that holds both the apps and the media'])
+        self.assertEqual(named, ['one'])
         self.assertEqual(len(warn), 1)
 
     def test_free_space_is_read_without_opening_the_drive(self):
@@ -425,7 +468,7 @@ class DriveSpaceAheadTests(unittest.TestCase):
 
 
 class PlaybackLaterTests(unittest.TestCase):
-    """Item 4: the playback test is never asked during the run; the finishing page has it."""
+    """The playback test is never asked during the run; the finishing page has it."""
 
     def test_it_is_not_asked_and_the_finishing_page_offers_it(self):
         import finish_states
@@ -449,8 +492,8 @@ class PlaybackLaterTests(unittest.TestCase):
         )
 
     def test_a_rerun_is_not_asked_whether_to_ask_it_again(self):
-        """Only the playback test kept from before (a server without Prowlarr): "Change any
-        of these answers?" was asked for it alone."""
+        """With only the playback test kept from before (a server without Prowlarr),
+        "Change any of these answers?" is not asked for it alone."""
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / 'config').mkdir()
             (Path(folder) / 'config/onboarding-answers.json').write_text(json.dumps({'playback': 'skipped'}))

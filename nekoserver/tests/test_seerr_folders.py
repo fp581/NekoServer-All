@@ -1,6 +1,7 @@
-""" "Save new ones here too" reaches Seerr (0.50.0): a request made in Seerr is saved in the
+""" "Save new ones here too" reaches Seerr: a request made in Seerr is saved in the
 person's own folder when they chose one for new films or shows, not in the library's."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import unittest
@@ -97,7 +98,10 @@ class FolderTests(unittest.TestCase):
     def test_the_apps_must_have_that_folder(self):
         seerr = Seerr(roots=('/data/movies',))
         app = radarr(('/data/movies',))
-        with mock.patch.object(sp, 'app_key', return_value='key'), self.assertRaisesRegex(sp.SetupRequired, 'root'):
+        with (
+            mock.patch.object(sp, 'app_key', return_value='key'),
+            self.assertRaisesRegex(sp.SetupRequired, 'library folder'),
+        ):
             sp.provider(seerr, app, '/srv', 'radarr', True, False, OWN)
         self.assertEqual(seerr.posted, [])
 
@@ -114,19 +118,19 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(seerr.posted, [])
 
     def test_nekoservers_own_provider_follows_the_folder_new_films_are_saved_in(self):
-        """1.1.0, seen on a real server: a folder made on an Extra drive took new downloads,
-        the page said "New films are saved there from now on", and a film asked for in
-        Seerr was still saved in the library."""
+        """A folder made on an Extra drive that takes new downloads ("New films are saved there
+        from now on") takes the films asked for in Seerr too, not the library."""
         ours = {**made('/data/movies'), 'name': 'NekoServer Radarr', 'activeProfileName': 'HD'}
         seerr = Seerr([ours])
         row = provider(seerr, OWN)
         self.assertEqual(
-            (row['status'], row['reason']), ('pass', f'Requests are saved in {OWN} from now on; nothing else changed')
+            (row['status'], row['reason']),
+            ('pass', f'Requests are saved in {OWN} from now on. Nothing else was changed.'),
         )
         self.assertEqual(seerr.saved, [{**ours, 'activeDirectory': OWN}])  # its folder, and nothing else
         self.assertEqual(len(seerr.put), 1)
         # Run again: verified and kept, nothing written.
-        self.assertIn('settings preserved', provider(seerr, OWN)['reason'])
+        self.assertEqual(provider(seerr, OWN)['reason'], sp.CONNECTED_BEFORE.format(app='Radarr'))
         self.assertEqual(len(seerr.put), 1)
         # Back to the library when the choice is taken back, and from one folder of the person's to another.
         self.assertEqual(provider(seerr, '/data/movies')['status'], 'pass')
@@ -139,18 +143,18 @@ class FolderTests(unittest.TestCase):
             self.assertEqual(seerr.put, [])
         # A folder NekoServer does not know is the person's own choice: kept, and said.
         seerr = Seerr([{**ours, 'activeDirectory': '/mnt/elsewhere'}], roots=(OWN, '/mnt/elsewhere'))
-        with self.assertRaisesRegex(sp.SetupRequired, 'settings preserved'):
+        with self.assertRaisesRegex(sp.SetupRequired, 'Setup did not change it'):
             provider(seerr, OWN)
         self.assertEqual(seerr.put, [])
         # Seerr not keeping it is a failure said, never a pass.
         seerr = Seerr([ours])
         seerr.keeps = False
-        with self.assertRaisesRegex(RuntimeError, 'did not keep the folder'):
+        with self.assertRaisesRegex(RuntimeError, 'did not keep the new folder'):
             provider(seerr, OWN)
 
     def test_an_api_key_made_again_in_the_app_is_said_with_where_to_paste_it(self):
-        # Deep check 188: Radarr's key made again by hand. Seerr's provider still holds
-        # the old one; setup said only "Existing standard providers/default routing differ".
+        # Radarr's key made again by hand while Seerr's provider still holds the old one:
+        # said with where to paste it, not as "Existing standard providers/default routing differ".
         seerr = Seerr([{**made('/data/movies'), 'apiKey': 'the-old-key'}])
         for verify_only in (False, True):
             with self.subTest(verify_only=verify_only), self.assertRaises(sp.SetupRequired) as stopped:
@@ -160,7 +164,7 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(seerr.posted, [])
         # Another address is still the general message.
         seerr = Seerr([{**made('/data/movies'), 'hostname': 'elsewhere'}])
-        with self.assertRaisesRegex(sp.SetupRequired, 'routing differ'):
+        with self.assertRaisesRegex(sp.SetupRequired, 'is not the one setup makes'):
             provider(seerr)
 
     def test_the_readiness_check_takes_either_folder_and_no_other(self):
@@ -177,8 +181,8 @@ class FolderTests(unittest.TestCase):
 
 class SeerrAnswersFromBeforeTests(unittest.TestCase):
     """Seerr answers a test from what the app told it earlier, once more, while it asks
-    the app again behind that answer (1.1.0, a real server: a folder just added to Sonarr
-    was "not seen" by Seerr, and requests stayed on a folder that had become read-only)."""
+    the app again behind that answer: a folder just added to Sonarr can be "not seen" by
+    Seerr at first, and requests must not stay on a folder that became read-only."""
 
     def stale_then_fresh(self, stale_answers):
         ours = {**made('/data/movies'), 'name': 'NekoServer Radarr', 'activeProfileName': 'HD'}
@@ -204,21 +208,44 @@ class SeerrAnswersFromBeforeTests(unittest.TestCase):
         self.assertEqual(seerr.saved[0]['activeDirectory'], OWN)
         self.assertEqual((len(asked), waited), (2, [sp.SEERR_WAIT]))
 
+    def test_a_profile_just_added_to_the_app_is_waited_for(self):
+        seerr = Seerr([made('/data/movies')], roots=('/data/movies',))
+        answer, asked = seerr.call, []
+
+        def call(endpoint, method='GET', payload=None):
+            found = answer(endpoint, method, payload)
+            if endpoint.startswith('/service/'):
+                asked.append(endpoint)
+                if len(asked) > 1:
+                    found['profiles'].append({'id': 2, 'name': 'UHD'})
+            return found
+
+        seerr.call = call
+        app = radarr(('/data/movies',))
+        listed = app.call.side_effect
+        app.call.side_effect = lambda endpoint, *more: (
+            [{'id': 1, 'name': 'HD'}, {'id': 2, 'name': 'UHD'}] if endpoint == '/qualityprofile' else listed(endpoint)
+        )
+        with mock.patch.object(sp.time, 'sleep'), mock.patch.object(sp, 'app_key', return_value='key'):
+            row = sp.provider(seerr, app, '/srv', 'radarr', False, True)
+        self.assertEqual(row['status'], 'pass')
+        self.assertEqual(len(asked), 2)
+
     def test_a_folder_seerr_never_sees_is_still_said_and_the_tries_end(self):
         seerr, asked = self.stale_then_fresh(stale_answers=99)
         with mock.patch.object(sp.time, 'sleep'), mock.patch.object(sp, 'app_key', return_value='key'):
             arr = radarr()
-            with self.assertRaisesRegex(sp.SetupRequired, 'cannot see the expected Arr root folder'):
+            with self.assertRaisesRegex(sp.SetupRequired, 'does not see its library folder'):
                 sp.provider(seerr, arr, '/srv', 'radarr', True, False, OWN)
         self.assertEqual(len(asked), sp.SEERR_TRIES)
         self.assertEqual(seerr.saved[0]['activeDirectory'], '/data/movies')
 
 
 class ChoiceTakenBackTests(unittest.TestCase):
-    """Deep check 391: "save new ones here too" switched off again (or another folder
-    chosen for new files) after Seerr's provider was made. The folder is read-only for the
-    apps from then on, so a request would be downloaded and never arrive; setup said only
-    "root/quality profile is not valid", and the check after it passed on the path alone."""
+    """ "Save new ones here too" switched off again (or another folder chosen for new files)
+    after Seerr's provider was made: the folder is read-only for the apps from then on, so a
+    request would be downloaded and never arrive. Setup says which folder requests still go
+    to and what to choose, and the check does not pass on the path alone."""
 
     def test_setup_says_which_folder_requests_still_go_to_and_what_to_choose(self):
         for wanted in ('/data/movies', '/data/existing/movies-new'):
@@ -237,7 +264,9 @@ class ChoiceTakenBackTests(unittest.TestCase):
 
     def test_a_folder_that_is_nobodys_choice_keeps_the_general_message(self):
         seerr = Seerr([made('/mnt/elsewhere')], roots=('/mnt/elsewhere', '/data/movies'))
-        with self.assertRaisesRegex(sp.SetupRequired, 'not valid; settings preserved'):
+        with self.assertRaisesRegex(
+            sp.SetupRequired, 'does not have, so requests may not arrive. Setup did not change it'
+        ):
             provider(seerr, '/data/movies')
 
     def test_the_check_after_setup_is_told_the_folder_the_settings_name(self):
@@ -259,16 +288,18 @@ class ChoiceTakenBackTests(unittest.TestCase):
 
 
 class ProfileChoiceTests(unittest.TestCase):
-    """The user (after gate run A): nothing is asked after the one approval that does not
+    """Nothing is asked after the one approval that does not
     need the running server. Seerr's request profiles and Lidarr's are picked, not asked."""
 
     def test_seerr_takes_the_standard_profile_and_says_which(self):
         values = [{'id': 1, 'name': 'Any'}, {'id': 4, 'name': 'HD-1080p'}, {'id': 6, 'name': 'HD - 720p/1080p'}]
         with mock.patch('builtins.print') as said:
-            self.assertEqual(sp.standard_profile(values, 'Sonarr request quality profile')['id'], 4)
-        self.assertIn('HD-1080p (change it in Seerr', said.call_args[0][0])
+            self.assertEqual(sp.standard_profile(values, 'sonarr')['id'], 4)
+        self.assertIn('Requests to Sonarr use the quality profile HD-1080p.', said.call_args[0][0])
         with mock.patch('builtins.print'):
-            self.assertEqual(sp.standard_profile([{'id': 9, 'name': 'Mine'}], 'x')['id'], 9)  # none known: the first
+            self.assertEqual(
+                sp.standard_profile([{'id': 9, 'name': 'Mine'}], 'radarr')['id'], 9
+            )  # none known: the first
         self.assertFalse(hasattr(sp, 'choose'))
 
     def test_lidarr_takes_standard_or_the_first(self):
@@ -289,7 +320,7 @@ class ProfileChoiceTests(unittest.TestCase):
 
 
 class SharedRequestFolderTests(unittest.TestCase):
-    """Deep check 429: the runtime's hourly check (media.rs chosen_folder) is told the same
+    """The runtime's hourly check (media.rs chosen_folder) is told the same
     folder for Seerr's requests as setup (request_folders): the cases both run."""
 
     def test_the_settings_choose_the_folder_the_runtime_expects(self):

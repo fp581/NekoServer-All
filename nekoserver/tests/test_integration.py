@@ -2,6 +2,8 @@
 command the installer writes into a systemd unit, checked against the Rust program's
 own option table and, when it matches its sources, the bundled binary itself."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
 import hashlib
 import json
 import os
@@ -22,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 import gateway_tools  # noqa: E402
 import host  # noqa: E402
+import upgrade  # noqa: E402
 from modules import (
     app_backup,
     dashboard,
@@ -116,11 +119,8 @@ def runtime_commands():
 def option_table():
     """The runtime's own {command: allowed options}, read from main.rs."""
     source = (RUNTIME / 'src/main.rs').read_text()
-    block = source[
-        source.index('let allowed = match mode.as_str() {') : source.index(
-            '_ => return Err(Error::new("Unknown command"))'
-        )
-    ]
+    start = source.index('let allowed = match mode.as_str() {')
+    block = source[start : source.index('_ => {', start)]
     table = {}
     for names, options in re.findall(r'((?:"[a-z-]+"\s*\|?\s*)+)=>\s*\{?\s*vec!\[([^\]]*)\]', block):
         for name in re.findall(r'"([a-z-]+)"', names):
@@ -148,9 +148,9 @@ def bundled_binary_current():
 
 class GeneratedCommandTests(unittest.TestCase):
     def test_a_backup_caught_up_at_boot_waits_for_its_resume_service(self):
-        # Seen on Fedora: a night missed while the PC was off is caught up at boot, at the
-        # same second the resume service runs with the same job lock; the backup failed
-        # ("Job already running or unsafe lock") unless it is ordered after the resume.
+        # A night missed while the PC was off is caught up at boot, at the same second the
+        # resume service runs with the same job lock; the backup must be ordered after the
+        # resume, or it fails with "Job already running or unsafe lock".
         texts = unit_texts()
         for backup, resume in (
             ('app_backup:nekoserver-app-backup.service', 'nekoserver-app-resume.service'),
@@ -172,7 +172,7 @@ class GeneratedCommandTests(unittest.TestCase):
         self.assertIn('WantedBy=multi-user.target', texts['photo_preservation_resume'])
         self.assertIn('After=docker.service', texts['photo_preservation_resume'])
         # It needs only the SSD (Immich's own drive): a HDD that dropped out mid-run does
-        # not keep Immich stopped (QA-01).
+        # not keep Immich stopped.
         self.assertIn('RequiresMountsFor=/srv/nekoserver\n', texts['photo_preservation_resume'])
         self.assertNotIn('/mnt/nekoserver-media', texts['photo_preservation_resume'])
 
@@ -303,18 +303,22 @@ class InstallScriptTests(unittest.TestCase):
         text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" bootstrap$', r'\1echo BOOTSTRAP >> "$LOG"', text)
         # The system check reads this machine; logged instead (capabilities' own tests check it).
         text = text.replace('python3 "$ROOT/capabilities.py" preflight || exit 1', 'echo PREFLIGHT >> "$LOG"')
+        # The newer-release check reads this machine's units too (test_release_folder checks it).
+        text = text.replace('! python3 "$ROOT/release_folder.py" server-newer', '! true')
         text = text.replace('/run/reboot-required', str(self.root / 'reboot-required'))
         text = text.replace('/run/ostree-booted', str(self.root / 'ostree-booted'))
         text = text.replace('/run/nekoserver-setup.lock', str(self.root / 'setup.lock'))
         text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" repair$', r'\1echo REPAIR >> "$LOG"', text)
         # The runtime build: asked for with NEEDS_BUILD=1, and logged instead of run.
         text = text.replace('python3 "$ROOT/native_runtime.py" needs-build', '[ -n "${NEEDS_BUILD:-}" ]')
-        # The release build's runtime: taken with RELEASE_BUILD=1, and logged.
+        # The release build's runtime: taken with RELEASE_BUILD=1, else refused with
+        # TAKE_CODE (2: it could not be downloaded), and logged.
         text = text.replace(
             'python3 "$ROOT/native_runtime.py" take-release-build',
-            '{ echo TAKE >> "$LOG" && [ -n "${RELEASE_BUILD:-}" ]; }',
+            '( echo TAKE >> "$LOG"; [ -n "${RELEASE_BUILD:-}" ] || exit "${TAKE_CODE:-1}" )',
         )
-        text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" toolchain$', r'\1echo TOOLCHAIN >> "$LOG"', text)
+        # The build tools: installed unless NO_TOOLS names host.py's exit code, and logged.
+        text = text.replace('python3 "$ROOT/host.py" toolchain', '( echo TOOLCHAIN >> "$LOG"; exit "${NO_TOOLS:-0}" )')
         text = re.sub(
             r'(?m)^(\s*)(runuser -u "\$builder" -- env HOME="[^"]*" |NEKOSERVER_BUILD_AS_ROOT=1 )python3 "\$ROOT/runtime/build.py"$',
             r'\1echo "BUILD \2" >> "$LOG"',
@@ -363,7 +367,7 @@ class InstallScriptTests(unittest.TestCase):
         (self.root / 'maintenance-resume.json').unlink()
         result, log = self.run_script(self.root, args=('--finish-update',), replace=(finish,))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('No monthly update is waiting', result.stdout)
+        self.assertIn('No app update is waiting', result.stdout)
         self.assertNotIn('START', log)
 
     def test_real_df_measures_and_the_setup_starts(self):
@@ -438,21 +442,102 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(result.stdout.count('trying again'), 2)
         self.assertEqual(log.count('update'), 3)
         self.assertNotIn('START', log)
-        # It ended on apt's own lines alone: now it says what to do (seen in the Ubuntu lab
-        # behind a network that refused the archive).
+        # It does not end on apt's own lines alone: it says what to do (a network that
+        # refuses the archive, say).
         self.assertIn('still did not answer after 3 tries, so setup stopped here', result.stderr)
-        self.assertIn('Check that this PC is online', result.stderr)
+        self.assertIn('Check that this server is online', result.stderr)
+
+    # A refresh that never ends (no name lookup): the package manager and a helper of its
+    # own, which holds its output open, both sit idle.
+    HANGS = (
+        '#!/bin/sh\necho "{name} $*" >> "$LOG"\n'
+        "case \"$*\" in *{refresh}*) echo \"Temporary failure resolving 'download.docker.com'\"; "
+        'sleep 300 & sleep 300;; esac\nexit 0\n'
+    )
+
+    def test_a_refresh_of_the_package_lists_that_never_ends_is_stopped(self):
+        for use, name, refresh in (
+            (self.use_debian, 'apt-get', 'update'),
+            (self.use_fedora, 'dnf', 'makecache'),
+            (self.use_suse, 'zypper', 'refresh'),
+        ):
+            with self.subTest(name):
+                (self.root / 'bin/pacman').touch()
+                use()
+                (self.root / 'bin' / name).write_text(self.HANGS.format(name=name, refresh=refresh))
+                result, log = self.run_script(self.root, replace=[('lists_limit=1200', 'lists_limit=1')])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('goes on with the lists from before', result.stdout)
+                self.assertNotIn('trying again', result.stdout)
+                self.assertEqual(log.count(refresh), 1)
+                self.assertIn('START --wizard', log)
+                (self.root / 'bin' / name).unlink()
+
+    def test_a_run_from_the_dashboard_refreshes_the_lists_only_to_install_a_package(self):
+        """The finish of a move after a power cut runs setup with the apps off: with nothing to
+        install, it never waits for the package sources."""
+        self.use_debian()
+        with mock.patch.dict(os.environ, {'NEKOSERVER_KEEP_SYSTEM': '1'}):
+            result, log = self.run_script(self.root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('APT-GET', log)
+            self.assertIn('START --wizard', log)
+            tool = self.root / 'bin/neko-test-tool'
+            apt = self.root / 'bin/apt-get'
+            apt.write_text(
+                '#!/bin/sh\necho "APT-GET $*" >> "$LOG"\n'
+                f'case "$*" in *install*) ln -s /bin/true "{tool}";; esac\nexit 0\n'
+            )
+            result, log = self.run_script(self.root, replace=[("'curl:curl'", "'curl:curl neko-test-tool'")])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(log.index('--force-confold update'), log.index('install -y'))
 
     def test_any_other_apt_failure_stops_at_once(self):
         self.use_debian()
         self.flaky_apt(
-            'E: The repository http://example.invalid/debian trixie Release does not have a Release file.', failures='9'
+            "E: The repository 'http://example.invalid/debian trixie Release' does not have a Release file.",
+            failures='9',
         )
         result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
         self.assertEqual(result.returncode, 100)
         self.assertNotIn('trying again', result.stdout)
         self.assertEqual(log.count('update'), 1)
         self.assertNotIn('did not answer', result.stderr)  # not a source that did not answer
+        # Its last line names the source: an upgrade's report shows that line.
+        self.assertIn(
+            "package source 'http://example.invalid/debian trixie Release' failed", result.stderr.splitlines()[-1]
+        )
+        self.assertIn('turn it off (its line under /etc/apt/sources.list.d/)', result.stderr)
+
+    def test_one_broken_extra_apt_source_is_left_out(self):
+        # An old PPA with nothing for this Ubuntu, or an expired key: apt refreshed the
+        # others, so setup (and every upgrade) goes on without it and names it.
+        self.use_debian()
+        ppa = "'https://ppa.launchpadcontent.net/x/ppa/ubuntu noble Release'"
+        self.flaky_apt(
+            'Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease\n'
+            f'E: The repository {ppa} does not have a Release file.\n'
+            'N: See apt-secure(8) manpage for repository creation and user configuration details.',
+            failures='9',
+        )
+        result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'The package source {ppa} is broken', result.stderr)
+        self.assertIn('START --wizard', log)
+
+    def test_a_broken_dnf_source_is_named(self):
+        self.use_fedora()
+        (self.root / 'bin/dnf').write_text(
+            '#!/bin/sh\necho "DNF $*" >> "$LOG"\ncase "$*" in *makecache) '
+            "echo \"Error: Failed to download metadata for repo 'copr:gone': Cannot download repomd.xml\" >&2; "
+            'exit 1;; esac\nexit 0\n'
+        )
+        result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("package source 'copr:gone' failed", result.stderr.splitlines()[-1])
+        # It says how to turn the source off.
+        self.assertIn('turn it off (enabled=0 in its file under /etc/yum.repos.d/)', result.stderr)
+        self.assertNotIn('START', log)
 
     def test_the_runtime_is_built_on_this_pc_when_the_release_has_none(self):
         self.use_debian()
@@ -460,12 +545,31 @@ class InstallScriptTests(unittest.TestCase):
         self.addCleanup(os.environ.pop, 'NEEDS_BUILD', None)
         result, log = self.run_script(self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Building NekoServer's background program for this PC", result.stdout)
+        self.assertIn("Building NekoServer's background program for this server", result.stdout)
         self.assertLess(log.index('BOOTSTRAP'), log.index('TOOLCHAIN'))  # Rust after the apps' packages
         self.assertLess(log.index('TOOLCHAIN'), log.index('BUILD'))
         self.assertLess(log.index('BUILD'), log.index('START --wizard'))
         self.assertIn('BUILD NEKOSERVER_BUILD_AS_ROOT=1', log)  # no sudo user in this test
         self.assertLess(log.index('TAKE'), log.index('TOOLCHAIN'))  # the release build is tried first
+        # The download failed and the build tools cannot be installed (Arch from the
+        # dashboard): the last line says the next run downloads it again, so the upgrade's
+        # report does not take it for a refusal that only a run in a terminal clears.
+        os.environ.update(NO_TOOLS='1', TAKE_CODE='2')
+        result, log = self.run_script(self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn('BUILD', log)
+        last = result.stderr.strip().splitlines()[-1]
+        self.assertIn('The next run tries the download again', last)
+        self.assertTrue(upgrade.ended_report({'finished_at': 1}, 2, last, self.root / 'no-record')['nothing_changed'])
+        # Refused for another reason (a folder with changes of its own), or stopped with
+        # Ctrl+C: host.py's own words stay last, not a download that never failed.
+        for take, tools in (('1', '1'), ('2', '130')):
+            os.environ.update(NO_TOOLS=tools, TAKE_CODE=take)
+            result, log = self.run_script(self.root)
+            self.assertEqual(result.returncode, int(tools))
+            self.assertNotIn('download again', result.stderr)
+        os.environ.pop('NO_TOOLS')
+        os.environ.pop('TAKE_CODE')
         # The release build's runtime matches these sources: nothing is compiled.
         os.environ['RELEASE_BUILD'] = '1'
         self.addCleanup(os.environ.pop, 'RELEASE_BUILD', None)
@@ -548,7 +652,9 @@ class InstallScriptTests(unittest.TestCase):
         (self.root / 'reboot-required').write_text('')
         result, log = self.run_script(self.root)
         self.assertEqual(result.returncode, 3)
-        self.assertIn('needs a restart first', result.stderr)
+        self.assertIn('A restart is needed first.', result.stderr)
+        self.assertIn('sudo reboot', result.stderr)
+        self.assertIn('carries on where it stopped', result.stderr)
         self.assertEqual(log, '')
 
     def test_other_distributions_are_refused(self):
@@ -594,15 +700,21 @@ class InstallScriptTests(unittest.TestCase):
 
     def test_without_sudo_it_says_how_to_get_it_or_how_to_run_as_root(self):
         # Debian set up with a root password: no sudo, so "Run it with sudo" led nowhere.
+        # Neither sudo nor doas, and apt-get there (a stand-in: Debian), whatever this computer has.
         no_sudo = (
             (
                 'if ((EUID != 0)); then\n    if command -v sudo',
                 'if ((1 != 0)); then\n    if command -v no-such-sudo',
             ),
+            ('elif command -v doas', 'elif command -v no-such-doas'),
         )
+        apt = self.root / 'bin/apt-get'
+        apt.write_text('#!/bin/sh\nexit 0\n')
+        apt.chmod(0o755)
         result, log = self.run_script(self.root, replace=no_sudo)
+        apt.unlink()
         self.assertEqual(result.returncode, 1)
-        self.assertIn('this PC has no sudo yet', result.stderr)
+        self.assertIn('this server has no sudo yet', result.stderr)
         self.assertIn('apt install sudo', result.stderr)
         self.assertIn('SUDO_USER=', result.stderr)
         self.assertNotIn('START', log)
@@ -615,7 +727,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn('Started as root', result.stdout)
 
     def test_another_processor_is_named_in_words(self):
-        # Deep check 272: a 32-bit PC (i686) was called "a Raspberry Pi or another ARM board".
+        # A 32-bit PC (i686) is not called "a Raspberry Pi or another ARM board".
         uname = self.root / 'bin/uname'
         for machine, words in (
             ('i686', 'this one is i686, a 32-bit PC.'),
@@ -628,7 +740,7 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn('NekoServer runs on 64-bit Intel or AMD PCs (x86_64); ' + words, result.stderr)
                 self.assertNotIn('PACMAN', log)
-                # Deep check 297: --check said the configuration was valid there.
+                # --check must not say the configuration is valid there.
                 result, log = self.run_script(self.root, args=['--check'])
                 self.assertEqual(result.returncode, 1)
                 self.assertIn('NekoServer runs on 64-bit Intel or AMD PCs (x86_64); ' + words, result.stderr)
@@ -637,7 +749,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('START --help', log)
 
     def test_without_sudo_on_a_pc_without_apt_apt_is_not_named(self):
-        # Deep check 270: an Arch PC without sudo was told to run  apt install sudo .
+        # A PC without sudo is told its own package manager's command, not  apt install sudo .
         no_sudo_no_apt = (
             ('if ((EUID != 0)); then\n    if command -v sudo', 'if ((1 != 0)); then\n    if command -v no-such-sudo'),
             ('command -v doas', 'command -v no-such-doas'),
@@ -648,14 +760,14 @@ class InstallScriptTests(unittest.TestCase):
         )
         result, log = self.run_script(self.root, replace=no_sudo_no_apt)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('this PC has no sudo yet', result.stderr)
+        self.assertIn('this server has no sudo yet', result.stderr)
         self.assertNotIn('apt install', result.stderr)
         self.assertIn("install sudo with your Linux's package manager", result.stderr)
         self.assertIn('SUDO_USER=', result.stderr)
 
     def test_doas_names_the_account_as_sudo_does(self):
-        # Deep check 270: started with  doas bash install.sh  setup said "Started as root, not
-        # with sudo" and did not know whose account the server was for (doas sets DOAS_USER).
+        # Started with  doas bash install.sh , setup takes the account from DOAS_USER, as it
+        # does SUDO_USER with sudo, instead of saying "Started as root, not with sudo".
         started = ('exec python3 "$ROOT/installer.py" "$@"', 'echo "START $* for=${SUDO_USER:-}" >> "$LOG"')
         with mock.patch.dict(os.environ, {'SUDO_USER': '', 'DOAS_USER': 'neko'}):
             result, log = self.run_script(self.root, replace=(started,))
@@ -675,8 +787,8 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn('START', log)
 
     def test_suse_goes_on_when_only_a_repository_was_skipped(self):
-        # One third-party repository that does not answer (a Packman mirror, say) used to stop
-        # setup before it started; a refresh where no repository answered still stops it.
+        # One third-party repository that does not answer (a Packman mirror, say) does not
+        # stop setup; a refresh where no repository answered still stops it.
         self.use_suse()
         zypper = self.root / 'bin/zypper'
         for code, last, ok in (
@@ -698,8 +810,9 @@ class InstallScriptTests(unittest.TestCase):
                 )  # warnings go to stderr
 
     def test_suse_updates_the_system_when_pythons_own_modules_do_not_load(self):
-        # Seen on Leap 16: a fresh Python met a libexpat too old for it (openSUSE's
-        # packages name the library, not its version), so xml.etree did not load.
+        # On openSUSE Leap a fresh Python can meet a libexpat too old for it (the packages
+        # name the library, not its version), so xml.etree does not load: setup then updates
+        # the system.
         imports = "import ssl, sqlite3, pyexpat, xml.etree.ElementTree, zlib, lzma, bz2, ctypes, hashlib'"
         for release, command in (
             ('ID=opensuse-leap\nID_LIKE="suse opensuse"\nVERSION_ID="16.0"\n', 'update'),
@@ -822,7 +935,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('START --wizard', log)
 
     def test_no_source_answering_is_not_called_some(self):
-        """Deep check 296: every source failing (apt still exits 0) said "Some package sources"."""
+        """Every source failing (apt still exits 0) is not called "Some package sources"."""
         self.use_debian()
         (self.root / 'bin/apt-get').write_text(
             '#!/bin/sh\necho "APT-GET $*" >> "$LOG"\n'
@@ -837,10 +950,10 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn('Some package sources', result.stdout)
 
     def test_a_package_manager_is_read_in_english_on_a_pc_in_another_language(self):
-        """Deep check 829, seen with Ubuntu's apt in German: "W: Fehlschlag beim Holen von"
-        matched none of the patterns, so a source that did not answer was never tried
-        again or named, and neither was a wrong clock or another program's lock (host.py
-        already runs the package managers in English for that reason)."""
+        """apt in another language (German: "W: Fehlschlag beim Holen von") matches none of
+        the English patterns, so apt-get runs in English (LC_ALL=C), as host.py runs the
+        package managers: a source that did not answer, a wrong clock or another program's lock is
+        then tried again and named."""
         self.use_debian()
         (self.root / 'bin/apt-get').write_text(
             '#!/bin/sh\necho "APT-GET $*" >> "$LOG"\n'
@@ -890,8 +1003,8 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('Fedora Linux 44 (Silverblue) keeps its system files read-only', result.stderr)
         self.assertEqual(log, '')
-        # Deep check 269: one without dnf was told "Automatic setup supports ... Fedora (with
-        # dnf)", as if Fedora were not what it runs.
+        # One without dnf is told why it is refused, not "Automatic setup supports ... Fedora
+        # (with dnf)", as if Fedora were not what it runs.
         (self.root / 'bin/dnf').unlink()
         result, log = self.run_script(self.root)
         self.assertEqual(result.returncode, 1)
@@ -1065,7 +1178,7 @@ class QbitMusicCategoryTests(unittest.TestCase):
         import qbit_setup
 
         fake = self.Fake('/data/downloads', [{'name': 'album'}])
-        with self.assertRaisesRegex(RuntimeError, 'not /data/downloads/music'):
+        with self.assertRaisesRegex(RuntimeError, 'not to /data/downloads/music'):
             qbit_setup.configure('u', 'p', apply=True, client=fake, output=lambda *_: None)
         self.assertEqual(fake.edits, [])
 
@@ -1092,7 +1205,7 @@ class QbitMusicCategoryTests(unittest.TestCase):
             return real(endpoint, form, json_result)
 
         fake.call = forgetful
-        with self.assertRaisesRegex(RuntimeError, 'did not retain'):
+        with self.assertRaisesRegex(RuntimeError, 'did not keep the download folders'):
             qbit_setup.configure('u', 'p', apply=True, client=fake, output=lambda *_: None)
 
     def test_shared_folder_is_fine_for_tv_and_movies(self):
@@ -1136,7 +1249,7 @@ class NextcloudOffTests(unittest.TestCase):
             self.assertEqual(calls[0][-1], 'stop')
             self.assertIn('neko-nextcloud', calls[0])
             self.assertNotIn('down', calls[0])  # containers stopped, never removed with their data
-            self.assertTrue(any('Kept: your files' in m for m in ctx.logs))
+            self.assertTrue(any('Nextcloud is switched off and stopped. Your files' in m for m in ctx.logs))
 
     def test_it_is_stopped_only_under_the_maintenance_lock(self):
         from contextlib import contextmanager
@@ -1174,7 +1287,7 @@ class NextcloudOffTests(unittest.TestCase):
                 journal.write_text('{}')
                 events.clear()
                 context = Ctx(data)
-                with self.assertRaisesRegex(RuntimeError, 'monthly update did not finish'):
+                with self.assertRaisesRegex(RuntimeError, 'app update stopped half way'):
                     nextcloud.stop_installed(context, lambda args: events.append(args[-1]), hold, journal)
                 self.assertEqual(events, ['locked', 'released'])
 
@@ -1309,9 +1422,9 @@ class InterruptedSetupTests(unittest.TestCase):
             self.assertEqual(calls[-1][-2:], ['up', '-d'])
 
     def test_immich_follows_a_time_zone_changed_after_its_first_setup(self):
-        """Deep check 398: the PC's zone set right (or "timezone" changed) after the first
-        setup. The media apps and the schedules followed; Immich kept the zone written into
-        its .env at the first setup, which it uses for photos that carry no zone."""
+        """The PC's zone set right (or "timezone" changed) after the first setup reaches
+        Immich's .env too, like the media apps and the schedules: Immich uses it for photos
+        that carry no zone."""
         with tempfile.TemporaryDirectory() as d:
             data = Path(d)
             self.immich(data)
@@ -1342,11 +1455,13 @@ class InterruptedSetupTests(unittest.TestCase):
             # With a database already there the missing password matters: stop and keep files.
             (folder / '.env').unlink()
             (data / 'ssd/appdata/immich/postgres/PG_VERSION').write_text('16')
-            with self.assertRaisesRegex(RuntimeError, 'database but its .env'):
+            with self.assertRaisesRegex(RuntimeError, 'has a database .* its settings file .\.env., .* is missing'):
                 self.immich(data)
             self.assertTrue((folder / 'compose.yaml').exists())
 
-    def nextcloud(self, data, interrupt_at=None):
+    def nextcloud(self, data, interrupt_at=None, finish_error=None, tell_error=None):
+        """One run of the Nextcloud step; the times it told synced computers to keep their
+        files are counted in self.told."""
         from contextlib import ExitStack, nullcontext
         from unittest import mock
         from modules import nextcloud
@@ -1382,15 +1497,22 @@ class InterruptedSetupTests(unittest.TestCase):
                     nextcloud, 'compose_up', side_effect=lambda base, *r, **k: calls.append(base + ['up', '-d'])
                 )
             )
-            stack.enter_context(mock.patch.object(nextcloud, 'finish_install'))
+            stack.enter_context(mock.patch.object(nextcloud, 'finish_install', side_effect=finish_error))
+            stack.enter_context(mock.patch.object(nextcloud, 'account_folders_missing'))
+            told = stack.enter_context(
+                mock.patch.object(nextcloud.nextcloud_restore, 'computers_keep_their_files', side_effect=tell_error)
+            )
+            self.told = told
             stack.enter_context(mock.patch.object(nextcloud, 'atomic_write', side_effect=track(real_write)))
             stack.enter_context(mock.patch.object(nextcloud, 'atomic_json', side_effect=track(real_json)))
-            nextcloud.run(self.Ctx(cfg))
+            ctx = self.Ctx(cfg)
+            nextcloud.run(ctx)
+        self.said = ctx.logs
         return calls, writes
 
     def test_nextcloud_over_another_installs_data_says_which_folder_and_what_to_do(self):
-        # Deep check 186: the HDD's cloud/files (or the SSD's database) from another
-        # install. Setup said only "Existing Nextcloud data preserved; explicit recovery required".
+        # The HDD's cloud/files (or the SSD's database) from another install: setup says
+        # more than "Existing Nextcloud data preserved; explicit recovery required".
         for leftover in ('hdd/cloud/files/alice/files/photo.jpg', 'ssd/appdata/nextcloud/postgres/PG_VERSION'):
             with self.subTest(leftover), tempfile.TemporaryDirectory() as d:
                 data = Path(d)
@@ -1418,6 +1540,51 @@ class InterruptedSetupTests(unittest.TestCase):
                     ['.env', 'compose.yaml', 'managed.json'],
                 )
 
+    def test_a_new_nextcloud_tells_synced_computers_once_in_the_run_that_finishes_it(self):
+        # A slow drive: the first run stops at its time limit, after the settings were written.
+        # The next run finishes the install and must tell the computers; later runs must not.
+        slow = RuntimeError('did not finish installing')
+        for name, first, stops in (
+            ('the install was cut off', {'finish_error': slow}, True),
+            ('they could not be told', {'tell_error': slow}, False),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                data = Path(d)
+                with self.assertRaises(RuntimeError) if stops else contextlib.nullcontext():
+                    self.nextcloud(data, **first)
+                self.assertEqual(self.told.call_count, 0 if stops else 1)
+                (data / 'hdd/cloud/files/.ncdata').touch()  # what the image's install leaves there
+                self.nextcloud(data)
+                self.assertEqual(self.told.call_count, 1)
+                self.nextcloud(data)
+                self.assertEqual(self.told.call_count, 0)
+
+    def test_the_step_ends_with_the_earlier_nextcloud_that_was_not_brought_back(self):
+        import nextcloud_restore
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d)
+            night = data / 'hdd' / nextcloud_restore.NIGHTLY_DIR / 'snapshot-1790000000000000-1'
+            night.mkdir(parents=True)
+            (night / 'nextcloud.sql').write_text('core\tinstalledat\t1780000000.5\t2\n')
+            (night / 'manifest.json').write_text(
+                json.dumps(
+                    {
+                        'format': 'neko-maintenance-v1',
+                        'kind': nextcloud_restore.NIGHTLY,
+                        'apps': ['nextcloud'],
+                        'created_at': 1790000000,
+                        'paths': {'data': ['appdata/nextcloud/html', 'compose/nextcloud']},
+                        'sha256': {'data': 'a', 'database': 'b'},
+                    }
+                )
+            )
+            with mock.patch.object(nextcloud_restore, 'installed_at', return_value=1795000000.0):
+                self.nextcloud(data)
+            self.assertIn('Nextcloud is running', self.said[-2])
+            self.assertIn(str(night / 'nextcloud.sql'), self.said[-1])
+
     def test_nextcloud_left_by_an_older_release_without_managed_json(self):
         with tempfile.TemporaryDirectory() as d:
             data = Path(d)
@@ -1429,7 +1596,7 @@ class InterruptedSetupTests(unittest.TestCase):
             # Once the database holds data, an incomplete setup is kept for a person to inspect.
             (folder / 'managed.json').unlink()
             (data / 'ssd/appdata/nextcloud/postgres/PG_VERSION').write_text('16')
-            with self.assertRaisesRegex(RuntimeError, 'existing data'):
+            with self.assertRaisesRegex(RuntimeError, 'already holds data'):
                 self.nextcloud(data)
             self.assertTrue((folder / 'compose.yaml').exists())
 
@@ -1477,7 +1644,7 @@ class ConfigArgumentTests(unittest.TestCase):
             path = Path(folder) / 'settings.json'
             path.write_text(json.dumps({'media_mount': '/mnt/custom-hdd'}))
             self.assertEqual(recovery_wizard.settings(str(path))['media_mount'], '/mnt/custom-hdd')
-            with self.assertRaisesRegex(RuntimeError, 'not found'):
+            with self.assertRaisesRegex(RuntimeError, 'No settings file was found'):
                 recovery_wizard.settings(str(Path(folder) / 'missing.json'))
 
 
@@ -1548,7 +1715,7 @@ class AccountCorrectionTests(unittest.TestCase):
         self.assertEqual(
             (entry['state'], entry['allow_create'], entry['source']), ('planned', False, 'custom-existing')
         )
-        self.assertTrue(any('not changed or reset' in line for line in out))
+        self.assertTrue(any('does not change or reset the account' in line for line in out))
 
     def test_enter_keeps_retrying_the_saved_login(self):
         from unittest import mock
@@ -1583,7 +1750,7 @@ class AccountCorrectionTests(unittest.TestCase):
 
 
 class RootUnitSandboxTests(unittest.TestCase):
-    """IT-14: the root services that had no sandboxing get what each can take. Drive
+    """The root services get the sandboxing each can take. Drive
     return unmounts a dead mount itself, so it gets nothing that makes a mount namespace
     of its own (the unmount would then never reach the real mount); nothing closes /dev
     (hdparm, blkid) or makes /etc read-only (the jobs' records)."""

@@ -169,8 +169,8 @@ class Lab:
         (self.share / 'cmd' / f'{name}.sh').write_text(script + '\n')
         done = self.share / 'out' / f'{name}.done'
         deadline = time.time() + wait
-        # Its exit code in it, not only there: an image built before this agent wrote the
-        # file empty first, and a run read that as a failure (seen in the lab on 0.46.3).
+        # Wait for its exit code in the file, not only for the file: an image built with an
+        # older agent writes the file empty first, which would read as a failure.
         while not (done.exists() and done.read_text().strip()):
             if time.time() > deadline:
                 if check:
@@ -298,6 +298,8 @@ lines, current = [], {}
 # Chosen by label (setup lists each drive's): sdX names change from one start to the next.
 WANT = {'SSD': 'neko-ssd', 'HDD': 'neko-media', 'USB': 'neko-backup'}
 def answer(prompt=''):
+    # Setup's questions as its terminal shows them (modules/network_storage.py, drive_table.py,
+    # questions.py): changed there, changed here too.
     if "NAS's address" in prompt:
         return '10.0.2.2'
     if 'Numbers of the ones' in prompt:

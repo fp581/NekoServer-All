@@ -10,11 +10,12 @@ import subprocess
 import native_runtime
 import host
 from modules.app_backup import kept_count
+from translatable import filled
 from neko_common import (
+    NEEDS_ROOT,
     RESUME_TIMEOUT,
     whole_number,
     SYSTEMD_UNITS,
-    VERSION,
     atomic_json,
     check_units,
     host_timezone,
@@ -27,7 +28,9 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Nightly host, Steam and standalone Samba snapshots; staged restore only'
+DESCRIPTION = (
+    "Back up the settings of this server, NekoServer, Samba and Steam every night, and the extra folders you list"
+)
 HOST_FILES = (
     '/etc/fstab',
     '/etc/hostname',
@@ -62,23 +65,38 @@ HOST_DIRS = (
     '/etc/nekoserver-dashboard',
 )
 PRIVATE = Path('/etc/nekoserver-backups/host.json')
-SETTINGS_BACKUPS = 'nightly settings backups'
+SETTINGS_BACKUPS = 'server settings backups'
 BACKUP_UNIT, BACKUP_TIMER = 'nekoserver-host-backup.service', 'nekoserver-host-backup.timer'
 RESUME_UNIT = 'nekoserver-host-resume.service'
+SAMBA_UNITS = 'smb.service smbd.service nmb.service nmbd.service'  # by every Linux's names for them
+OWN_UNITS = str(SYSTEMD_UNITS / 'nekoserver-')  # how the path of each of NekoServer's services starts
+
+
+NO_SUCH_USER = (
+    'The server settings backup is not set up, because this server has no account with the name setup should save the Steam '
+    'files of. Put your own login name in "user" under "host_backup" in my-config.json, then run setup again.'
+)
 
 
 def settings(config):
     opts = config.get('host_backup', {})
     if not isinstance(opts, dict):
-        raise RuntimeError('host_backup must be an object')
+        raise RuntimeError(
+            '"host_backup" in my-config.json must be a group of settings, {...}. Setup stops until it is fixed.'
+        )
     for key in ('steam', 'samba'):
         if type(opts.get(key, True)) is not bool:
-            raise RuntimeError('host_backup switches must be booleans')
+            raise RuntimeError(
+                f'"{key}" under "host_backup" in my-config.json must be true or false. Setup stops until it is fixed.'
+            )
     whole_number(opts, 'host_backup', 'minimum_free_gb', 2, 1, 1024)
     kept_count(config, 'host_backup', SETTINGS_BACKUPS)  # 1 to 7, or an earlier setting kept as it was
     paths = opts.get('extra_paths', [])
     if not isinstance(paths, list) or len(paths) > 32 or any(not isinstance(p, str) for p in paths):
-        raise RuntimeError('extra_paths must be a list of at most 32 absolute paths')
+        raise RuntimeError(
+            '"extra_paths" under "host_backup" in my-config.json must be a list of at most 32 folders, each with its full '
+            'path. Setup stops until it is fixed.'
+        )
     return opts
 
 
@@ -110,7 +128,7 @@ def choose_user(config, opts, previous):
         return pwd.getpwuid(config.get('media', {}).get('uid', 1000))
     if isinstance(selected, str) and re.fullmatch(r'[a-z_][a-z0-9_-]*[$]?', selected):
         return pwd.getpwnam(selected)
-    raise RuntimeError('Choose a valid host backup user')
+    raise RuntimeError(NO_SUCH_USER)
 
 
 def system_paths():
@@ -131,29 +149,49 @@ def system_paths():
 def owned_home(user):
     home = safe_path(user.pw_dir)
     if user.pw_uid < 1000 or not home.is_absolute() or not home.is_dir() or home.stat().st_uid != user.pw_uid:
-        raise RuntimeError('Host backup needs an existing non-root user with an owned home')
+        raise RuntimeError(
+            f'The server settings backup saves one person\'s Steam files, and the account {user.pw_name} cannot be that '
+            'person: it is a system account, or its home folder is missing or belongs to someone else. Put your own login '
+            'name in "user" under "host_backup" in my-config.json, then run setup again.'
+        )
     return home
 
 
 def steam_paths(home):
-    """Native Arch Steam. Root symlinks are resolved only here, within this home."""
-    steam = home / '.local/share/Steam'
-    if not steam.exists() and (home / '.steam/steam').exists():
-        steam = home / '.steam/steam'
-    if steam.exists():
-        steam = steam.resolve(strict=True)
-        if home not in steam.parents:
-            raise RuntimeError('Steam root outside selected home; configure explicit extra paths')
-    return [steam / name for name in ('config', 'userdata', 'steamapps/compatdata')]
+    """Every Steam folder in this home, native and Flatpak alike: a person who switched
+    keeps the old one beside the new, and only one of them holds the current saves (the
+    nightly backup takes the games' Proton folders from the one signed in to last). A
+    folder may be a link to another disk; links are resolved only here, and where they
+    lead must belong to the home's owner."""
+    roots = [
+        home / '.local/share/Steam',
+        home / '.steam/steam',
+        home / '.var/app/com.valvesoftware.Steam/.local/share/Steam',
+    ]
+    found = dict.fromkeys(root.resolve(strict=True) for root in roots if root.exists())
+    for steam in found:
+        if steam.stat().st_uid != home.stat().st_uid:
+            raise RuntimeError(
+                f'The Steam folder {steam} belongs to another account, so the server settings backup cannot take it, and '
+                'this part of setup stops here. To leave Steam out of that backup, set "steam" to false under "host_backup" in '
+                'my-config.json, then run setup again.'
+            )
+    return [steam / name for steam in found or [roots[0]] for name in ('config', 'userdata', 'steamapps/compatdata')]
 
 
 def extra_path(config, home, value):
     path = safe_path(value)
     media = Path(config['media_mount'])
     if not path.is_absolute() or not any(root in path.parents for root in (home, Path(config['data_mount']), media)):
-        raise RuntimeError('Extra paths must be inside the selected home or verified storage')
+        raise RuntimeError(
+            f'"extra_paths" under "host_backup" in my-config.json names {path}, which is neither in your home folder nor on '
+            "one of NekoServer's drives. Setup stops until it is fixed."
+        )
     if path == media / 'backups' or media / 'backups' in path.parents:
-        raise RuntimeError('Backup recursion refused')
+        raise RuntimeError(
+            f'"extra_paths" under "host_backup" in my-config.json names {path}, which is where the backups are kept: a backup '
+            'cannot hold itself. Setup stops until it is taken out.'
+        )
     return path
 
 
@@ -186,7 +224,7 @@ def guard(config, previous=None):
         'steam_uid': user.pw_uid if user and opts.get('steam', True) else None,
         'user': user.pw_name if user else None,
         'minimum_free_bytes': opts.get('minimum_free_gb', 2) * 1024**3,
-        # "earlier": a count from before 0.50.0 outside 1 to 7, kept to as before.
+        # "earlier": an older settings file's count outside 1 to 7, kept as it is.
         'keep_snapshots': kept_count(config, 'host_backup', SETTINGS_BACKUPS)[0],
         **({'earlier': True} if kept_count(config, 'host_backup', SETTINGS_BACKUPS)[1] else {}),
     }
@@ -213,6 +251,23 @@ def expected(config, target=None):
     return guard(config, previous_user(target))
 
 
+def same_backup(saved, wanted):
+    """Whether two lists save the same places. NekoServer's own services do not count: some
+    are there only for a while (an upgrade's, a restart still owed), each setup run lists
+    the ones of that moment, and one that is gone is passed over at night."""
+
+    def places(value):
+        listed = value.get('host_backup', {})
+        kept = {
+            (row.get('path'), row.get('optional'), row.get('steam'))
+            for row in listed.get('sources', [])
+            if not str(row.get('path')).startswith(OWN_UNITS)
+        }
+        return {**value, 'host_backup': {**listed, 'sources': kept}}
+
+    return places(saved) == places(wanted)
+
+
 def refresh(config, log, target=None):
     """After every setup step: an existing host snapshot list is brought up to date
     (new releases add places to back up), even when only another part of the server
@@ -223,9 +278,9 @@ def refresh(config, log, target=None):
     try:
         wanted = expected(config, target)
     except (KeyError, RuntimeError) as exc:
-        log(f'Host snapshots: list not refreshed ({exc})')
+        log(f'Server settings backup: what it saves was not brought up to date. {exc}')
         return False
-    return refresh_settings(target, wanted, log, 'Host snapshots')
+    return refresh_settings(target, wanted, log, 'Server settings backup')
 
 
 # Sandboxing for the snapshot and its resume service (systemd.exec(5)): they read the
@@ -248,10 +303,11 @@ def definitions(config, binary, private):
     mounts = f'RequiresMountsFor={config["data_mount"]} {config["media_mount"]}\n'
     # A night missed while the PC was off is caught up at boot, when the resume service
     # runs too and holds the same job lock: the backup waits for it instead of failing.
+    # Both wait for Samba to finish starting, so neither ever finds Samba half started.
     return {
         BACKUP_UNIT: '[Unit]\nDescription=NekoServer host and user snapshot\n'
         + mounts
-        + f'After={RESUME_UNIT} nekoserver-maintenance-resume.service\n'
+        + f'After={RESUME_UNIT} nekoserver-maintenance-resume.service {SAMBA_UNITS}\n'
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=6h\n'
         + f'ExecStart={binary} host-snapshot --config {private}\nExecStopPost={resume}\nTimeoutStopSec={RESUME_TIMEOUT}\n'
         + SANDBOX,
@@ -260,6 +316,7 @@ def definitions(config, binary, private):
         ),
         RESUME_UNIT: '[Unit]\nDescription=NekoServer recover Samba after interrupted snapshot\n'
         + mounts
+        + f'After={SAMBA_UNITS}\n'
         + f'[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec={RESUME_TIMEOUT}\n'
         + f'ExecStart={resume}\n'
         + SANDBOX
@@ -270,32 +327,32 @@ def definitions(config, binary, private):
 def run(context):
     settings(context.config)
     if not context.apply:
-        context.log(
-            'Host snapshot timer available with --apply; Steam must be closed, extra save/share paths selected explicitly'
-        )
+        context.log('This run only looked: the server settings backup was not changed.')
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Host snapshots require root and runtime.backend=rust')
+        raise RuntimeError(NEEDS_ROOT)
     verify_storage(context.config)
     try:
         options = expected(context.config)
     except KeyError:
-        return {'status': 'needs_setup', 'reason': 'Set host_backup.user to the existing desktop user and reapply'}
-    project = Path(__file__).resolve().parents[1]
-    binary = native_runtime.deploy(
-        project, context.config, Path(context.config['data_mount']) / 'installer/runtime' / ('v' + VERSION)
-    )
+        return {'status': 'needs_setup', 'reason': NO_SUCH_USER}
+    binary = native_runtime.deploy_on_ssd(context.config)
     private = safe_path(PRIVATE)
     units = definitions(context.config, binary, private)
-    check_units(units, 'host backup')
+    check_units(units, 'server settings backup')
     atomic_json(private, options)
     write_units(units)
     for command in (
         ['systemctl', 'daemon-reload'],
-        ['systemctl', 'enable', '--now', RESUME_UNIT],
+        ['systemctl', 'enable', RESUME_UNIT],  # for the next start: modules/recovery.py finishes a cut-off one
         ['systemctl', 'enable', '--now', BACKUP_TIMER],
     ):
         subprocess.run(command, check=True, capture_output=True, timeout=300)
     context.log(
-        'Host/Steam/Samba timer installed; no first snapshot assumed. Extra save/share folders require explicit selection; independent restore remains pending.'
+        filled(
+            'Server settings backup: on, every night at {time}. It saves the settings of this server and NekoServer, '
+            "Samba's settings and accounts, Steam's settings and saves (only on a night when Steam is closed) and the "
+            'extra folders in "extra_paths", if you listed any, to the media drive.',
+            time=job_times(context.config)['host'],
+        )
     )

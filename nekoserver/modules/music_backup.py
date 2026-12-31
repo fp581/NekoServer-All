@@ -1,12 +1,10 @@
 """Install nightly, versioned SSD music backups on the verified HDD."""
 
-import os
-from pathlib import Path
 import subprocess
 
 import native_runtime
+from translatable import filled
 from neko_common import (
-    VERSION,
     verify_storage,
     host_timezone,
     check_units,
@@ -17,7 +15,7 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Nightly immutable music backup with checksum verification on the HDD'
+DESCRIPTION = 'Back up your music every night to the media drive, when you switch that on'
 
 
 def definitions(config, binary, guard):
@@ -45,40 +43,39 @@ def music_drive(config):
         return ''
 
 
+# What the step says when the nightly music backup does not run, and what it would do.
+MUSIC_BACKUP_OFF = (
+    'Music backup: off. Your music is not backed up. To switch the nightly music backup on, set "backup_enabled": '
+    'true under "music" in my-config.json, then run  sudo bash install.sh  again.'
+)
+NO_MUSIC = 'Music backup: not set up, because Music is not part of this server.'
+PLANNED = 'Music backup: every night at {time}, to the media drive. It keeps older versions and never deletes one.'
+
+
 def run(ctx):
     enabled = ctx.config.get('music', {}).get('backup_enabled', True)
     if type(enabled) is not bool:
-        raise RuntimeError('Schedule enable switch must be boolean')
-    from neko_common import music_backed_up
+        raise RuntimeError(
+            '"backup_enabled" under "music" in my-config.json must be true or false. Setup stops until it is fixed.'
+        )
+    from neko_common import media_group, music_backed_up
 
     if not music_backed_up(ctx.config):
         if ctx.apply:
-            if os.geteuid() != 0:
-                raise RuntimeError('Root required')
             from modules._schedules import retire
 
             retire(
                 [SYSTEMD_UNITS / ('nekoserver-music-backup.' + suffix) for suffix in ('timer', 'service')],
                 subprocess.run,
             )
-        ctx.log('nekoserver-music-backup: disabled; any old managed schedule is retired when applied')
+        ctx.log(MUSIC_BACKUP_OFF if media_group(ctx.config, 'music') else NO_MUSIC)
         return
     definitions(ctx.config, '/placeholder/runtime', '/placeholder/config')
     if not ctx.apply:
-        ctx.log(
-            'Music: nightly '
-            + ctx.config.get('music', {}).get('backup_time', '03:45')
-            + ' backup to HDD; older versions retained, no automatic deletions'
-        )
+        ctx.log(filled(PLANNED, time=ctx.config.get('music', {}).get('backup_time', '03:45')))
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     verify_storage(ctx.config)
-    binary = native_runtime.deploy(
-        Path(__file__).resolve().parents[1],
-        ctx.config,
-        Path(ctx.config['data_mount']) / 'installer/runtime' / ('v' + VERSION),
-    )
+    binary = native_runtime.deploy_on_ssd(ctx.config)
     units = definitions(ctx.config, binary, '/etc/nekoserver-backups/storage.json')
     check_units(units, 'music backup')
     native_runtime.backup_guard(ctx.config)

@@ -2,6 +2,7 @@
 it writes and where, that the settings are checked before anything is replaced, how its
 service is started, and which of the ports in use are its own."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys
@@ -44,7 +45,7 @@ class ApplyLanTests(unittest.TestCase):
 
         fakes = {
             'verify_lan': note('verify_lan'),
-            'readiness': note('readiness'),
+            'readiness': note('readiness', {}),
             'lan_model': lambda config, web: {'web': str(web)},
             'unit': lambda config, code, state: f'unit {code} {state}',
             'portal': lambda config, address: f'portal {address}',
@@ -59,7 +60,6 @@ class ApplyLanTests(unittest.TestCase):
             'validate_caddy': note('validate_caddy'),
             'ensure_directory': note('ensure_directory'),
             'set_aside': lambda aside: [],
-            'move_unit_copies': lambda: [],
             'atomic_write': note('atomic_write'),
             'atomic_json': note('atomic_json'),
             'configure_cloud_origin': note('configure_cloud_origin'),
@@ -155,6 +155,19 @@ class ApplyLanTests(unittest.TestCase):
         self.assertEqual(
             self.steps('validate_caddy'), [('{\n  "web": "/usr/local/share/nekoserver-gateway/lan"\n}\n',)]
         )
+
+    def test_the_apps_not_ready_are_left_out_and_said_once_the_others_have_theirs(self):
+        not_ready = gateway_tools.NotReady('Immich got no new address.', itself=True, waits=True)
+        self.config['gateway']['services'] = ['jellyfin', 'immich']
+        with (
+            mock.patch.object(gateway_tools, 'readiness', return_value={'immich': not_ready}),
+            mock.patch.object(gateway_tools, 'selected', lambda config: config['gateway']['services']),
+            mock.patch.object(gateway_tools, 'owned_listeners', return_value={f'{LAN_IP}:8096'}),
+        ):
+            report = gateway_tools._apply_lan(self.config)
+        self.assertEqual(self.order()[-2:], ['start_lan_gateway', 'atomic_json'])
+        self.assertEqual(report['services'], ['jellyfin'])
+        self.assertEqual(report['left_out'], 'Immich got no new address. The addresses of your other apps are ready.')
 
     def test_a_caddy_setting_refused_changes_nothing(self):
         def refuse(settings):

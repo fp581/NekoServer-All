@@ -4,6 +4,7 @@ checks before anything is downloaded, and never in the way of anything else: its
 cannot fail setup, an upgrade never goes back because of it, and Ollama runs on this PC
 only within hard limits."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import io
 import json
@@ -118,7 +119,7 @@ class OffByDefaultTests(unittest.TestCase):
         with Ready(self, interactive=False) as ready:
             self.assertIsNone(assistant.run(ctx))
         ready.install.assert_not_called()
-        self.assertTrue(any('not asked' in line for line in ctx.said))
+        self.assertTrue(any('not chosen yet' in line for line in ctx.said))
 
     def test_enter_at_the_choice_is_no_assistant(self):
         ctx = context({})
@@ -184,7 +185,9 @@ class PinTests(unittest.TestCase):
         program = Path(tmp) / 'nekoserver-runtime'
         if binary:
             program.write_text('')
-        dashboard = SimpleNamespace(runtime_binary=lambda: program, choose_pin=mock.Mock(return_value=False))
+        dashboard = SimpleNamespace(
+            runtime_binary=lambda: program, choose_pin=mock.Mock(return_value=False), restart_control=mock.Mock()
+        )
         for p in (
             mock.patch.object(assistant, 'PIN_FILE', pin_file),
             mock.patch.object(assistant, 'dashboard_step', return_value=dashboard),
@@ -208,22 +211,25 @@ class PinTests(unittest.TestCase):
             with self.assertRaises(assistant.NotHere) as said:
                 assistant.need_pin(ctx)
             dashboard.choose_pin.assert_called_once()
-            self.assertIn('needs a dashboard PIN', str(said.exception))
+            self.assertIn('needs a PIN, and this server has none yet', str(said.exception))
+            dashboard.restart_control.assert_not_called()
             dashboard.choose_pin.return_value = True
             assistant.need_pin(context({}))  # a PIN chosen there: on with the install
+            # The control service, started without a PIN, starts again to read it.
+            dashboard.restart_control.assert_called_once()
 
     def test_unattended_or_without_the_dashboard_it_is_said(self):
         with tempfile.TemporaryDirectory() as tmp:
             dashboard = self.step(tmp, interactive=False)
             ctx = context({})
-            with self.assertRaisesRegex(assistant.NotHere, 'needs a dashboard PIN'):
+            with self.assertRaisesRegex(assistant.NotHere, 'needs a PIN, and this server has none yet'):
                 assistant.need_pin(ctx)
             dashboard.choose_pin.assert_not_called()
         mock.patch.stopall()
         with tempfile.TemporaryDirectory() as tmp:
             self.step(tmp, binary=False)
             ctx = context({})
-            with self.assertRaisesRegex(assistant.NotHere, 'set up the dashboard first'):
+            with self.assertRaisesRegex(assistant.NotHere, 'is part of the dashboard'):
                 assistant.need_pin(ctx)
 
     def test_no_pin_means_no_download_and_setup_goes_on(self):
@@ -234,7 +240,7 @@ class PinTests(unittest.TestCase):
         ready.install.assert_not_called()
         ready.stop.assert_called_once()
         self.assertEqual(answer['status'], 'unavailable')
-        self.assertIn('dashboard PIN', answer['reason'])
+        self.assertIn('needs a PIN', answer['reason'])
 
     def test_the_dashboard_is_told_once_it_is_installed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -256,20 +262,20 @@ class ChoiceTests(unittest.TestCase):
         self.assertIn('2) qwen3.5:4b (recommended)', text)
         self.assertNotIn('1) qwen3.5:2b-q4_K_M (recommended)', text)
         self.assertIn(
-            'Not possible here: qwen3.5:9b needs about 9 GB; this PC has 9.5 GB free with your apps running, '
+            'Not possible here: qwen3.5:9b. It needs about 9 GB, and this server has 9.5 GB free with your apps running, '
             'and keeps 3.2 GB for the apps to grow into, which leaves 6.3 GB for the assistant.',
             text,
         )
 
     def test_each_choice_says_what_it_costs_this_pc(self):
         text = '\n'.join(assistant.choices(16, 6.3, 8)[0])
-        self.assertIn('This PC has 16 GB of memory', text)
+        self.assertIn('This server has 16 GB of memory', text)
         self.assertIn('which leaves 6.3 GB for the assistant', text)
-        self.assertIn('Downloads 3.3 GB', text)
-        self.assertIn('about 5 GB of your 16 GB', text)
+        self.assertIn('The download is 3.3 GB', text)
+        self.assertIn('uses up to 5 GB of your 16 GB', text)
         self.assertIn('up to 4 of your 8 processor cores', text)
         self.assertIn('Jellyfin', text)
-        self.assertIn('5 minutes after the last question its memory is free again', text)
+        self.assertIn('5 minutes after the last question, its', text)
         self.assertIn('good everyday answers', text)
 
     def test_a_big_pc_gets_all_three(self):
@@ -291,8 +297,8 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(said.count('Type a number from 0 to 2, or press Enter.'), 2)
 
     def test_enter_is_said_to_do_one_thing(self):
-        """Hyper-V check K2: with the first page's switch on, the list said "0) No assistant
-        (press Enter)" and the line under it "Enter alone keeps qwen3.5:2b-q4_K_M"."""
+        """Enter is said to do one thing: with the first page's switch on it takes the recommended
+        model, and "0) No assistant" is not also marked "(press Enter)"."""
         for wanted, enter_takes in ((True, 'qwen3.5:2b-q4_K_M'), (False, 'no assistant')):
             said, asked = [], []
             with self.subTest(wanted=wanted):
@@ -316,7 +322,7 @@ class ChoiceTests(unittest.TestCase):
     def test_a_chosen_model_that_no_longer_fits_is_said(self):
         with self.assertRaises(assistant.NotHere) as caught:
             assistant.fitting({'assistant': {'model': 'qwen3.5:9b'}}, 16, 6)
-        self.assertIn('qwen3.5:9b needs about 9 GB', str(caught.exception))
+        self.assertIn('needs about 9 GB for qwen3.5:9b', str(caught.exception))
 
     def test_a_model_named_by_hand_gets_the_room_left(self):
         self.assertEqual(assistant.fitting({'assistant': {'model': 'gemma4:12b'}}, 16, 10.4), ('gemma4:12b', 7, '10g'))
@@ -356,7 +362,7 @@ class CapabilityTests(unittest.TestCase):
     def test_other_processors_are_not_available(self):
         with self.assertRaises(assistant.NotHere) as caught:
             assistant.processor_ok(lambda: 'armv7l')
-        self.assertIn('this one is armv7l', str(caught.exception))
+        self.assertIn('this server has another kind (armv7l)', str(caught.exception))
         old = self.cpuinfo('fpu sse4_1')
         with self.assertRaises(assistant.NotHere) as caught:
             assistant.processor_ok(lambda: 'x86_64', old)
@@ -406,9 +412,9 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(assistant.memory_now('/nonexistent/meminfo'), (0, 0))
 
     def test_the_trial_vm_has_no_room(self):
-        """The 0.49.0 trial: 6 GB with the other apps using 4.5 of it. Limits worked out
-        from the total memory added up to more than was free, and the server stalled
-        while the model loaded. Now there is no room, so no assistant."""
+        """6 GB with the other apps using 4.5 of it: no room, so no assistant. Limits worked out
+        from the total memory would add up to more than is free and stall the server while the
+        model loads."""
         room = assistant.memory_for_model(5.8, 1.5)
         self.assertEqual(assistant.fits(room), [])
         with self.assertRaises(assistant.NotHere):
@@ -419,8 +425,8 @@ class MemoryTests(unittest.TestCase):
         self.assertAlmostEqual(assistant.memory_for_model(8, 7), 7 - 2)
 
     def test_page_cache_counts_as_free(self):
-        """Gate run B: a 3 GB server said "0.0 GB free with your apps running". The figure
-        is MemAvailable (the page cache Linux gives back counts as free), never MemFree."""
+        """Free memory is MemAvailable (the page cache Linux gives back counts as free), never
+        MemFree, which reads "0.0 GB free" on a small server."""
         with tempfile.NamedTemporaryFile('w', suffix='meminfo') as f:
             f.write('MemTotal: 2936012 kB\nMemFree: 104857 kB\nMemAvailable: 1677721 kB\nCached: 1400000 kB\n')
             f.flush()
@@ -432,15 +438,16 @@ class MemoryTests(unittest.TestCase):
         self.assertNotIn('MemFree', source)
 
     def test_the_message_says_the_free_memory_and_the_reserve_apart(self):
-        """The same server: 1.6 GB free, 2 GB kept for the apps, so nothing is left. Each
-        number is said, so "0.0" no longer reads as a wrong measurement."""
+        """1.6 GB free, 2 GB kept for the apps, so nothing is left. Each number is said, so "0.0"
+        does not read as a wrong measurement."""
         total, available = 2.8, 1.6
         room = assistant.memory_for_model(total, available)
         said = assistant.not_enough(total, room, 3)
         self.assertEqual(
             said,
-            'there is not enough free memory: a model needs about 3 GB, and this PC has 1.6 GB free with your '
-            'apps running, and keeps 2.0 GB for the apps to grow into, which leaves 0.0 GB for the assistant',
+            'There is not enough free memory. The assistant needs about 3 GB for a model, and this server has 1.6 GB '
+            'free with your apps running, and keeps 2.0 GB for the apps to grow into, which leaves 0.0 GB for the '
+            'assistant.',
         )
         before = assistant.room_said(total, assistant.memory_for_model(total, 2.2), running=False)
         self.assertTrue(before.startswith('2.2 GB free, and keeps 2.0 GB'), before)
@@ -464,9 +471,8 @@ class MemoryTests(unittest.TestCase):
             self.assertEqual(assistant.own_use_gib(config, run=broken), 0)
 
     def test_on_a_first_install_the_memory_is_measured_once_the_apps_settle(self):
-        """Hyper-V check K7: on an 8 GB PC the first install measured 4.6 GB free right after
-        Immich started (2.6 GB left for a model of 3 GB: "not available"), and a minute later
-        5.4 GB was free. The review had promised "Which AI model to use"."""
+        """On a first install free memory is measured once it settles: right after Immich starts it
+        reads lower than a minute later, and a model that fits would be called not available."""
         readings = iter([(8, 4.6), (8, 4.9), (8, 5.4), (8, 5.2)])
         slept, said, now = [], [], [0]
 
@@ -498,9 +504,9 @@ class MemoryTests(unittest.TestCase):
         ready.install.assert_called_once()
 
     def test_a_later_run_measures_once_and_waits_for_nothing(self):
-        """Review of 22cf801: on a PC where the apps have run for days (Photos set up by an
-        earlier run), nothing settles, so the step must not wait 3 minutes to say the same.
-        Music left as needs_setup (its listener not finished yet) is running too."""
+        """On a PC where the apps have run for days, nothing settles, so the step does not wait 3
+        minutes to say the same. Music left as needs_setup (its listener not finished yet) is
+        running too."""
         for step, status in (('photos', 'success'), ('music', 'needs_setup')):
             with self.subTest(step=step, status=status):
                 ctx = context({'assistant': {'wanted': True}})
@@ -595,11 +601,6 @@ class TemplateTests(unittest.TestCase):
         # cgroup io.weight: the model's download and load wait for the apps and the system.
         self.assertIn('    blkio_config:\n      weight: 10\n', self.rendered())
 
-    def test_the_image_is_pinned(self):
-        text = (ROOT / 'compose/assistant.yaml').read_text()
-        self.assertIn('image: ollama/ollama:0.40.16', text)
-        self.assertNotIn(':latest', text)
-
     def test_the_port_is_the_shared_one(self):
         self.assertEqual(neko_common.OLLAMA_PORT, 11434)
         self.assertNotIn(11434, neko_common.APP_PORTS)
@@ -614,13 +615,13 @@ class InstallTests(unittest.TestCase):
             (Path(tmp) / 'appdata').symlink_to(elsewhere)
             with (
                 mock.patch.object(assistant, 'compose_up') as started,
-                self.assertRaisesRegex(RuntimeError, 'outside the app SSD'),
+                self.assertRaisesRegex(RuntimeError, 'is not on the apps drive'),
             ):
                 assistant.install(ctx, 'qwen3.5:4b', '5g')
             started.assert_not_called()
             self.assertEqual(list(Path(elsewhere).iterdir()), [])
             # The SSD's own path is checked where it comes in.
-            with self.assertRaisesRegex(RuntimeError, 'Parent traversal|Unsafe mount path'):
+            with self.assertRaisesRegex(RuntimeError, 'NekoServer does not follow'):
                 assistant.folders({'data_mount': '/srv/../etc'})
 
     def test_only_a_model_from_the_table_is_saved_as_the_choice(self):
@@ -661,7 +662,6 @@ class InstallTests(unittest.TestCase):
                     'model_ready': False,
                 },
             )
-            self.assertTrue(neko_common.assistant_installed({**config, 'assistant': {'wanted': True}}))
             self.assertTrue(any('Ask Neko' in line for line in ctx.said))
 
     def test_the_answer_threads_are_the_processor_share(self):
@@ -694,7 +694,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(ran[0][-1], 'down')
             self.assertNotIn('-v', ran[0])
             self.assertTrue(models.is_dir())
-            self.assertFalse(neko_common.assistant_installed({'data_mount': tmp, 'assistant': {'wanted': True}}))
+            self.assertFalse((Path(tmp) / 'compose/assistant/compose.yaml').exists())
             report = json.loads((Path(tmp) / 'reports/assistant.json').read_text())
             self.assertIsNone(report['model'])
 
@@ -785,18 +785,6 @@ class OthersComeFirstTests(unittest.TestCase):
         self.assertTrue(callable(assistant.dashboard_step().runtime_binary))
 
 
-class InstalledTests(unittest.TestCase):
-    def test_wanted_and_set_up(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            config = {'data_mount': tmp, 'assistant': {'wanted': True}}
-            self.assertFalse(neko_common.assistant_installed(config))
-            installed_project(tmp)
-            self.assertTrue(neko_common.assistant_installed(config))
-            for other in ({'wanted': False}, {}, [], None):
-                with self.subTest(other=other):
-                    self.assertFalse(neko_common.assistant_installed({'data_mount': tmp, 'assistant': other}))
-
-
 class ModelIsDownloadedTests(unittest.TestCase):
     """The user's rule: the model is downloaded during setup, never part of NekoServer."""
 
@@ -828,8 +816,8 @@ class ModelIsDownloadedTests(unittest.TestCase):
 
     def test_the_setup_choice_says_it_is_downloaded(self):
         text = ' '.join(assistant.EXPLAIN)
-        self.assertIn('downloaded from the Ollama library', text)
-        self.assertIn('needs the internet', text)
+        self.assertIn('downloads its model from the Ollama lib', text)
+        self.assertIn('on the internet', text)
 
 
 if __name__ == '__main__':

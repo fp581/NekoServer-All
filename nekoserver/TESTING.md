@@ -1,7 +1,8 @@
 # How NekoServer is tested
 
-This is the standard every release follows, from 0.48.2 on; this text is as of 1.0.0. It
-names the fixed user journeys, the safety rules, the controlled failures, the fixtures, the
+This is the standard every release follows. The description of the test rig (the virtual
+machine and the WSL distros) is as of 1.0.0; what each Linux was tested on for 2.0 is in
+[SUPPORT.md](SUPPORT.md#linux). This page names the fixed user journeys, the safety rules, the controlled failures, the fixtures, the
 record format and the release gate report. The filled-in journey records are in `tests/journeys/`, the
 coverage map for the last release in `tests/COVERAGE-MAP.md`. Code references are given
 as `file:line` as of the commit this file ships with; test names are stable, line numbers
@@ -17,11 +18,50 @@ is checked by starting the workflow by hand. It runs the Python suite
 tests (Chromium, `.github/browser-tests/run.sh`), `cargo test --locked`, rustfmt and clippy
 in `runtime/`, the runtime builds, ruff, Prettier, shfmt, and `docker compose config` on every
 file in `compose/`. `.github/workflows/real-apps.yml` (**Real apps**) starts the same way and
-runs Jellyfin with real app containers. Its **Setup for real** jobs run `install.sh` itself on a
-runner, answered at a terminal by `lab/at_a_terminal.py`: a fresh install of this release, and
-upgrades from v1.0.0 and v1.1.0 (installed at a terminal, then upgraded without one, as from the
-dashboard). `lab/real_setup.py check` then wants every step finished, Byparr running, every
-recommended source in Prowlarr (the Cloudflare ones through Byparr) and the apps connected. Before a commit is handed in, CI's steps are run
+runs real app containers (Jellyfin, Sonarr, Seerr, Bazarr and Prowlarr). Its **Setup for real**
+jobs run `install.sh` itself on a runner, answered at a terminal by `lab/at_a_terminal.py`: a
+fresh install of this release, and upgrades from the earlier releases the workflow's `from` list
+names (v1.2.5, v1.2.8, v1.2.10 and v2.0.0-rc.13; installed at a terminal, then upgraded without
+one, as from the dashboard). `lab/real_setup.py check` then wants every step finished, Byparr running, every
+recommended source in Prowlarr (the Cloudflare ones through Byparr) and the apps connected.
+Both kinds of job then run `lab/real_setup.py monthly`: the monthly check started by its own
+unit (`nekoserver-maintenance.service`, its clock set to the night by a drop-in for that run),
+which must pass with every app set up in its snapshot and each app's restore test passed.
+Two of these jobs, from v1.2.10 and v2.0.0-rc.13, first try the upgrade with a release whose
+last step fails (`lab/dashboard_upgrade.py --fail-late`), with a settings backup cut off before
+it: `lab/real_setup.py way_back` then wants the older release back by its own setup, every saved
+login accepted, Bazarr stopped and a true message, before the upgrade is tried again.
+Its **Setup for real (photos, files and music)** job (`real-home`) is a fresh install, at a
+terminal, of a person who chose Photos (Immich), Personal files (Nextcloud) and Music
+(Navidrome, without finding and downloading) on one disk; `lab/real_home.py` says what it
+checks. `check` proves, for each of the three apps, that its containers run, that its health
+address answers as the app (Immich's ping, Nextcloud's `status.php` installed and not in
+maintenance, Navidrome's ping), and that the login setup saved for it signs in (the weekly
+update's own check, `account_setup.signs_in`; Navidrome's listening account too). `backup` makes a
+Navidrome playlist and uploads a file to Nextcloud, runs the nightly app backup by its own
+unit (`nekoserver-app-backup.service`), and restores it into new folders: the app settings
+with `app-recovery.py restore`, as the recovery menu runs it, and Nextcloud's nightly backup
+with the functions setup brings Nextcloud back with (`nextcloud_restore.py`; nothing restores
+it into a new folder for a person). The playlist must be in the restored Navidrome database
+and the file's row in the restored Nextcloud database. Then `lab/restored_nextcloud.py` makes
+Nextcloud what it is on a server rebuilt after everything was lost: its accounts are the
+earlier server's, and the administrator the settings name is not one of them. The monthly
+check must pass like that, setup run again must take the real name into its settings without
+making Nextcloud's container again, and the health check's script is tried with each kind of
+administrator and each way it can fail. The job does not prove: the bytes of a
+person's Nextcloud files or Immich's photos coming back (neither is in the nightly backup:
+the weekly USB copy and Immich's own snapshots hold them, and a runner has no USB drive), a
+restored app started and used, Nextcloud brought back in place on a new apps drive, Nextcloud's
+password files sealed for a backup key (setup at a terminal makes none, so they stay in
+`data.tar`), setup finding the Immich and Nextcloud releases itself when GitHub's limit for
+the runner's shared address is nearly used up (the lab then pins the releases setup would
+find, looked up with the job's token), an upgrade with
+these apps, or the gateways, Tailscale and Samba (not in its steps). Its **Synced computers after a
+restore (Nextcloud)** job (`real-sync`) sets up the same server and keeps a folder the same as
+Nextcloud with Nextcloud's own command-line client (`lab/synced_computer.py`). The files on that
+computer must stay when the media drive is replaced by an empty one and setup runs again, and
+when setup's Nextcloud step brings Nextcloud back from a backup older than they are. It does not
+prove what a phone does, or the desktop client's windows. Before a commit is handed in, CI's steps are run
 locally with CI's own versions (ruff 0.16.8, the pinned Rust). Everything here simulates the
 hardware. It holds the unit suites, the golden-file tests (the setup window and dashboard
 page harnesses `tests/setup_window_harness.mjs` and `tests/dashboard_harness.mjs`, the
@@ -49,8 +89,8 @@ The stages, in order:
 
 1. The upgrade from the previous release's installed checkpoint (J08).
 2. A fresh install from the clean checkpoint (J01), and a checkpoint of it.
-3. The recovery drills on installed checkpoints (J09): both data drives lost, the SSD lost,
-   the HDD lost, and the restored data opened in the apps.
+3. The recovery drills on installed checkpoints (J09): both data drives lost, the apps drive lost,
+   the media drive lost, and the restored data opened in the apps.
 4. The on-purpose interruptions (S04, F03): a backup, a restore and an upgrade cut off part
    way.
 5. A failed update rolled back (J07), the release channels (J08), and the uninstaller with a
@@ -65,6 +105,62 @@ map names the findings row of each run instead.
 **Lab (before a release, when the code it covers changed).** `lab/nas_lab.py`: the iSCSI
 interruption tests, which need a kernel with iSCSI and a VM; run by hand as root.
 
+## Sealed off from the real computer
+
+The Python tests never touch the computer they run on. They pass the same way on CI's
+runners, on a developer's laptop and on a PC that runs NekoServer itself, and they never
+change that NekoServer. A test does not start the real systemctl, docker, mount or a package
+manager, does not write under `/etc`, `/srv`, `/mnt`, `/usr` or `/var/lib`, and does not
+depend on what this computer happens to have: its drives and mounts, its graphics, its
+desktop, its Tailscale account, its systemd units, whether sudo is installed, or where
+`TMPDIR` points. Each of those is given to the code under test as a stand-in instead: a
+`mock.patch`, a temporary folder, or a small stand-in program the test writes into its
+temporary folder and puts first on `PATH`.
+
+A guard stops a test that tries anyway. Every test file imports `tests/real_computer_guard.py`
+first of all (a test in `tests/test_real_computer_guard.py` checks that each one does). For
+the whole run, the guard checks every program a test starts and every file it writes:
+
+- Starting systemctl, systemd-run, docker (and docker compose), runuser, mount, umount,
+  semanage, semodule, setsebool, apt, apt-get, dnf, pacman, zypper, sudo or doas stops the
+  test at once, with the whole command in the message. The guard also looks past `env`, `nice` and
+  `timeout`, and into `sh -c` and `bash -c` command lines. A stand-in of the same name in the
+  test's temporary folder or in this repository is let through. So is `docker compose config`,
+  which only reads and checks a compose file and never talks to Docker itself.
+- Writing, creating, removing or renaming anything under `/etc`, `/srv`, `/mnt`, `/usr` or
+  `/var/lib` stops the test at once, with the path in the message.
+- Everything else runs as usual: python3, node, git, `bash -n`, the coreutils, and reading
+  any file.
+
+The guard lists the dangerous programs rather than the harmless ones: the tests start many
+harmless programs, and a list of those would have to grow with every new test, while the
+programs that change a system are few and known. The test stops with
+`TouchedTheRealComputer`, which the code under test can't catch with `except Exception` and
+carry on. Add a program to the guard's list when NekoServer starts using a new one that
+changes the system.
+
+## Leaving alone what is not NekoServer's
+
+A job that copies, moves or deletes may reverse or replace only what it made itself; anything
+whose ownership it cannot prove stays as it was. `tests/foreign_files.py` checks that from the
+outside, the same way for every job:
+
+- `Sentinel.plant` puts the owner's files, a folder with a file in it and a link at the top of
+  each place a job works and one level down, and under names that collide with the job's own
+  (its new copy's folder, say). `assert_untouched` checks each one is still there with the same
+  bytes, mode and inode, and that no link was followed.
+- `assert_unchanged_when_said` lets a result say "Nothing was changed" or "unchanged" only when
+  the whole tree is as it was before.
+- `every_step` runs a job once per step with a failure at that step, and again with a power
+  cut there followed by the start's repair, lets the owner add files, then tries the job again.
+
+It is used today for `migrate.py`'s drive move (`tests/test_migrate_own_copy.py`), the Drives
+page's move (`tests/test_storage_jobs_owned.py`), the undo of a move and a move back
+(`tests/test_storage_undo_owned.py`) and setup's NAS check. Steps over `os.rename`, `os.unlink`
+and `os.rmdir` stop a job in the middle of a rename loop or of a folder's delete, not only
+between its own functions. A new job that deletes,
+or a change to one, gets such a test.
+
 ## The fourteen user journeys
 
 The same fourteen journeys are run for every release (J10 to J14 since 0.50.0). Each has a record in
@@ -74,42 +170,42 @@ every expected result below is seen, not when a command exits 0.
 **J01 Fresh installation with default settings.** A blank PC (the VM from its clean
 snapshot, three blank drives), the README steps, `sudo bash install.sh`, the first page as
 it comes, **Install selected apps** (in the terminal: `yes`), Enter at every question after
-it, the phone confirmed. Expected: the finishing screen says `NekoServer is ready!`
+it, the phone confirmed. Expected: the finishing screen says `Setup complete`
 and `Done: 34 of 34 steps.` (the count is the installer's plan, `wizard.finishing_screen`:
-34 on the VM with the SSD, the HDD and the USB drive in 1.0.0, and 33 of 34 while the phone
+34 on the VM with the apps drive, the media drive and the USB drive in 1.0.0, and 33 of 34 while the phone
 step waits),
-then `Installation complete. Scheduled backups and updates are enabled: the nightly backups, the weekly`, the line
-`Dashboard:          http://127.0.0.1:8787  (on this PC)` and `Dashboard PIN:      set`.
+then `Setup complete. The nightly backups, the weekly app updates and the monthly backup check`
+`are scheduled.`, the line `Dashboard:          http://127.0.0.1:8787  (on this server)` and `Dashboard PIN:      set`.
 The timers hold the template's times (`config.json` `backup_times`: 04:15, Sun 03:00,
 02:30, placed by `neko_common.job_times`): `nekoserver-music-backup.timer` 03:45 (only
 when the music backup is on), `nekoserver-app-backup.timer` 04:15,
 `nekoserver-host-backup.timer` 05:15, `nekoserver-immich-db-backup.timer` Sun 02:15,
 `nekoserver-photo-backup.timer` Sun 03:00, `nekoserver-maintenance.timer` the 1st at
 02:30, `nekoserver-updates.timer` Wed 02:30. The first checkup prints `done` under each
-backup and `Checkup: N checks passed.` with no `Needs a look` line; the reports
+backup and `Checkup: N checks passed.` with no `Needs attention:` line; the reports
 `/srv/nekoserver/reports/jobs/{applications,host,database,external}.json` say
 `"status": "pass"` and `reports/acceptance/latest.json` has every automatic check at
-`pass`. The dashboard's backup cards read `Passed`. Evidence: the terminal log, the
+`pass`. The dashboard's backup cards read `Completed`. Evidence: the terminal log, the
 finishing screen, `systemctl list-timers 'nekoserver-*'`, the report files, a dashboard
 screenshot. Cleanup: the VM goes back to the post-install snapshot.
 
-**J02 Installation with optional features disabled.** The TV, phone alerts, the outage
-monitor and Nextcloud switched off on setup's first page (the window's switches, or each
+**J02 Installation with optional features disabled.** The TV, phone alerts, outage
+warnings and Nextcloud switched off on setup's first page (the window's switches, or each
 line's number in the terminal). Expected: `"wanted": false` under each in `my-config.json`; no
 `nekoserver-notifications.timer`, `nekoserver-heartbeat.timer` or Nextcloud container;
-those steps count as done, so the finishing screen still says `NekoServer is ready!`;
+those steps count as done, so the finishing screen still says `Setup complete`;
 the first checkup runs only the backups whose timers are enabled; the dashboard has no
 Nextcloud card and its checklist asks for no Nextcloud restore test. Evidence: the
 settings file, `systemctl list-timers`, `docker ps`, the checklist. Cleanup: snapshot.
 
-**J03 Skip a step, close setup, then resume.** Skip for now (or Ctrl+D) at the phone step,
+**J03 Skip a step, close setup, then resume.** Finish this step later (or Ctrl+D) at the phone step,
 Ctrl+C at a later waiting step. Expected: `install.sh` exits 1 (waiting, not 5 = a failed
-step, `installer.py` `WAITING, STEP_FAILED`); the finishing screen says `NekoServer is
-almost ready`, `Done: 33 of 34 steps.` (J01's count less one) and lists the phone step under
-`What needs you`; the setup window shows the same title and count. A step left for later says
-`This step is left for later. Run  sudo bash install.sh  again to finish it; your answers are
-kept.` `sudo bash install.sh` again asks no confirmed question again and ends `NekoServer is
-ready!`, `Done: 34 of 34 steps.`
+step, `installer.py` `WAITING, STEP_FAILED`); the finishing screen says
+`Setup isn't finished yet`, `Done: 33 of 34 steps.` (J01's count less one) and lists the phone step under
+`Action required`; the setup window shows the same title and count. A step left for later says
+`This step is left for later. To finish it, run  sudo bash install.sh  again. Your answers stay
+saved.` `sudo bash install.sh` again asks no confirmed question again and ends `Setup complete`,
+`Done: 34 of 34 steps.`
 Evidence: both finishing screens, the state file, the window's `finished` event.
 
 **J04 Switch between browser and terminal answers.** One question answered in the window,
@@ -121,7 +217,7 @@ log, the window's events (`setup_progress`), the saved answers.
 
 **J05 Add or disable an app after installation.** Take one app out of `media.apps`, rerun
 setup, put it back, rerun. Expected: the removed app's container is stopped and its files
-kept; the media monitor and the dashboard follow the list; Prowlarr's and Seerr's links to
+kept; the app health checks and the dashboard follow the list; Prowlarr's and Seerr's links to
 it are taken away; the app comes back with its password step and appears again in the
 health report. Evidence: `docker ps`, the dashboard's app list, the credentials file's
 keys (never its values).
@@ -130,23 +226,22 @@ keys (never its values).
 (say 23:00, Mon 01:00, 03:30), then `sudo bash install.sh --module host_backup --apply`.
 Expected: setup says which jobs move before saving; the timers read music 22:30, app
 23:00, host 00:00, Immich database Mon 00:15, USB copy Mon 01:00, monthly the 1st at
-03:30, updates Wed 03:30; a rerun lists those times and Enter logs `Backup times kept as
-they were`; the partial run asks nothing and says `Backup times are changed only by a
-full setup run (sudo bash install.sh); this run keeps ...`; the witnessed restore
+03:30, updates Wed 03:30; a rerun lists those times and Enter logs `Backup times kept:
+...`; the partial run asks nothing and says `Only a full setup run
+(sudo bash install.sh) changes the backup times. This run keeps ...`; the witnessed restore
 results on the dashboard are marked outdated after a change. Evidence: `systemctl cat`
 of each timer, `backup_times` in the settings, the log lines.
 
-**J07 Update one app, fail its update, and roll it back.** A monthly (or weekly update
-night) run with one app's new image made to fail its health check, and once more with
+**J07 Update one app, fail its update, and roll it back.** An update night (or **Update
+now**) with one app's new image made to fail its health check, and once more with
 the service stopped in the middle. Expected: a snapshot with `manifest.json` under
-`backups/monthly/` exists before any image changes; the rollback puts back the images
+`backups/updates/` exists before any image changes; the rollback puts back the images
 and config files that run saved; the app answers at its old version; the report says
-`fail` with a sanitized reason and that it tries again tomorrow night (the monthly run) or
-next week (a weekly update night, or **Update now**); after the stop,
+`fail` with a sanitized reason and that it tries again next week; after the stop,
 `nekoserver-maintenance-resume.service` reads `/etc/nekoserver-backups/maintenance-resume.json`
 and finishes or rolls back; the journal is gone when it ends. A weekly update that was
-undone is shown on the dashboard as a warning, `Weekly app updates: the update was undone,
-your apps work`, with the reason in one sentence, never as `Urgent`; an app left broken
+undone is shown on the dashboard as a warning, `Weekly app updates: an update was undone,
+and the app runs as before`, with the reason in one sentence, never as `Urgent`; an app left broken
 after another app's update was undone that night makes the night a failure. The update
 stays pending, and **Update now** with nothing made to fail installs it. The 1.0 round's
 drill: pin one app (Prowlarr) to its previous build, start its **Update now**, and kill the
@@ -156,17 +251,13 @@ after, `docker image ls`, the app's version page, the dashboard's alert.
 **J08 Upgrade NekoServer from an older installation.** The previous release installed with
 test data (the VM's checkpoint of it; 0.52.3 for 1.0.0), then the new release's
 `sudo bash install.sh` (or the dashboard's upgrade) to the release under test. Expected: the
-first page reads `Review this NekoServer update` and `From <old> to <new>`; the saved
+first page reads `Review this NekoServer upgrade` and `From <old> to <new>`; the saved
 answers are kept; the older release's kept copy stays in its own folder under
 `/srv/nekoserver/installer/releases/`; the upgrade runs the profile the server was set up
 with; every installed service runs the new release; the dashboard answers with the new
 version and no alert; the settings keep each job's own time (a server from before 0.48.0
-has no `backup_times`); `/etc/nekoserver-backups/upgrade.json` is removed at the end. A
-server from before 1.0.0 moves from the `beta` channel to `stable` once, without a question,
-and setup says so: `Updates: this server is offered stable NekoServer releases only from now
-on (stable is the default since 1.0.0). To be offered betas again, press Join the beta on the
-dashboard's Updates page, NekoServer tab`; a server already on
-`stable` is left as it is. With the check made to fail: the release you had is put back and
+has no `backup_times`); `/etc/nekoserver-backups/upgrade.json` is removed at the end; the release channel in the
+settings is kept. With the check made to fail: the release you had is put back and
 checked. An upgrade from a release older than the previous one (0.47.9, say) is still
 wanted, and was not run in the 1.0 round. Evidence: the upgrade log in
 `installer/upgrades/`, `systemctl show` of the services, `maintenance.nekoserver_channel`
@@ -177,20 +268,20 @@ photos and an album in Immich, a file in Nextcloud, a short film, a changed app 
 then the nightly backup, the monthly snapshot and the weekly USB copy. Three drills, each
 from that installed checkpoint:
 
-- **Both the SSD and the HDD lost** (a new system disk, new blank SSD and HDD, a copy of
-  the old USB drive): a fresh install, then RECOVERY.md "Both the SSD and the HDD are lost"
+- **Both the apps drive and the media drive lost** (a new system drive, new blank SSD and HDD, a copy of
+  the old USB drive): a fresh install, then RECOVERY.md "Both the apps drive and the media drive are lost"
   and the recovery menu (`sudo bash install.sh --recover`): the photos, the Immich
   database copy, the password list, the app settings from the USB copy (the weekly USB
   copy carries the newest app settings since 1.0.0, sealed for the backup key and opened
   with the old server's backup password), the Nextcloud database by RECOVERY.md's steps,
   and the Nextcloud files.
-- **The SSD lost**, with Nextcloud on: setup on the new SSD finds this server's own
-  Nextcloud backup on the HDD (the newest of the nightly backup, which saves Nextcloud
+- **The apps drive lost**, with Nextcloud on: setup on the new SSD finds this server's own
+  Nextcloud backup on the media drive (the newest of the nightly backup, which saves Nextcloud
   from the first night since 1.0.0, the weekly database copy and the monthly snapshot)
   and asks whether to bring Nextcloud back from the backup of that date, yes or no. Yes brings back its
   settings, program and database and leaves the files folder as it was; no keeps the
   refusal and changes nothing.
-- **The HDD lost**, with the photos on it: setup on the new HDD, the photos restored from
+- **The media drive lost**, with the photos on it: setup on the new HDD, the photos restored from
   the USB drive through the menu and copied with the menu's own command, then setup again,
   which makes Immich's other folders so that Immich starts.
 
@@ -205,13 +296,13 @@ taken, the film in Jellyfin's library, the changed setting back; and the next ba
 Evidence: the checksum comparison, the menu's output, the apps' pages, the next backups'
 reports.
 
-**J10 Installation without the media apps, then with them.** Photos, Movies and shows
+**J10 Installation without the media apps, then with them.** Photos, Films and shows
 and Music switched off on setup's first page on a blank PC, then on at a later run, then
 off again with test data in the apps. Expected: with all three off,
 a `false` for each group under `"media_apps"` in `my-config.json`, no container, timer,
 dashboard tile, address, shortcut, login, checkup check or recovery-menu entry of
 Jellyfin, Seerr, the apps that find and download, Immich or Navidrome, and
-`NekoServer is ready!` all the same; the app and music backups show as switched off,
+`Setup complete` all the same; the app and music backups show as switched off,
 never overdue; on at a later run installs them as J01 does; off on a server that has them
 stops them and every file of theirs is byte for byte the same. With **Also find and
 download new ones** off inside a card, Jellyfin (or Navidrome) is installed alone.
@@ -224,19 +315,19 @@ root squash. Expected: setup says what the NAS offers and lists its exports; the
 squashed one is refused with the reason and what to change, with nothing mounted or
 saved; the good ones are tried out, the media folder gets its `/etc/fstab` line
 (`_netdev`, `nofail`, automount) and the apps run on it; the weekly copy mounts the
-backup folder, passes and unmounts it; with the server stopped the PC still starts, and
+backup folder, passes and unmounts it; with the server stopped the server still starts, and
 once it answers again the folder is mounted and the apps start by themselves. Evidence:
 the setup log, `/etc/fstab`, `findmnt`, `external.json`, the journals of the NAS check
 and drive return. Cleanup: snapshot, the NFS server stopped.
 
-**J12 A PC with one drive.** The VM with no drive besides the disk Linux runs from,
-Photos alone, the terminal only. Expected: the storage page recommends the system disk
+**J12 A server with one drive.** The VM with no drive besides the system drive (the drive Linux runs from),
+Photos alone, the terminal only. Expected: the storage page recommends the system drive
 for the apps and for the media and backups, and says first what that means; the two
 parts are the folders `/var/lib/nekoserver/apps` and `/var/lib/nekoserver/media`, each
 with its own `/etc/fstab` bind line, and the system's own lines are as they were; the
-room of the one disk is counted once; the offline backup is **None for now**, saved, and
+room of the one disk is counted once; the USB backup drive is **None for now**, saved, and
 no weekly USB job exists; the backups being on the same disk as the apps is said once;
-the PC restarts into a running server; the nightly backup holds an uploaded photo; the
+the server restarts into a running server; the nightly backup holds an uploaded photo; the
 uninstaller removes its own lines and folders and leaves the system's `/etc/fstab` lines
 alone. Evidence: the terminal log, `/etc/fstab` before and after, `findmnt`, the
 settings' drive records, `systemctl list-timers`. Cleanup: snapshot.
@@ -245,7 +336,7 @@ settings' drive records, `systemctl list-timers`. Cleanup: snapshot.
 box on the test network sharing folders of films and of music over NFS, mounted on the
 PC, and given at "Do you already have films, shows or music that this server should
 use?". Three ways, each with its own folder: (a) used where it is; (b) used where it is
-with **Save new ones here too?** yes, on a writable and on a read-only export; (c) copied
+with **Save new films here too?** (or music) yes, on a writable and on a read-only export; (c) copied
 into the NekoServer library. Expected: each folder is read as the apps' account before
 it is accepted, and one that account cannot read is refused with who and where to fix
 it; nothing of the person's is changed in any of the three; (a) the folder is bound
@@ -261,13 +352,13 @@ libraries in Jellyfin and Navidrome, Radarr's root folders, a file list of the s
 before and after. Cleanup: snapshot, the NFS server stopped.
 
 **J14 A group's apps installed on a drive of their own.** The VM with a spare local
-drive besides the app drive and the backups' drive; on the storage page Movies and shows
+drive besides the apps drive and the backups' drive; on the storage page Films and shows
 is installed on the spare drive. Expected: the review names that drive; each app's
 settings folder there is mounted at its usual place by a line in setup's own block of
 `/etc/fstab`; the nightly app backup holds those apps' settings; the monthly snapshot
 holds them; an update of one of them made to fail is rolled back, its settings as they
 were, on that drive; the dashboard has a card for the drive; with the drive detached the
-PC starts, Docker runs, that group's apps write nothing on the app drive, the other
+PC starts, Docker runs, that group's apps write nothing on the apps drive, the other
 groups run, and every backup job stops with the app named; setup run then says what to
 do about a lost drive; the uninstaller leaves no line of the block in `/etc/fstab` and
 unmounts the drive. Evidence: the review, `/etc/fstab`, `findmnt`, the app snapshot's
@@ -280,12 +371,12 @@ Each rule holds across many tests. The invariant is stated for NekoServer, with 
 code that enforces it and the tests that already assert it. A new test that touches a
 rule names its ID in a comment. Rust tests are in `#[cfg(test)]` blocks of the file named.
 
-**S01 Missing storage never redirects writes onto the OS disk.** Every backup job runs
+**S01 Missing storage never redirects writes onto the system drive.** Every backup job runs
 with the guard file setup writes, `/etc/nekoserver-backups/storage.json`
 (`backup_guard`, `native_runtime.py:311`). The runtime's `guard_data`
 (`runtime/src/backup.rs:2842`) refuses a job whose `data_mount` is not the mounted drive
 with the identity the guard names, and `execute_keeping` (`runtime/src/backup.rs:2726`)
-stops with `Application SSD missing` when nothing is mounted there. Tests:
+stops with `The apps drive is not connected` when nothing is mounted there. Tests:
 `the_ssd_check_refuses_the_right_drive_with_the_wrong_subvolume` (runtime/src/backup.rs:8216),
 `nothing_is_locked_or_resumed_on_the_wrong_drives` (runtime/src/backup.rs:5241),
 `guard_config_does_not_allow_root_mount` (runtime/src/startup.rs:437),
@@ -293,7 +384,7 @@ stops with `Application SSD missing` when nothing is mounted there. Tests:
 `test_a_restore_never_writes_onto_the_system_disk_when_the_hdd_is_missing` (tests/test_wizards.py:1544),
 `test_repair_never_writes_onto_another_drive_at_the_hdd_folder` (tests/test_wizards.py:1213),
 `test_nothing_is_written_while_the_ssd_is_not_mounted` (tests/test_upgrade.py:940),
-`test_the_answer_is_never_written_where_the_ssd_is_missing` (tests/test_system_updates.py:164).
+`the_answer_is_never_written_where_the_ssd_is_missing` (runtime/src/system_check.rs).
 
 **S02 Wrong UUID, subvolume or NAS identity blocks the operation.** Drives are mounted by
 UUID only (`modules/storage.py:35`), two devices with one UUID are clones and stop setup
@@ -303,7 +394,7 @@ disk is known by its WWN and refused without one (`modules/network_storage.py:65
 folder a NAS shares over NFS has no UUID and is known by its address, from which setup
 and the runtime make the same identity (`identity`, `nfs_exports.py`; `nfs_identity`,
 `runtime/src/common.rs`), so another folder mounted in its place is refused like another
-drive, and it is never the application SSD.
+drive, and it is never the apps drive.
 Tests: `a_btrfs_subvolume_is_part_of_the_drive_identity` (runtime/src/backup.rs:4905),
 `the_subvolume_is_checked_the_same_with_or_without_findmnt` (runtime/src/backup.rs:4574),
 `test_a_cloned_btrfs_drive_is_not_taken_for_a_pool` (tests/test_setup_flow.py:547),
@@ -333,7 +424,7 @@ B-0482-01). Tests:
 `test_a_failed_checkup_is_never_ready` (tests/test_wizards.py:376),
 `test_the_finishing_screen_judges_against_the_templates_steps` (tests/test_setup_flow.py:1080),
 `test_a_pool_whose_layout_cannot_be_read_counts_only_its_smallest_drive` (tests/test_setup_flow.py:444),
-`test_a_restart_check_that_cannot_answer_is_not_known_never_not_needed` (tests/test_system_updates.py:200),
+`a_restart_check_that_cannot_answer_is_not_known_never_not_needed` (runtime/src/system_check.rs),
 `a_check_that_could_not_run_since_the_last_report_makes_it_stale` (runtime/src/collect.rs:3066),
 `an_unreadable_journal_is_reported_not_taken_for_absent` (runtime/src/control.rs:2571),
 `a_refused_stop_is_never_taken_for_a_stop` (runtime/src/nas_watch.rs:480),
@@ -376,12 +467,12 @@ Tests: `a_copy_is_published_only_when_stream_disk_and_source_checksums_agree` (r
 `test_a_restore_stops_when_a_verified_file_is_missing` (tests/test_wizards.py:1450),
 `test_python_reads_the_ledger_the_runtime_writes` (tests/test_integration.py:1064).
 
-**S06 Failed updates preserve a usable recovery path.** The monthly update snapshots
+**S06 Failed updates preserve a usable recovery path.** An app update snapshots
 first and rolls back to that snapshot; a NekoServer upgrade keeps the previous release's
-copy on the SSD (`kept_release`, `upgrade.py:169`) and is refused without it
+copy on the apps drive (`kept_release`, `upgrade.py:169`) and is refused without it
 (`upgrade_held`, `upgrade.py:537`); the way back (`go_back`, `upgrade.py:613`) is checked
-before it is called done, and runtime copies it hid get their names back
-(`show_hidden`, `upgrade.py:689`). Tests:
+before it is called done, and runtime copies a 1.2 release's way back hid get their names
+back (`show_hidden`). Tests:
 `a_rollback_puts_back_only_what_its_run_saved` (runtime/src/maintenance.rs:6808),
 `a_rollback_puts_back_earlier_images_docker_no_longer_has` (runtime/src/maintenance.rs:7615),
 `rollback_with_encryption_restores_the_left_out_config_files` (runtime/src/maintenance.rs:6026),
@@ -390,13 +481,15 @@ before it is called done, and runtime copies it hid get their names back
 `test_putting_the_release_back_is_checked_before_it_is_called_done` (tests/test_upgrade.py:632),
 `test_the_old_release_guard_lets_the_way_back_run_its_setup` (tests/test_upgrade.py:403),
 `test_a_copy_hidden_by_a_cut_off_way_back_gets_its_name_back_when_the_record_is_closed` (tests/test_upgrade.py:772),
-`test_this_release_finishes_an_earlier_releases_update` (tests/test_finish_update.py:87).
+`test_this_release_finishes_an_earlier_releases_update` (tests/test_finish_update.py:87),
+`test_every_older_release_reads_the_logins_this_one_saves` (tests/test_older_releases.py: the
+published releases' own code, from their tags, asked about the files this one writes).
 
 **S07 Passwords never appear in public reports or logs.** Every reason written to
 `reports/` or shown on the dashboard goes through `sanitize` (`runtime/src/common.rs:883`),
 which removes anything that looks like a password or key; saved app definitions are
 scrubbed after an update; the password list is sealed before it is copied
-(`seal_passwords`, `modules/photo_backup.py:413`); passwords travel on stdin or in a
+(`seal_password_list`, `backup_secrets.py`); passwords travel on stdin or in a
 root-only file, never on a command line; the setup window's event log keeps questions,
 never their answers. Tests:
 `failure_reasons_keep_the_cause_but_not_secrets` (runtime/src/common.rs:1270),
@@ -468,7 +561,7 @@ never against anyone's only data.
 | F09 | The model is killed for its memory | Only the model's container is stopped; SSH and every app keep working | `an_out_of_memory_model_is_said_as_such` (runtime/src/assist.rs:1069), `test_a_hard_memory_limit_and_the_lowest_priority` (tests/test_assistant.py:379); VM gate: a model whose need is over its limit, asked once (the 0.49.0 trial froze the VM for 12 minutes before the limits came from free memory) |
 | F10 | The model is too slow | The answer is stopped with the reason; the page stays usable | `a_model_too_slow_to_start_is_stopped` (runtime/src/assist.rs:1100) |
 | F11 | The model answers garbage | It is only text: no repair runs from it | `a_garbage_answer_is_only_text` (runtime/src/assist.rs:1087), `only_an_exact_action_line_from_the_list_counts` (runtime/src/assist.rs:959) |
-| F12 | A NAS that shares the media folder (NFS) is off when the PC starts | The PC starts; the apps stay stopped, never writing to the empty folder; once the NAS answers, the folder is mounted and the apps start | `a_mounted_shared_folder_is_never_released_and_an_automount_is_no_mount` (runtime/src/drive_return.rs:547), `a_folder_the_nas_shares_is_checked_by_its_address` (runtime/src/backup.rs:4800: only the automount there is "not mounted"), `test_the_line_in_fstab_never_holds_up_the_start` (tests/test_nfs_storage.py:79), `test_a_nas_that_is_off_is_said_when_the_folder_is_opened` (tests/test_nfs_storage.py:634); on the gate machine, J11 (d) |
+| F12 | A NAS that shares the media folder (NFS) is off when the server starts | The server starts; the apps stay stopped, never writing to the empty folder; once the NAS answers, the folder is mounted and the apps start | `a_mounted_shared_folder_is_never_released_and_an_automount_is_no_mount` (runtime/src/drive_return.rs:547), `a_folder_the_nas_shares_is_checked_by_its_address` (runtime/src/backup.rs:4800: only the automount there is "not mounted"), `test_the_line_in_fstab_never_holds_up_the_start` (tests/test_nfs_storage.py:79), `test_a_nas_that_is_off_is_said_when_the_folder_is_opened` (tests/test_nfs_storage.py:634); on the gate machine, J11 (d) |
 | F13 | A setup step fails (a blocked download, Docker stopped) | The reason is shown with the fix setup knows; "Retry this step" runs that step and the steps that waited for it, nothing that is done; three tries at most; the dashboard gives the fix and the command and never runs setup | `test_every_entry_is_found_by_the_words_of_its_failure`, `test_a_retry_that_works_lets_the_run_go_on_as_if_nothing_failed`, `test_a_retry_that_fails_again_is_asked_again_up_to_three_times`, `test_a_retry_run_does_only_those_steps`, `test_a_step_is_retried_three_times_at_most_then_left_for_later`, `test_the_dashboard_never_runs_setup` (tests/test_known_fixes.py), `a_setup_step_that_failed_is_said_with_its_fix_and_the_command` (runtime/src/collect.rs), `test_a_step_that_failed_has_its_reason_its_fix_and_retry` (tests/test_setup_flow.py); on the gate machine: one step broken on purpose, fixed, and retried from the window |
 
 ## Compatibility fixtures
@@ -480,10 +573,8 @@ exists under `tests/` today:
 - `tests/fixtures/request_folder_cases.json`: the folders a request may land in (used by `tests/test_seerr_folders.py`).
 - `tests/fixtures/cardset/records/`: backup-card records, good and hostile, as the card tool reads them (used by `tests/test_neko_restore.py`).
 - `tests/golden/before-0.48.0/`: what setup writes for a settings file from before 0.48.0 (`tests/test_golden_units.py`; `tests/golden/README.md`).
-- `tests/old_release_guard_0479.py`: the old-release guard exactly as 0.47.9 shipped it, for the way-back test.
 - Older settings shapes are built inline in test code, not kept as files: settings from
   before 0.48.0 without `backup_times` (`tests/test_backup_times.py:95`, `:380`, `:458`),
-  0.46.3's upgrade record without a units list (`upgrade.py:475`, `tests/test_upgrade.py`),
   pre-0.18 settings without switches (`installer.py:251`), NAS settings in
   `tests/test_network_storage.py`, drive moves in `tests/test_migrate.py`.
 - Manifests and journals are also inline: monthly `manifest.json` and resume journals in
@@ -534,8 +625,8 @@ names are the evidence a reader can rerun; a VM or WSL run is named by its findi
 What a gate covers grows with the release. In 1.0.0 these are new, and each has its stage:
 
 - the nightly backup saves Nextcloud's database, settings and program from the first
-  night (J09, the SSD lost);
-- setup's offer to bring Nextcloud back after a new SSD (J09, the SSD lost);
+  night (J09, the apps drive lost);
+- setup's offer to bring Nextcloud back after a new SSD (J09, the apps drive lost);
 - the weekly USB copy carries the newest app settings (J09, both drives lost);
 - a weekly app update that was undone is shown as undone, not as urgent (J07);
 - the stable and beta channels, and the one-time move to stable (J08);

@@ -1,11 +1,12 @@
 """The checks a photo snapshot passes before the restore rehearsal uses it, and how the
-rehearsal lays out its copy (recovery_tools.py; mutation test T6 found them untested).
+rehearsal lays out its copy (recovery_tools.py).
 
 A snapshot is a folder: the photos (upload/), the database dump (database.sql), Immich's
 Compose settings as they were (compose-resolved.json) and its record (snapshot.json) with
 a checksum for every other file. A damaged or changed snapshot must be refused before
 anything is restored from it."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import json
 import os
@@ -348,9 +349,12 @@ class RehearsalPreviewTests(unittest.TestCase):
         for workspace, message in (
             (
                 self.ssd / 'elsewhere' / 'try-1',
-                'Use a new named directory directly inside recovery-tests on the SSD or HDD',
+                'Use a new folder directly inside recovery-tests on the apps drive or the media drive',
             ),
-            (self.ssd / 'recovery-tests', 'Use a new named directory directly inside recovery-tests on the SSD or HDD'),
+            (
+                self.ssd / 'recovery-tests',
+                'Use a new folder directly inside recovery-tests on the apps drive or the media drive',
+            ),
         ):
             with self.subTest(workspace=workspace), self.assertRaises(RuntimeError) as caught:
                 recovery_tools.restore_test(self.config, self.snapshot.path, workspace)

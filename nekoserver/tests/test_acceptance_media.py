@@ -1,6 +1,7 @@
 """Acceptance reads the media apps' configuration from the runtime's own check (media.rs,
-the one the dashboard shows), not from a check of its own (the review of 0.47.0)."""
+the one the dashboard shows), not from a check of its own, so the two cannot disagree."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -55,13 +56,13 @@ class AcceptanceMediaTests(unittest.TestCase):
         self.assertEqual([c['status'] for c in checks], ['fail'])
 
     def test_an_old_report_is_never_shown_as_this_checks_result(self):
-        """The review of 0.47.10: acceptance started the check, ignored how it ended and
-        read the report there; a check that stopped before writing left the last PASS."""
+        """Acceptance counts only a report the check it started has written: a check that
+        stops before writing must not leave the last PASS standing."""
         old = {'generated_at': '2026-11-01T03:00:00+00:00', 'services': {'sonarr': {'result': 'pass'}}}
         # The start failed (the check refused its drive) and the old PASS report is there.
         checks, _ = self.run_with(old, start=1, said='Job for nekoserver-media-health.service failed.')
         self.assertEqual([(c['id'], c['status']) for c in checks], [('media:audit', 'fail')])
-        self.assertIn('did not write a new report', checks[0]['detail'])
+        self.assertIn('wrote no new report', checks[0]['detail'])
         self.assertIn('Job for nekoserver-media-health.service failed.', checks[0]['detail'])
         # The start went well but left the old report (nothing new written): not current either.
         checks, _ = self.run_with(old)

@@ -1,8 +1,9 @@
-"""What source_import's split-out steps must keep doing (0.52.2 mutation test, T6).
+"""What source_import's smaller steps must keep doing.
 
 Each test pins one thing a person sees: the refusal of a settings file that is not JSON,
 and the progress shown while files are copied (with a file that has a second name)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import sys
@@ -29,7 +30,8 @@ class SettingsFileTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(
             said.getvalue().strip(),
-            f'Source import stopped: the settings file must be a .json file; {wrong} is not one. Nothing was copied.',
+            'Copying your media did not start. Nothing was copied. The settings file must be a .json file, and '
+            f'{wrong} is not one.',
         )
 
 

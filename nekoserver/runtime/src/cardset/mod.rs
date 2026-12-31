@@ -1,10 +1,9 @@
-//! Removable-media backup sets (0.51.0): the card copy engine.
+//! Removable-media backup sets: the card copy engine.
 //!
-//! The on-card format and the commit protocol are those of
-//! `plans/0.51.0-archive-format-v1.md` ("archive format 1"); the step names D1 to D8 in
-//! the comments are that document's. The card job, the Backup cards page and the status
-//! the dashboard shows (`crate::cards`, 0.52.0) call it; the few parts nothing calls yet
-//! say so where they are.
+//! Cards are written in "archive format 1". A file is committed in steps D1 to D8, which
+//! `commit::Point` lists. The card job, the Backup cards page and the dashboard status
+//! (`crate::cards`) call this engine; the few parts nothing calls outside tests say so
+//! where they are.
 //!
 //! Parts:
 //! - `error`: the engine's own error, with a kind the job can act on.
@@ -19,7 +18,7 @@
 //! - `commit`: one file through D1 to D8.
 //! - `reconcile`: the recovery of every gap between two durable steps.
 //! - `run`: a run over the pending files on one card.
-//! - `store`: the catalogue in SQLite (decision Q2).
+//! - `store`: the catalogue in SQLite.
 //! - `inventory`: the set inventory snapshot written onto each card at a checkpoint.
 //! - `rebuild`: the catalogue rebuilt from the cards and their inventories.
 //! - `lock`: one writer per backup set.

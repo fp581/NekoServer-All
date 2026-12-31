@@ -1,7 +1,8 @@
 """install_state.read_object reads only a .json file, by its real path: a settings file
 named on the command line (--config) can never make it read another kind of file, or
-read through a link (SonarCloud on PR 84: path traversal)."""
+read through a link (path traversal)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys
@@ -36,6 +37,24 @@ class ReadObjectTests(unittest.TestCase):
         self.assertEqual(install_state.read_object(self.folder / 'missing.json'), {})
         (self.folder / 'list.json').write_text('[1, 2]')
         self.assertEqual(install_state.read_object(self.folder / 'list.json'), {})
+
+
+class PlannedStepsTests(unittest.TestCase):
+    def test_a_step_a_newer_release_added_and_never_run_is_not_a_step_left(self):
+        # A 1.2.9 server updated by hand: family_nest is new in the template and has no
+        # record. It belongs to the update, so the server counts as installed, not cut off.
+        with tempfile.TemporaryDirectory() as folder:
+            template = {'profiles': {'full': ['system', 'media', 'family_nest']}}
+            (Path(folder) / install_state.SETTINGS_TEMPLATE).write_text(json.dumps(template))
+            config = {
+                'profiles': {'full': ['system', 'media']},
+                'profile_steps_known': {'full': ['system', 'media']},
+            }
+            states = {'system': 'success', 'media': 'success'}
+            self.assertEqual(install_state.planned_steps(config, states, folder), ['system', 'media'])
+            # Once it has run (and stopped), it is one of the steps.
+            states['family_nest'] = 'failed'
+            self.assertEqual(install_state.planned_steps(config, states, folder), ['system', 'media', 'family_nest'])
 
 
 if __name__ == '__main__':

@@ -3,6 +3,7 @@ refused login says why (wrong password, or this PC blocked for a while), and an 
 setup does not understand is said plainly, never as a Python error that stops setup.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import threading
@@ -66,7 +67,10 @@ class QbittorrentAnswers(unittest.TestCase):
         ):
             answers = {'/app/preferences': (200, json.dumps({'save_path': '/data/downloads'}), None)}
             answers[path] = (200, body, None)
-            with self.subTest(path=path, body=body), self.assertRaisesRegex(RuntimeError, 'does not understand'):
+            with (
+                self.subTest(path=path, body=body),
+                self.assertRaisesRegex(RuntimeError, 'gave an answer setup cannot read'),
+            ):
                 self.configure(answers)
 
 

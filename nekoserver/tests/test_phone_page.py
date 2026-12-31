@@ -1,4 +1,4 @@
-"""0.50.0, the wizard (P08): the phone page shows what setup checked itself (this server
+"""The wizard's phone page shows what setup checked itself (this server
 signed in, the private HTTPS addresses, a phone in the account, each app) above the steps.
 A row is passed, not yet, or not known, and not known is never shown as passed. A phone
 seen in the account ticks the "Tailscale on the phone" step without anyone's word; that
@@ -6,6 +6,7 @@ an app opened with Wi-Fi off stays the person's own observation.
 
 The checks themselves are phone_status's (tests/test_phone_status.py)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path
@@ -85,7 +86,7 @@ class PhonePageTests(unittest.TestCase):
         ]
         _, (_, _, more), logs, _ = self.steps(seen)
         self.assertEqual(list(more['done']), ['tailscale'])
-        self.assertTrue(any('seen by setup, not asked' in line for line in logs))
+        self.assertTrue(any('so it does not ask about that step' in line for line in logs))
         # What that row does and does not show is under it.
         self.assertIn('        It does not show that the phone opened an app.', more['intro'])
 
@@ -99,7 +100,7 @@ class PhonePageTests(unittest.TestCase):
         kept.assert_not_called()
         # The step says setup cannot see it, and makes no promise about "anywhere".
         source = (ROOT / 'modules/gateway_tailnet.py').read_text()
-        self.assertIn('Setup cannot see this for you: only you can say that it worked.', source)
+        self.assertIn('Setup cannot check this for you. Only you can say that it worked.', source)
         self.assertNotIn('your apps work anywhere', source)
 
     def test_a_check_that_cannot_run_never_fails_the_step(self):
@@ -107,7 +108,7 @@ class PhonePageTests(unittest.TestCase):
         ctx = SimpleNamespace(config={}, log=logs.append)
         with mock.patch.object(phone_status, 'check', side_effect=OSError('no reports folder')):
             self.assertEqual(gateway_tailnet.phone_rows(ctx), [])
-        self.assertTrue(any('could not check the connection itself just now' in line for line in logs))
+        self.assertTrue(any('could not check the connection now' in line for line in logs))
         self.assertFalse(any('Error' in line for line in logs), logs)
         self.assertEqual(gateway_tailnet.status_lines([]), [])
 

@@ -1,41 +1,43 @@
 """Independent home-network HTTPS access to selected applications."""
 
+from translatable import filled, technical
 import subprocess
 from pathlib import Path
 
 import gateway_tools
+import known_fixes
 from neko_common import SYSTEMD_UNITS, VERSION, check_units, safe_path, write_units
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Install LAN HTTPS gateway for selected apps; no Tailscale needed'
+DESCRIPTION = 'Give the apps secure addresses on your home network'
 
 
-# The job that follows this server to a new address on the home network (home_address.py).
+# The job that follows this server to a new address on the home network: the runtime's
+# home-address look (runtime/src/home_address.rs), which has home_address.py run setup
+# again when the address really changed.
 MOVE = 'nekoserver-home-address'
 MOVE_UNITS = (MOVE + '.service', MOVE + '.timer')
+# The runtime the home gateway's own start check runs (gateway_tools.apply_lan deploys it).
+GATEWAY_CODE = Path('/usr/local/lib/nekoserver-gateway')
 
 
-def move_units(data, settings=None):
-    """{name: text} of the job and its timer. `settings`: the file setup was run from, named as
-    the dashboard's jobs name it (the job itself runs setup from the settings kept with the release)."""
-    from modules.dashboard import CONFIG_FLAG, unit_word
+def move_units(data):
+    """{name: text} of the job and its timer. It reads the settings kept with the release,
+    and home_address.py beside them runs setup again from them."""
+    import native_runtime
 
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
-    settings = settings if isinstance(settings, (str, Path)) else None
-    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
-    configs = f'--config {bundle}/config.json' + (
-        CONFIG_FLAG + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
-    )
+    runtime = GATEWAY_CODE / ('v' + VERSION) / native_runtime.NAME
     said = '[Unit]\nDescription=NekoServer follows this server to a new address on the home network\n'
     return {
         MOVE_UNITS[0]: said
         + f'RequiresMountsFor={data}\nAfter=network-online.target docker.service\n'
         # Setup run again takes minutes, longer when an app's new version is downloaded.
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=6h\n'
-        + f'ExecStart=/usr/bin/python3 -Es {bundle}/home_address.py run {configs}\n',
+        + f'ExecStart={runtime} home-address --config {bundle}/config.json\n',
         # Two minutes after the start, then every five: a router that is still starting has
         # given no address yet (nothing is done then), and a new address is followed only
-        # once it is still there a minute later (home_address.py).
+        # once it is still there a minute later.
         MOVE_UNITS[1]: said
         + f'[Timer]\nOnBootSec=2min\nOnUnitInactiveSec=5min\nUnit={MOVE_UNITS[0]}\n'
         + '[Install]\nWantedBy=timers.target\n',
@@ -43,10 +45,10 @@ def move_units(data, settings=None):
 
 
 def follow_moves(ctx, run=subprocess.run):
-    """The job switched on (1.1.0): a home-network address that changes is followed without
+    """The job switched on: a home-network address that changes is followed without
     anyone running setup."""
     data = safe_path(ctx.config['data_mount'])
-    units = move_units(data, getattr(ctx, 'original_config_path', None))
+    units = move_units(data)
     check_units(units, 'home address')
     write_units(units)
     for command in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', MOVE_UNITS[1]]):
@@ -71,13 +73,13 @@ def forget_moves(run=subprocess.run):
 
 def run(ctx):
     if gateway_tools.no_apps(ctx.config):
-        ctx.log('Home addresses: ' + gateway_tools.NO_APP_SAID)
+        ctx.log(gateway_tools.NO_APP_SAID)
         if ctx.apply:
             forget_moves()
         return None
     gateway_tools.selected(ctx.config)
     if not ctx.apply:
-        ctx.log('LAN gateway: private HTTPS after LAN selection and secured app-account confirmation')
+        ctx.log('This run only looked: the home addresses were not changed.')
         return
     if not gateway_tools.configure(ctx, 'lan'):
         return {
@@ -86,7 +88,9 @@ def run(ctx):
         }
     gateway_tools.choose_lan_ports(ctx)
     result = gateway_tools.apply_lan(ctx.config)
-    ctx.log('LAN gateway: ' + result['portal'])
+    ctx.log(
+        filled('The home addresses are on. The page that lists them: {address}', address=technical(result['portal']))
+    )
     for note in result.pop('notes', []):
         ctx.log(note)
     follow_moves(ctx)
@@ -94,9 +98,13 @@ def run(ctx):
     # restart moves them (NekoServer follows by itself within about ten minutes, but
     # every bookmark and phone app then has the old address; the Tailscale ones are not affected).
     ctx.log(
-        'Tip: in your router, reserve '
-        + ctx.config['gateway']['lan_ip']
-        + ' for this server ("DHCP reservation" or "static lease") so the home addresses stay the same after a '
-        'restart. If the address does change, NekoServer moves the home addresses to the new one by itself.'
+        filled(
+            'Tip: in your router, reserve {address} for this server ("DHCP reservation" or "static lease") so the home '
+            'addresses stay the same after a restart. If the address does change, NekoServer moves the home addresses '
+            'to the new one by itself.',
+            address=technical(ctx.config['gateway']['lan_ip']),
+        )
     )
+    if 'left_out' in result:
+        raise known_fixes.failure_of(result['left_out'])
     return result

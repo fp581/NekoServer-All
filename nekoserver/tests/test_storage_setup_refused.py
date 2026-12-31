@@ -1,9 +1,9 @@
-"""T1-9 and T1-10 (1.0.1 VM drill 4): a move whose setup run refused the new place.
+"""A move whose setup run refuses the new place.
 
-The photos were moved to an Extra drive and the settings switched, then setup refused:
-Immich's .env still named the old folder ("Existing Immich paths differ"). The job ended
-half: the settings and the copy on the new drive, Immich on the old folder, and a journal
-that neither the start of the computer nor a new job could clear. Now:
+When photos are moved to an Extra drive and the settings switched, setup must not refuse
+because Immich's .env still names the old folder ("in other folders than my-config.json names"): that
+would leave the job half done (the settings and the copy on the new drive, Immich on the
+old folder) with a journal nothing clears. So:
 
 - setup run again for a move takes the place the move left for the one the settings
   name now, in every app's own record of its folders (Immich's .env, Nextcloud's
@@ -14,9 +14,10 @@ that neither the start of the computer nor a new job could clear. Now:
   apps wrote in the new place is copied back, the settings name the old place again, the
   new copy goes, setup runs again for the old place, and the job ends "failed" with the
   reason and no journal; a power cut in the middle goes on with it at the next start;
-- the dashboard keeps its port: its socket stays up through the move (stopping it
-  stopped the page with it), and a port only closed connections are waiting on is free."""
+- the dashboard keeps its port: its socket stays up through the move (stopping it would
+  stop the page with it), and a port only closed connections are waiting on is free."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import re
@@ -34,7 +35,10 @@ import storage_jobs  # noqa: E402
 from modules import dashboard, nextcloud, photos, storage  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
 
-REFUSED = 'FAILED photos: Existing Immich paths differ'
+REFUSED = 'FAILED photos: in other folders than my-config.json names'
+# How a setup step ends the reason it refuses with (modules/storage.py and others): its own
+# promise, which a Drives job quoting it may not make for the job (Said.quoted).
+STEP_PROMISE = ' Nothing was changed.'
 # The real one: the jobs' fixture replaces it with a fake for every test.
 REAL_SETUP_AGAIN = storage_jobs.setup_again
 
@@ -65,7 +69,9 @@ class Refusing:
             log = setup_log(*(f'FAILED {step}: no' for step in re.findall(r'FAILED ([a-z_]+)', error or '')))
         (job.state / f'setup-{job.id}.log').write_text(log)
         if error:
-            raise RuntimeError(error)
+            # Every refusal ends as a step's does, with the step's own promise: the jobs' harness
+            # (Jobs.promise_checked) holds each result's words to its own promise's code.
+            raise RuntimeError(error + STEP_PROMISE)
 
 
 class UnswitchTests(Jobs):
@@ -79,17 +85,30 @@ class UnswitchTests(Jobs):
             self.assertEqual(self.run_job('move', kind='photos', to='d3'), 1)
         self.assertEqual((self.root / 'ssd/photos/immich-library/a/x.jpg').read_text(), 'one')
         self.assertEqual((self.root / 'ssd/photos/immich-library/late.jpg').read_text(), 'taken meanwhile')
-        self.assertEqual([p for p in (self.root / 'drives/d3').rglob('*') if not p.is_dir()], [])
+        # Only the new copy the undo kept (the apps used it after the switch), listed with Delete.
+        d3 = self.root / 'drives/d3'
+        tops = {p.relative_to(d3).parts[0] for p in d3.rglob('*') if not p.is_dir()}
+        self.assertTrue(all(top.startswith('nekoserver-new-') for top in tops), tops)
         self.assertEqual([s['locations'] for s in self.setups], [{'photos': 'd3'}, {}])
         for index in (0, 1):
             self.assertEqual(self.saved(index)['locations'], {})
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('stay on Apps drive', result['message'])
+        self.assertIn('stays on Apps drive', result['message'])
         self.assertIn(REFUSED, result['message'])
-        self.assertIn('Nothing was changed', result['message'])
+        self.assertIn("was copied back to Apps drive", result["message"])
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.started[-1], ['nekoserver-immich.service'])
+
+    def test_an_undo_that_fails_starts_the_apps_again_and_keeps_its_journal(self):
+        self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
+        with (
+            self.refusing(REFUSED),
+            mock.patch.object(storage_jobs, 'unswitch_files', side_effect=OSError('Input/output error')),
+        ):
+            self.assertEqual(self.run_job('move', kind='photos', to='d3'), 1)
+        self.assertEqual(self.started[-1], ['nekoserver-immich.service'])
+        self.assertEqual(saved_journal(self.root)['phase'], 'unswitch')
 
     def test_a_second_refusal_still_leaves_the_old_state_and_no_journal(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
@@ -105,7 +124,8 @@ class UnswitchTests(Jobs):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         with self.refusing(REFUSED, None):
             self.run_job('move', kind='photos', to='media')
-        self.assertEqual(self.run_job('move', kind='photos', to='media'), 0)
+        # A new request has a new id (the page makes one), beside the copy the undo kept.
+        self.assertEqual(self.run_job('move', kind='photos', to='media', id='e' * 16), 0)
         self.assertEqual(self.saved()['locations'], {'photos': 'media'})
 
     def test_backups_retired_before_setup_come_back_when_it_refuses(self):
@@ -118,7 +138,10 @@ class UnswitchTests(Jobs):
         self.assertEqual((self.root / 'media/backups/host.tar').read_text(), 'h')
         self.assertEqual((self.root / 'media/photos/archive/2020.zip').read_text(), 'z')
         self.assertFalse((self.root / f'media/nekoserver-old-backups-{ID}').exists())
-        self.assertEqual([p for p in (self.root / 'drives/d3').rglob('*') if not p.is_dir()], [])
+        # Only the new copy the undo kept (the apps used it after the switch), listed with Delete.
+        d3 = self.root / 'drives/d3'
+        tops = {p.relative_to(d3).parts[0] for p in d3.rglob('*') if not p.is_dir()}
+        self.assertTrue(all(top.startswith('nekoserver-new-') for top in tops), tops)
         self.assertEqual(unbind.call_args[0][0]['locations'], {'backups': 'd3'})
         self.assertEqual(self.saved()['locations'], {})
 
@@ -127,6 +150,7 @@ class UnswitchTests(Jobs):
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'now'})
         old = self.root / 'ssd/nekoserver-old-photos-fedcba9876543210/photos/immich-library'
         self.files(old, **{'x.jpg': 'before'})
+        self.prove_old_copy('ssd', 'photos', 'fedcba9876543210')
         with self.refusing(REFUSED, None):
             self.assertEqual(self.run_job('back', kind='photos', copy='fedcba9876543210'), 1)
         self.assertEqual((self.root / 'media/photos/immich-library/x.jpg').read_text(), 'now')
@@ -177,14 +201,14 @@ class UnswitchTests(Jobs):
             'FAILED gateway_lan: no',
         )
         with self.refusing((self.GATEWAY, log)):
-            self.assertEqual(self.run_job('move', kind='photos', to='d3'), 0)
+            self.assertEqual(self.run_job('move', kind='photos', to='d3'), 1)
         self.assertEqual((self.root / 'drives/d3/photos/immich-library/x.jpg').read_text(), 'one')
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
         self.assertEqual(self.saved()['locations'], {'photos': 'd3'})
         result = last_result(self.root)
-        self.assertEqual(result['state'], 'done')
+        self.assertEqual(result['state'], 'problem')
         self.assertIn('gateway_lan: no address', result['message'])
-        self.assertIn('Run setup again', result['advice'])
+        self.assertIn('run setup again', result['advice'])
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.started, [['nekoserver-immich.service']])
 
@@ -231,7 +255,7 @@ class UnswitchTests(Jobs):
             (self.root / f'state/setup-{ID}.log').write_text(setup_log(*lines, finished=finished))
             return storage_jobs.refused_place(job, kind)
 
-        self.assertTrue(refused('photos', 'PASS storage', 'FAILED photos: Existing Immich paths differ'))
+        self.assertTrue(refused('photos', 'PASS storage', 'FAILED photos: in other folders than my-config.json names'))
         self.assertTrue(refused('movies', 'FAILED gateway_lan: x', 'FAILED media: y'))
         self.assertTrue(refused('cloud', 'FAILED storage: the drive is not mounted'))
         self.assertTrue(refused('music', 'PASS storage', 'PASS media', finished=False))
@@ -256,6 +280,19 @@ class UnswitchTests(Jobs):
         self.assertFalse(refused('photos', 'FAILED photos: x', 'PASS storage', 'PASS photos', 'FAILED gateway_lan: x'))
         (self.root / f'state/setup-{ID}.log').unlink()
         self.assertTrue(storage_jobs.refused_place(job, 'photos'))
+
+
+class LogMarkerTests(unittest.TestCase):
+    """The installer's log markers refused_place reads are a format, never words: an older
+    release's log is read with them (their bytes are pinned in test_installer_log_format.py)."""
+
+    def test_each_step_line_is_read_by_its_marker(self):
+        lines = setup_log('START storage', 'PASS storage', 'NEEDS SETUP photo_backup: plug in the drive', REFUSED)
+        found = [m.groups() for m in map(storage_jobs.STEP_LINE.search, lines.splitlines()) if m]
+        self.assertEqual(
+            found,
+            [('START', 'storage'), ('PASS', 'storage'), ('NEEDS SETUP', 'photo_backup'), ('FAILED', 'photos')],
+        )
 
 
 class MovedHereTests(unittest.TestCase):
@@ -329,20 +366,20 @@ class MovedHereTests(unittest.TestCase):
                 self.assertIn(f'UPLOAD_LOCATION={self.drive(to)}/photos/immich-library', content.splitlines())
                 self.assertIn('IMMICH_VERSION=v2.1.0', content.splitlines())
                 self.assertEqual(env.stat().st_mode & 0o777, 0o600)
-                self.assertIn('moved from the Drives page', said[0])
+                self.assertIn('moved there on the Drives page', said[0])
 
     def test_immich_still_refuses_settings_changed_by_hand(self):
         env, db = self.env(self.drive('ssd') / 'photos/immich-library')
         self.config['locations']['photos'] = 'd3'
-        with self.assertRaisesRegex(RuntimeError, 'Existing Immich paths differ'):
+        with self.assertRaisesRegex(RuntimeError, 'in other folders than my-config.json names'):
             self.immich_check(env, db, [])
         # A move of another kind, or one from another folder than the .env names: refused too.
         self.moving('music', 'ssd', 'd3')
-        with self.assertRaisesRegex(RuntimeError, 'Existing Immich paths differ'):
+        with self.assertRaisesRegex(RuntimeError, 'in other folders than my-config.json names'):
             self.immich_check(env, db, [])
         env, db = self.env(self.root / 'elsewhere/immich-library')
         self.moving('photos', 'ssd', 'd3')
-        with self.assertRaisesRegex(RuntimeError, 'Existing Immich paths differ'):
+        with self.assertRaisesRegex(RuntimeError, 'in other folders than my-config.json names'):
             self.immich_check(env, db, [])
 
     # ---- Nextcloud: its recorded settings name the drive ---------------------------------------
@@ -371,7 +408,7 @@ class MovedHereTests(unittest.TestCase):
         written, said = self.nextcloud_check('media')
         self.assertEqual(written['settings']['media_mount'], str(self.drive('d3')))
         self.assertEqual(written['model'], nextcloud.model(self.config, 'nextcloud:31.0.0-apache'))
-        self.assertTrue(any('moved from the Drives page' in line for line in said))
+        self.assertTrue(any('moved there on the Drives page' in line for line in said))
 
     def test_nextcloud_still_refuses_settings_changed_by_hand(self):
         self.config['locations']['cloud'] = 'd3'
@@ -417,7 +454,7 @@ class MovedHereTests(unittest.TestCase):
 
 class ImmichComposeCheckTests(MovedHereTests):
     def test_the_runtime_is_told_the_extra_drives_the_settings_place_files_on(self):
-        # T1-11: the films moved to an Extra drive; setup's photos step checks Immich's
+        # The films moved to an Extra drive; setup's photos step checks Immich's
         # Compose file with the runtime, which allows a folder only on a drive it is told of.
         self.config['locations'] = {'movies': 'd3'}
         self.config['storage']['d3']['fstype'] = 'ext4'
@@ -455,8 +492,8 @@ class DashboardPortTests(unittest.TestCase):
 
 
 class FolderModeTests(Jobs):
-    """The storage unit's UMask=0077 (T4's real move on Tumbleweed: films moved to an Extra
-    drive, Sonarr's and Radarr's root folders inaccessible behind a 0700 library/)."""
+    """The storage unit runs with UMask=0077: new parent folders on an Extra drive take the
+    old ones' mode, or Sonarr's and Radarr's root folders would sit behind a 0700 library/."""
 
     def test_the_new_parent_folders_take_the_old_ones_mode_not_the_units_umask(self):
         self.files(self.root / 'media/library/movies', **{'film.mkv': 'x'})
@@ -513,7 +550,7 @@ class FolderModeTests(Jobs):
 
         status = self.root / 'login.defs'
         job = SimpleNamespace(
-            state=self.root / 'state', id=ID, config=self.config, settings_files=self.settings, out=print
+            state=self.root / 'state', id=ID, config=self.config, settings_files=self.settings, out=print, action='move'
         )
         for said, wanted in (
             ('UMASK\t\t022\n', 0o022),

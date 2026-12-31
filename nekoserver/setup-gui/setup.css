@@ -41,9 +41,18 @@ p {
   margin: 0 0 8px;
   color: var(--muted);
 }
+/* Commands, paths and addresses read left to right, also inside a sentence or a page that
+   reads right to left. */
 code {
   font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace;
   font-size: 12px;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+/* What a person types reads in its own direction (as dir="auto" would), whatever the page's. */
+input,
+textarea {
+  unicode-bidi: plaintext;
 }
 .muted {
   color: var(--muted);
@@ -93,13 +102,13 @@ button:disabled {
   font-weight: 400;
 }
 .brand .eyebrow {
-  margin-left: 8px;
+  margin-inline-start: 8px;
 }
 .progress {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-left: auto;
+  margin-inline-start: auto;
   min-width: 360px;
 }
 .track {
@@ -123,17 +132,17 @@ button:disabled {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   min-width: 9.5em;
-  text-align: right;
+  text-align: end;
 }
 .bar-end {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-left: 12px;
+  margin-inline-start: 12px;
   flex-shrink: 0;
 }
 .progress[hidden] + .bar-end {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 /* The badge's words change with the phase ("Working…", "Waiting for you"): it has the
    width of the longest, so the progress bar beside it never slides. */
@@ -214,7 +223,7 @@ button:disabled {
   }
 }
 
-/* "Setup is working" or "Setup needs an answer": both in one cell, the one not shown
+/* What happens next while setup works, or that a question waits: both in one cell, the one not shown
    kept invisible, so the strip is always as tall as the taller and the page under it
    never jumps. */
 .notices {
@@ -239,21 +248,16 @@ button:disabled {
 .notice strong {
   color: var(--amber);
 }
-/* One line each, so the strip's height never depends on the words (a long program name
-   is cut short here; the notice's title has it whole). */
-.notice > span:last-child {
+/* The words wrap on a narrow screen (a phone, a longer translation): both notices share
+   one cell of the strip (.notices), so it is as tall as the longer one and does not jump
+   when the other is shown. */
+.notice > :last-child {
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .notice.calm {
   background: var(--surface);
   border-color: var(--line);
-}
-.notice.calm strong {
-  color: var(--text);
-  font-weight: 600;
 }
 .pulse,
 .dot {
@@ -304,7 +308,8 @@ main > section {
   overflow: auto;
   scrollbar-gutter: stable;
   align-content: start;
-  padding: 2px 4px 2px 2px; /* room for a card's focus ring */
+  padding-block: 2px; /* room for a card's focus ring */
+  padding-inline: 2px 4px;
 }
 /* A card: its title across the top, what it is under it, and at the bottom what it
    installs beside its switch. A card stretched to its row's height keeps its text under
@@ -363,7 +368,7 @@ main > section {
   height: 18px;
   color: var(--muted);
   width: 6.5em;
-  text-align: right;
+  text-align: end;
   white-space: nowrap;
 }
 /* A switch that needs its card on first (finding and downloading), or a card that needs
@@ -455,7 +460,7 @@ main > section {
 }
 .review-part ul {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   font-size: 13px;
   line-height: 1.5;
 }
@@ -466,7 +471,7 @@ main > section {
   background: none;
   border: 0;
   padding: 2px 4px;
-  margin-left: -4px;
+  margin-inline-start: -4px;
   border-radius: 6px;
   font-size: 12px;
   color: var(--muted);
@@ -684,6 +689,21 @@ main > section {
   color: var(--muted);
   font-size: 12px;
 }
+/* A step's status after its title, on the same line while it fits, wrapping after it on a
+   narrow screen. */
+.steps .step-status {
+  margin-inline-start: 0.6em;
+  color: var(--muted);
+}
+.steps .step-status:empty {
+  display: none;
+}
+.steps .needs_setup .step-status {
+  color: var(--amber);
+}
+.steps .failed .step-status {
+  color: var(--red);
+}
 /* a question, answered here or in the terminal */
 .ask {
   display: flex;
@@ -766,7 +786,7 @@ main > section {
   display: flex;
   gap: 10px;
   align-items: baseline;
-  text-align: left;
+  text-align: start;
   padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -803,7 +823,7 @@ main > section {
 }
 .retry-fix ol {
   margin: 4px 0 0;
-  padding-left: 1.4em;
+  padding-inline-start: 1.4em;
 }
 .retry-fix li {
   margin: 2px 0;
@@ -815,20 +835,20 @@ main > section {
   gap: 8px;
 }
 .ask-choices button {
-  text-align: left;
+  text-align: start;
 }
 /* a part of several steps: a card each, its sliding yes at the bottom right */
 .part-step {
   justify-items: stretch;
   /* one column, as wide as the card: the switch below names a grid area of the settings
-     rows (.choice), which made a second column here and put a step's title beside its
-     lines, squeezed to the right (1.0.1) */
+     rows (.choice), which would otherwise add a second column and squeeze a step's lines
+     to the right of its title */
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .part-step ul {
   margin: 0;
-  padding-left: 1.3em;
+  padding-inline-start: 1.3em;
   font-size: 13.5px;
 }
 .part-step li {
@@ -844,8 +864,8 @@ main > section {
 }
 /* the finishing page: a card for each app, with how it stands and its buttons. Each grid
    keeps to the window's width (minmax(0, 1fr)): an automatic column grows to the widest
-   line in it, and in a narrow window the states, the address and the test's buttons were
-   cut off at the right edge. */
+   line in it, and in a narrow window the states, the address and the test's buttons would
+   be cut off at the right edge. */
 .finish-page,
 .finish-page .retry,
 .finish-test {
@@ -854,6 +874,10 @@ main > section {
 .finish-page {
   display: grid;
   gap: 10px;
+}
+/* Each thing left stands apart from the next: its name, what to do and its button are one. */
+.finish-page .retry li + li {
+  margin-top: 10px;
 }
 .finish-test .row-inputs {
   flex-wrap: wrap;
@@ -902,12 +926,21 @@ main > section {
 .finish-address.failed b {
   color: var(--red);
 }
+.finish-page ul {
+  margin: 0;
+  padding: 0;
+}
 .finish-signin,
 .finish-later,
 .finish-page li {
   display: grid;
   gap: 4px;
   min-width: 0;
+}
+/* A command with a release's folder in it has no place to break (`…/releases/v2.0.0/…`): it
+   wraps inside its card instead of running past the right edge of a narrow window. */
+.finish-page small {
+  overflow-wrap: anywhere;
 }
 a.button {
   display: inline-block;
@@ -916,7 +949,7 @@ a.button {
 /* the numbered steps of a step that sends you to a page in your browser */
 .handoff-steps {
   margin: 0;
-  padding-left: 1.4em;
+  padding-inline-start: 1.4em;
   display: grid;
   gap: 4px;
   font-size: 13.5px;
@@ -1037,7 +1070,7 @@ a.button {
 }
 .pick-top small {
   min-width: 6.5em;
-  text-align: right;
+  text-align: end;
 }
 .pick {
   display: grid;
@@ -1279,21 +1312,21 @@ a.button {
     padding: 10px 0 16px;
     background: var(--bg);
   }
-  /* The header's logo, name, progress bar and badge on one line overflowed a narrow
-     window: the progress bar takes the second line, the badge and the switch stay at
+  /* The header's logo, name, progress bar and badge do not fit on one line in a
+     narrow window: the progress bar takes the second line, the badge and the switch stay at
      the end of the first. */
   .bar {
     flex-wrap: wrap;
   }
   .bar-end {
-    margin-left: auto;
+    margin-inline-start: auto;
     order: 2;
   }
   .progress {
     min-width: 0;
     flex-basis: 100%;
     order: 3;
-    margin-left: 0;
+    margin-inline-start: 0;
   }
 }
 
@@ -1383,7 +1416,8 @@ a.button {
 }
 .group-steps {
   margin: 0;
-  padding: 0 0 0 18px;
+  padding-block: 0;
+  padding-inline: 18px 0;
   list-style: none;
   border-top: 1px solid var(--line);
 }
@@ -1452,13 +1486,13 @@ a.button {
   visibility: hidden;
 }
 
-/* What setup said back to the last answer, in the window too (1.1.0 review: "D:/Movies is
-   not a folder on this PC" was in the terminal alone, and the box was simply emptied). */
+/* What setup said back to the last answer (why it was refused, say), shown in the window
+   too, not only in the terminal. */
 .setup-reply {
   display: block;
   margin: 0;
   padding: 8px 12px;
-  border-left: 3px solid var(--amber, var(--purple));
+  border-inline-start: 3px solid var(--amber, var(--purple));
   border-radius: 6px;
   background: var(--raised);
   font-size: 14px;
@@ -1481,7 +1515,7 @@ a.button {
   grid-column: 1 / -1;
 }
 
-/* What the terminal said, shown in the window as words, not as a terminal (1.1.0). */
+/* What the terminal said, shown in the window as words, not as a terminal. */
 .context,
 pre.finish {
   font-family: inherit;

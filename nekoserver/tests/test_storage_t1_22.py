@@ -1,12 +1,12 @@
-"""T1-22 (1.0.1): a Drives job and the nightly backups overlapped. An erase ran its setup
-re-run while the 04:15 app backup ran: setup's account_credentials, accounts and
-gateway_tailnet steps were refused ("A NekoServer backup ... is running right now"), the
-backup failed, and the restart that finished the job said "The power went off" with no
-power cut. A job is refused up front while a backup, a restore or the USB copy runs; the
+"""A Drives job and the nightly backups must not overlap: setup's steps inside a job would
+be refused ("A NekoServer backup ... is running right now"), the backup would fail, and the
+job would claim "The power went off" with no power cut. So a job is refused up front while
+a backup, a restore or the USB copy runs; the
 nightly jobs give way to a running job (the runtime's common::nightly_lock_wait); setup
 inside a job waits for the backups' lock instead of being refused; and a job that stopped
 for a reason the journal recorded says that reason, never a power cut."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import fcntl
 import json
 import os
@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import recovery_tools  # noqa: E402
 import storage_jobs  # noqa: E402
+from neko_common import LOCK_WAIT  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
 
 REAL_SETUP_AGAIN = storage_jobs.setup_again  # the Jobs base fakes it
@@ -63,7 +64,7 @@ class UpFrontTests(Jobs):
         self.assertEqual(code, 1)
         said = last_result(self.root)['message']
         self.assertIn('is running right now', said)
-        self.assertIn('Try again when it has finished', said)
+        self.assertIn('Try again when it is done', said)
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.setups, [])
         self.assertTrue((self.root / 'ssd/photos/immich-library/a.jpg').exists())
@@ -79,7 +80,7 @@ class UpFrontTests(Jobs):
         use_journal(self.root, 'd3')
         with held(migrate.recovery_lock(self.config)):
             self.assertEqual(self.run_job('retry'), 1)
-        self.assertIn('Try again when it has finished', last_result(self.root)['message'])
+        self.assertIn('Try again when it is done', last_result(self.root)['message'])
         self.assertIsNotNone(saved_journal(self.root), 'still waiting to be finished')
 
     def test_with_nothing_at_work_the_job_runs(self):
@@ -108,24 +109,28 @@ class SetupInAJobTests(Jobs):
         return asked
 
     def test_the_setup_of_a_job_is_told_to_wait_for_the_lock(self):
+        """It runs through upgrade.run_setup, whose launch tells setup to wait for the
+        backups' lock (test_upgrade checks NEKOSERVER_LOCK_WAIT in its environment)."""
+        import upgrade
+
         seen = []
-
-        def setup_again(*_args, **_kwargs):
-            seen.append(os.environ.get(storage_jobs.LOCK_WAIT))
-
         job = storage_jobs.Job(self.request('use'), self.config, self.settings, self.root / 'state', self.root / 'run')
-        with mock.patch.object(migrate, 'setup_again', side_effect=setup_again):
+        with (
+            mock.patch.object(upgrade, 'kept_release', return_value=self.root / 'release'),
+            mock.patch.object(upgrade, 'owner', return_value='ana'),
+            mock.patch.object(upgrade, 'setup_problem', lambda setup, *_: seen.append(setup)),
+        ):
             REAL_SETUP_AGAIN(job)
-        self.assertEqual(seen, [str(storage_jobs.SETUP_LOCK_WAIT)])
-        self.assertNotIn(storage_jobs.LOCK_WAIT, os.environ, 'only for that setup')
+        self.assertEqual(seen, [upgrade.run_setup])
+        self.assertNotIn(LOCK_WAIT, os.environ, 'the job itself is not told to wait')
 
     def test_the_lock_waits_when_a_job_says_so(self):
-        self.assertEqual(self.lock_asked({storage_jobs.LOCK_WAIT: '600'}), [(True, 600)])
+        self.assertEqual(self.lock_asked({LOCK_WAIT: '600'}), [(True, 600)])
 
     def test_without_it_a_run_that_is_not_at_a_terminal_does_not_wait(self):
         self.assertEqual(self.lock_asked({}), [(False, 1800)])
         self.assertEqual(self.lock_asked({}, tty=True), [(True, 1800)])
-        self.assertEqual(self.lock_asked({storage_jobs.LOCK_WAIT: 'x'}), [(False, 1800)], 'nonsense is ignored')
+        self.assertEqual(self.lock_asked({LOCK_WAIT: 'x'}), [(False, 1800)], 'nonsense is ignored')
 
 
 class StoppedWordsTests(Jobs):
@@ -155,7 +160,7 @@ class StoppedWordsTests(Jobs):
 
         with mock.patch.dict(storage_jobs.WORK, {'use': stops}):
             self.assertEqual(self.run_job('use', how='erase'), 1)
-        self.assertIn('The job stopped after the switch', last_result(self.root)['message'])
+        self.assertIn('The change stopped after the switch', last_result(self.root)['message'])
         self.assertIn('accounts was refused', saved_journal(self.root)['stopped'])
         self.assertEqual(self.finish(), 0)
         done = last_result(self.root)
@@ -166,7 +171,8 @@ class StoppedWordsTests(Jobs):
     def test_a_real_power_cut_still_says_so(self):
         use_journal(self.root, 'd5')
         self.assertEqual(self.finish(), 0)
-        self.assertIn('The power went off', last_result(self.root)['message'])
+        self.assertIn('stopped half way, perhaps because your server restarted', last_result(self.root)['message'])
+        self.assertTrue(last_result(self.root)['power_cut_said'], 'said by its flag too')
         self.assertTrue(last_result(self.root)['power_cut'])
 
 

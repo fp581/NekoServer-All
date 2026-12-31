@@ -1,9 +1,9 @@
-"""1.0 round T1-R15: a recovery-menu restore killed part-way (kill -9, a power cut) left a
-folder under restored/ with only some of the files, no sign that it was incomplete (only
-Ctrl+C says so, and a kill cannot print), and the next menu run did not mention it. The
-restore now marks its folder as incomplete while it writes, and the menu, when it starts,
-names any folder still marked, with the words Ctrl+C uses."""
+"""A recovery-menu restore killed part-way (kill -9, a power cut) leaves a folder under restored/
+with only some of the files, and a kill cannot print a warning. The restore marks its folder as
+incomplete while it writes, and the menu, when it starts, names any folder still marked, with
+the words Ctrl+C uses."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest
@@ -39,7 +39,7 @@ class IncompleteMarkTests(unittest.TestCase):
             # A kill here runs no more code: the mark must already be on the drive.
             self.assertEqual(self.marks(), ['nextcloud-neko-20261124-110719-INCOMPLETE.txt'])
             mark = self.home / self.marks()[0]
-            self.assertIn('stopped part-way', mark.read_text())
+            self.assertIn('stopped half way', mark.read_text())
             self.assertIn(f'sudo rm -r "{self.target}"', mark.read_text())
         self.assertEqual(self.marks(), [])
 
@@ -95,7 +95,7 @@ class IncompleteMarkTests(unittest.TestCase):
         recovery_wizard.menu_loop(self.config, answers('0'), out.append)
         self.home.rmdir()
         recovery_wizard.menu_loop(self.config, answers('0'), out.append)
-        self.assertNotIn('part-way', '\n'.join(out))
+        self.assertNotIn(recovery_wizard.PART_WAY.split('{')[0].strip(), '\n'.join(out))
 
     def test_a_mark_whose_folder_was_deleted_as_told_is_not_named_and_goes_too(self):
         self.target.mkdir()
@@ -103,7 +103,7 @@ class IncompleteMarkTests(unittest.TestCase):
         self.target.rmdir()  # sudo rm -r "<folder>", as the words say
         out = []
         recovery_wizard.menu_loop(self.config, answers('0'), out.append)
-        self.assertNotIn('part-way', '\n'.join(out))
+        self.assertNotIn(recovery_wizard.PART_WAY.split('{')[0].strip(), '\n'.join(out))
         self.assertEqual(self.marks(), [])  # it marked nothing any more
 
 

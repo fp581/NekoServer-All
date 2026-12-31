@@ -11,83 +11,14 @@
 use serde_json::{json, Value};
 use std::{
     io::{self, Read, Write},
-    net::{SocketAddr, TcpStream},
     os::unix::net::UnixStream,
-    path::PathBuf,
+    path::Path,
     time::Duration,
 };
 
 /// The Unix socket that leads to OpenRGB (only root may use it).
 pub const SOCKET: &str = "/run/nekoserver-openrgb/openrgb.sock";
 
-/// Where OpenRGB is reached: the Unix socket in normal use, or a port on 127.0.0.1
-/// (the stand-in servers of the tests).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Address {
-    Tcp(u16),
-    Unix(PathBuf),
-}
-impl From<u16> for Address {
-    fn from(port: u16) -> Self {
-        Address::Tcp(port)
-    }
-}
-impl From<PathBuf> for Address {
-    fn from(path: PathBuf) -> Self {
-        Address::Unix(path)
-    }
-}
-
-/// The connection to OpenRGB, over either kind of socket.
-enum Stream {
-    Tcp(TcpStream),
-    Unix(UnixStream),
-}
-impl Read for Stream {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match self {
-            Stream::Tcp(s) => s.read(buf),
-            Stream::Unix(s) => s.read(buf),
-        }
-    }
-}
-impl Write for Stream {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match self {
-            Stream::Tcp(s) => s.write(buf),
-            Stream::Unix(s) => s.write(buf),
-        }
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        match self {
-            Stream::Tcp(s) => s.flush(),
-            Stream::Unix(s) => s.flush(),
-        }
-    }
-}
-impl Stream {
-    fn open(address: &Address) -> io::Result<Self> {
-        let (read, write) = (Some(Duration::from_secs(3)), Some(Duration::from_secs(2)));
-        match address {
-            Address::Tcp(port) => {
-                let at = SocketAddr::from(([127, 0, 0, 1], *port));
-                let s = TcpStream::connect_timeout(&at, Duration::from_millis(300))?;
-                s.set_read_timeout(read)?;
-                s.set_write_timeout(write)?;
-                Ok(Stream::Tcp(s))
-            }
-            // A Unix socket connects at once (systemd holds it open and starts the
-            // proxy on the first connection); a missing OpenRGB shows as a closed
-            // connection instead, within the read timeout.
-            Address::Unix(path) => {
-                let s = UnixStream::connect(path)?;
-                s.set_read_timeout(read)?;
-                s.set_write_timeout(write)?;
-                Ok(Stream::Unix(s))
-            }
-        }
-    }
-}
 const REQUEST_CONTROLLER_COUNT: u32 = 0;
 const REQUEST_CONTROLLER_DATA: u32 = 1;
 const SET_CLIENT_NAME: u32 = 50;
@@ -311,16 +242,19 @@ pub fn parse_device(index: u32, body: &[u8]) -> Option<Device> {
     })
 }
 
-/// The name lighting choices are kept under in 0.27.0, before identical devices were
-/// told apart.
-pub fn legacy_identity(d: &Device) -> String {
-    format!("{} · {}", d.name, d.description)
+/// The words and marks of a device's lasting name (`identities`), which is the key its
+/// lighting is saved under (lights.json). A format, never reworded or translated: other
+/// words would lose every lighting choice saved before.
+const KEY_JOIN: &str = " · ";
+const KEY_SERIAL: &str = "serial ";
+const KEY_NUMBER: &str = "#";
+/// A device's name and description: the start of its lasting name (`identities`).
+fn name_and_description(d: &Device) -> String {
+    format!("{}{KEY_JOIN}{}", d.name, d.description)
 }
 /// A serial number that really tells devices apart: not empty, not a placeholder
-/// ("0000", "Default string"…), and not shared with another device.
-/// `same_name_only`: count a clash only between devices with the same name (0.27.3 on);
-/// 0.27.2 counted it between any devices.
-fn serial_checked<'a>(d: &'a Device, all: &[Device], same_name_only: bool) -> Option<&'a str> {
+/// ("0000", "Default string"…), and not shared with another device of the same name.
+fn serial_checked<'a>(d: &'a Device, all: &[Device]) -> Option<&'a str> {
     let serial = d.serial.trim();
     let placeholder = serial.len() < 4
         || serial
@@ -338,10 +272,7 @@ fn serial_checked<'a>(d: &'a Device, all: &[Device], same_name_only: bool) -> Op
     // the same serial string can come and go without renaming this one.
     let shared = all
         .iter()
-        .filter(|o| {
-            o.serial.trim() == serial
-                && (!same_name_only || legacy_identity(o) == legacy_identity(d))
-        })
+        .filter(|o| o.serial.trim() == serial && name_and_description(o) == name_and_description(d))
         .count()
         > 1;
     (!placeholder && !shared).then_some(serial)
@@ -372,7 +303,7 @@ fn numbered(base: Vec<String>) -> Vec<String> {
             let before = base[..i].iter().filter(|x| *x == b).count();
             let total = base.iter().filter(|x| *x == b).count();
             if total > 1 {
-                format!("{b} · #{}", before + 1)
+                format!("{b}{KEY_JOIN}{KEY_NUMBER}{}", before + 1)
             } else {
                 b.clone()
             }
@@ -383,50 +314,21 @@ fn numbered(base: Vec<String>) -> Vec<String> {
 /// and description, plus a usable serial number or else a stable connection place.
 /// Devices that still look the same are numbered in the order OpenRGB lists them.
 pub fn identities(devices: &[Device]) -> Vec<String> {
-    identities_with(devices, true)
-}
-fn identities_with(devices: &[Device], same_name_only: bool) -> Vec<String> {
     numbered(
         devices
             .iter()
             .map(|d| {
-                match serial_checked(d, devices, same_name_only)
-                    .map(|s| format!("serial {s}"))
+                match serial_checked(d, devices)
+                    .map(|s| format!("{KEY_SERIAL}{s}"))
                     .or_else(|| stable_location(d))
                 {
-                    Some(p) => format!("{} · {p}", legacy_identity(d)),
-                    None => legacy_identity(d),
+                    Some(p) => format!("{}{KEY_JOIN}{p}", name_and_description(d)),
+                    None => name_and_description(d),
                 }
             })
             .collect(),
     )
 }
-/// The names earlier releases kept lighting under, for each device: 0.27.0 (name and
-/// description), 0.27.1 (plus the raw location or serial) and 0.27.2 (a serial only
-/// when no other device at all had it, else the stable location). Newest last.
-pub fn earlier_identities(devices: &[Device]) -> Vec<[String; 3]> {
-    let v1 = numbered(
-        devices
-            .iter()
-            .map(|d| {
-                match [&d.location, &d.serial]
-                    .into_iter()
-                    .find(|v| !v.trim().is_empty())
-                {
-                    Some(p) => format!("{} · {}", legacy_identity(d), p.trim()),
-                    None => legacy_identity(d),
-                }
-            })
-            .collect(),
-    );
-    let v2 = identities_with(devices, false);
-    devices
-        .iter()
-        .zip(v1.into_iter().zip(v2))
-        .map(|(d, (v1, v2))| [legacy_identity(d), v1, v2])
-        .collect()
-}
-
 /// The colour shown when a device is set to `color` at `brightness` percent.
 pub fn dimmed(color: [u8; 3], brightness: u8) -> [u8; 3] {
     let scale = |c: u8| ((c as u32 * brightness.min(100) as u32 + 50) / 100) as u8;
@@ -476,11 +378,16 @@ pub fn mode_packet(device: &Device, mode: usize, color: Option<[u8; 3]>) -> Opti
 }
 
 pub struct Client {
-    stream: Stream,
+    stream: UnixStream,
 }
 impl Client {
-    pub fn connect(address: impl Into<Address>) -> io::Result<Self> {
-        let stream = Stream::open(&address.into())?;
+    /// Connects through the Unix socket at `path`. It connects at once (systemd holds it
+    /// open and starts the proxy on the first connection); a missing OpenRGB shows as a
+    /// closed connection instead, within the read timeout.
+    pub fn connect(path: &Path) -> io::Result<Self> {
+        let stream = UnixStream::connect(path)?;
+        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
         let mut client = Client { stream };
         client.send(&packet(0, SET_CLIENT_NAME, b"NekoServer\0"))?;
         Ok(client)
@@ -537,6 +444,7 @@ impl Client {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use std::path::PathBuf;
     pub fn text(s: &str) -> Vec<u8> {
         let mut b = vec![];
         put_text(&mut b, s);
@@ -646,12 +554,11 @@ pub mod tests {
             }
         }
     }
-    /// A stand-in OpenRGB server: answers with `devices` and records every request as
-    /// (device, request id). `delay` makes it slow, like a busy or hung OpenRGB.
-    pub fn fake_server(devices: Vec<Vec<u8>>, delay: Duration) -> (u16, Requests) {
-        use std::net::TcpListener;
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
+    /// A stand-in OpenRGB server behind a Unix socket at `path` (as the proxy to OpenRGB
+    /// is): answers with `devices` and records every request as (device, request id).
+    /// `delay` makes it slow, like a busy or hung OpenRGB.
+    pub fn fake_server_at(devices: Vec<Vec<u8>>, path: &Path, delay: Duration) -> Requests {
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
         let seen = Requests::default();
         let log = seen.clone();
         std::thread::spawn(move || {
@@ -660,31 +567,32 @@ pub mod tests {
                 std::thread::spawn(move || answer(s, &devices, &log, delay));
             }
         });
-        (port, seen)
-    }
-    /// The same stand-in, behind a Unix socket at `path` (as the proxy to OpenRGB is).
-    pub fn fake_unix_server(devices: Vec<Vec<u8>>, path: &std::path::Path) -> Requests {
-        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
-        let seen = Requests::default();
-        let log = seen.clone();
-        std::thread::spawn(move || {
-            for s in listener.incoming().flatten() {
-                let (devices, log) = (devices.clone(), log.clone());
-                std::thread::spawn(move || answer(s, &devices, &log, Duration::ZERO));
-            }
-        });
         seen
+    }
+    /// The same stand-in at a socket of its own in the temporary folder.
+    pub fn fake_server(devices: Vec<Vec<u8>>, delay: Duration) -> (PathBuf, Requests) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = crate::testkit::temp_dir()
+            .join(format!("neko-openrgb-{}-{n}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let seen = fake_server_at(devices, &path, delay);
+        (path, seen)
+    }
+    /// A socket path with nothing behind it (OpenRGB's link switched off).
+    pub fn nowhere() -> PathBuf {
+        PathBuf::from("/nonexistent/nekoserver-openrgb/openrgb.sock")
     }
 
     #[test]
     fn openrgb_is_reached_over_its_unix_socket() {
-        let dir = std::env::temp_dir().join(format!("neko-openrgb-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-openrgb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("openrgb.sock");
         let body = device_bytes("Strip", &[("Direct", 0)], 2, false);
-        let seen = fake_unix_server(vec![body], &path);
-        let mut client = Client::connect(path.clone()).unwrap();
+        let seen = fake_server_at(vec![body], &path, Duration::ZERO);
+        let mut client = Client::connect(&path).unwrap();
         let devices = client.devices().unwrap();
         assert_eq!(devices[0].name, "Strip");
         client.set_color(&devices[0], [1, 2, 3]).unwrap();
@@ -698,14 +606,10 @@ pub mod tests {
         );
         // No socket there (OpenRGB's link switched off): a plain error, not a hang.
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(Client::connect(path).is_err());
-        assert_eq!(
-            Address::from(PathBuf::from(SOCKET)),
-            Address::Unix(SOCKET.into())
-        );
+        assert!(Client::connect(&path).is_err());
     }
 
-    /// 0.45.8: a mode that said it needs billions of colours made a list that size.
+    /// A mode that says it needs billions of colours must not make a list that size.
     #[test]
     fn a_mode_asking_for_billions_of_colours_gets_a_list_that_fits() {
         let mut dev = parse_device(0, &device_bytes("Strip", &[("Static", 1)], 2, false)).unwrap();
@@ -713,6 +617,8 @@ pub mod tests {
         let packet = mode_packet(&dev, 0, Some([1, 2, 3])).unwrap();
         assert!(packet.len() < 300_000, "{}", packet.len());
     }
+    /// The lasting names are the keys of the saved lighting (lights.json): their bytes,
+    /// pinned here, never change.
     #[test]
     fn identical_devices_get_their_own_lasting_names() {
         let modes = [("Direct", 0)];
@@ -756,13 +662,6 @@ pub mod tests {
                 "Hub · Desk strip",
             ]
         );
-        let earlier = earlier_identities(&devices);
-        assert_eq!(earlier[0][0], "Vengeance · Desk strip");
-        assert_eq!(
-            earlier[0][1],
-            "Vengeance · Desk strip · I2C: /dev/i2c-1, address 0x58"
-        );
-        assert_eq!(earlier[5][1], "Keyboard · Desk strip · HID: /dev/hidraw5");
     }
 
     #[test]

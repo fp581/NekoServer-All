@@ -1,4 +1,4 @@
-"""Job D of the Drives page (1.0.1 contract §7): a mirror that lost a drive gets its
+"""Job D of the Drives page: a mirror that lost a drive gets its
 replacement from the dashboard.
 
 storage_jobs.py runs it as root (`run` for the job, `resume` at boot, `offers` for its look)
@@ -10,9 +10,15 @@ partition table of its own: the drive is checked and laid out there, by the one 
   --add <it>`. The rebuild runs on by itself (and on after a restart): the job ends once it
   has started, and the dashboard shows the array's "rebuilding x %".
 - Btrfs: `btrfs replace start <missing devid> <it> <mount>`, waited for, then the balance
-  RECOVERY.md names (mirrors anything written while the drive was missing). A power cut
-  during either: the boot job starts this job again, which waits for the replace (Btrfs goes
-  on with it by itself) and runs the balance.
+  RECOVERY.md names (mirrors anything written while the drive was missing). Btrfs copies
+  with the pool open and the apps running, so this job never stops them nor holds back
+  their start (apps.rs waits_for, storage_jobs.py retry). Its journal lasts only while a run
+  follows the copy: a run that cannot follow it to its end lets go (Btrfs goes on by itself,
+  the Drives page shows the pool rebuilding, and its words name the balance to run). A
+  power cut during either: the next start (or Try again) follows it on, with the apps
+  running; a start that finds the pool not open keeps the journal, HOLD_RUNS starts at most.
+  While it follows the copy and the balance (hours), it does not hold the operation lock, so
+  the nightly backups are not put off exactly while the pool has no second copy.
 
 Commands are lists, never a shell. Tests give `run` and the /sys folder: no disk is touched.
 """
@@ -25,13 +31,14 @@ from pathlib import Path
 from neko_common import SHARED
 
 FACTS = SHARED['storage_jobs']
+# Each disk with its partitions inside it (/sys/class/block lists them side by side).
+SYS_BLOCK = '/sys/block'
 ARRAY = re.compile(r'(md)-([A-Za-z0-9_-]{1,64})|(btrfs)-([0-9a-fA-F-]{8,64})')
-BALANCE = ['-dconvert=raid1,soft', '-mconvert=raid1,soft']
 # md's sync_action: only an idle (or frozen) array takes a new member; recover, resync,
 # repair, reshape, check, or a word not known yet, counts as at work (nothing offered).
 MD_QUIET = ('idle', 'frozen')
-# A partition table needs room beyond the partition itself (GPT's copy at the end).
-TABLE_ROOM = 1 << 20
+# GPT keeps a copy of its table in the last 33 sectors of a disk, after every partition.
+GPT_BACKUP = 33
 # mdadm metadata 0.90 and 1.0 keep their superblock at the end of a member, past the data.
 END_ROOM = 4 << 20
 END_METADATA = ('0.90', '1.0')
@@ -39,8 +46,13 @@ END_METADATA = ('0.90', '1.0')
 STATUS_LIMIT = 120
 # How many looks 10 s apart a replace may still say "Never started" after its start.
 NEVER_LOOKS = 30
-# How many starts a Btrfs rebuild's journal may hold the page while its state can't be read.
+# How many tries (starts or "Try again") a Btrfs rebuild's journal may hold the page while
+# its pool is not open.
 HOLD_RUNS = 3
+# How many looks 30 s apart the finish waits for its pool to open: at the start, the
+# drive-return service opens a pool that misses a drive (mount -o degraded) only after
+# its ordinary mount has failed, which is often after the finish has started.
+OPEN_LOOKS = 10
 # `btrfs replace status` words, in the order they are looked for, and the states that are over.
 REPLACE_WORDS = (
     ('never started', 'never'),
@@ -51,11 +63,13 @@ REPLACE_WORDS = (
     ('% done', 'running'),
 )
 OVER = ('never', 'finished', 'canceled')
-# What a replace that is over left behind when the pool still misses a drive.
+BALANCE_LATER = 'Then run the balance RECOVERY.md names ("A drive of a Btrfs pool failed"), so what was written meanwhile is on both drives too.'
+# What a replace that is over, paused or unreadable left behind when the pool still misses a drive.
 NOT_WHOLE = {
-    'never': 'Btrfs did not start copying onto the new drive, so nothing was changed in the pool. The new drive was erased; see RECOVERY.md, "A drive of a Btrfs pool failed".',
+    'never': 'Btrfs did not start copying onto the new drive, so the pool itself was not changed. The new drive was erased; see RECOVERY.md, "A drive of a Btrfs pool failed".',
     'canceled': 'The copy onto the new drive was cancelled, so the pool still misses a drive. Add the new drive again from the Drives page.',
-    'suspended': 'Btrfs paused the copy onto the new drive. Restart the server: Btrfs goes on with it when the pool opens, and the dashboard shows the pool rebuilding until it is done.',
+    'suspended': f'Btrfs paused the copy onto the new drive. Restart the server: Btrfs goes on with it when the pool opens, and the Drives page shows the pool rebuilding until it is done. {BALANCE_LATER}',
+    'unknown': f'The copy onto the new drive could not be followed. Btrfs goes on with it by itself, and the Drives page shows the pool rebuilding until it is done. {BALANCE_LATER}',
     'finished': 'Btrfs says the copy ended, but the pool still misses a drive, so your data is not on two drives yet. See RECOVERY.md, "A drive of a Btrfs pool failed".',
 }
 # Kernel names and Btrfs's numbers are ASCII digits (str.isdigit() also takes "²").
@@ -146,10 +160,26 @@ def md_need(sys_block, md, kname, offset, component):
     partition = Path(sys_block) / disk_of(kname) / kname
     start = number(partition / 'start') if partition.is_dir() else None
     if start is not None:
-        # A partition: the new drive gets one of the same size at the same place.
-        return (start + (number(partition / 'size') or 0)) * 512 + TABLE_ROOM
+        # A partition: the new drive gets one of the same size at the same place, and room
+        # for GPT's copy after it; never more than the member's own disk holds, so a disk of
+        # the same size always fits.
+        end = start + (number(partition / 'size') or 0) + GPT_BACKUP
+        return min(end, number(partition.parent / 'size') or end) * 512
     version = (line(md / 'metadata_version') or '').split(':')[-1]
     return offset * 512 + component * 1024 + (END_ROOM if version in END_METADATA else 0)
+
+
+def pool_devices(said):
+    """From what `btrfs filesystem show --raw` said of a pool: the missing device's number
+    and size, and the path of a device still there (each None when there is none)."""
+    missing, present = None, None
+    for found in re.finditer(r'devid\s+(\d+)\s+size\s+(\d+)\s+used\s+\d+\s+path\s+(.*)', said):
+        devid, size, path = int(found[1]), int(found[2]), found[3].strip()
+        if 'MISSING' in path or path.startswith('<missing'):
+            missing = missing or (devid, size)
+        elif path.startswith('/dev/'):
+            present = present or path
+    return missing, present
 
 
 def btrfs_pool(run, uuid):
@@ -158,18 +188,14 @@ def btrfs_pool(run, uuid):
     rc, said = run(['btrfs', 'filesystem', 'show', '--raw', uuid])
     if rc != 0:
         return None
-    missing, present, sizes = None, None, [0]
-    for found in re.finditer(r'devid\s+(\d+)\s+size\s+(\d+)\s+used\s+\d+\s+path\s+(.*)', said):
-        devid, size, path = int(found[1]), int(found[2]), found[3].strip()
-        if 'MISSING' in path or path.startswith('<missing'):
-            missing = missing or (devid, size)
-        elif path.startswith('/dev/'):
-            present = present or path
-            sizes.append(size)
+    missing, present = pool_devices(said)
     # Mounted degraded (as a replace needs it), btrfs-progs gives the missing device as
-    # "size 0": the new drive then needs the room of the largest device left.
-    if missing and missing[1] == 0:
-        missing = (missing[0], max(sizes))
+    # "size 0". btrfs replace refuses a new drive smaller than the lost one, so its real
+    # size is read from the pool's own record of its devices (the chunk tree).
+    if missing and missing[1] == 0 and present:
+        rc, tree = run(['btrfs', 'inspect-internal', 'dump-tree', '-t', 'chunk', present])
+        found = re.search(rf'devid {missing[0]} total_bytes (\d+)', tree) if rc == 0 else None
+        missing = (missing[0], int(found[1]) if found else 0)
     rc, mounted = run(['findmnt', '-n', '-o', 'TARGET', '--source', f'UUID={uuid}'])
     mount = mounted.splitlines()[0].strip() if rc == 0 and mounted.strip() else None
     # A replace at work still lists the missing device until it ends: ask Btrfs itself.
@@ -201,8 +227,13 @@ def find(array_id, run, sys_block):
 
 
 def degraded(run, sys_block):
-    """The mirrors that lost a drive and are not being rebuilt: mdadm's from /sys, Btrfs
-    pools from `btrfs filesystem show`."""
+    """The mirrors that lost a drive and are not being rebuilt."""
+    return [a for a in arrays_now(run, sys_block) if a['degraded'] and not a['rebuilding']]
+
+
+def arrays_now(run, sys_block):
+    """Every mirror: mdadm's from /sys, Btrfs pools from `btrfs filesystem show`. One being
+    rebuilt still counts as degraded until its new drive holds everything."""
     out = []
     for md in sorted(Path(sys_block).glob('md*')):
         array = md_array(sys_block, md.name)
@@ -214,7 +245,7 @@ def degraded(run, sys_block):
             pool = btrfs_pool(run, uuid)
             if pool:
                 out.append(pool)
-    return [a for a in out if a['degraded'] and not a['rebuilding']]
+    return out
 
 
 def offers(disks, arrays, refusal):
@@ -249,7 +280,7 @@ def offers(disks, arrays, refusal):
 def why_not(array):
     """Why this mirror takes no replacement now, or None."""
     if array is None:
-        return 'That mirror is not on this server (any more). Press Look again.'
+        return 'That mirror is not on this server any more. Press Scan for drives.'
     if array['rebuilding']:
         return 'This mirror is already being rebuilt. Wait until the dashboard shows it healthy.'
     if not array['degraded']:
@@ -262,14 +293,15 @@ def why_not(array):
 
 
 def run_job(request, ctx):
-    """The job from request.json. Returns result.json's fields (state, message, advice)."""
+    """The job from request.json. Returns result.json's fields (state, message, advice, and `promise`:
+    the code of what the message promises, said after it by storage_jobs, or none)."""
     array = find(request.get('array'), ctx.run, ctx.sys_block)
     refused = why_not(array)
     if refused:
         return {'state': 'failed', 'message': refused, 'advice': None}
     gone = drive_gone(array, ctx)
     if gone:
-        return {'state': 'failed', 'message': gone + ' Nothing was erased.', 'advice': None}
+        return {'state': 'failed', 'message': gone, 'promise': 'nothing_erased', 'advice': None}
     disk = request['disk']
     ctx.journal('erase', committed=False, undo={'disk': disk})
     ctx.progress('erase')
@@ -284,7 +316,14 @@ def run_job(request, ctx):
         )
     except ctx.refused as e:
         ctx.clear()
-        return {'state': 'failed', 'message': str(e), 'advice': None}
+        # storage_jobs' refusal: its words, and the code of what they promise (its result says it).
+        promise = getattr(e, 'promise', None)
+        return {
+            'state': 'failed',
+            'message': getattr(e, 'words', str(e)),
+            **({'promise': promise} if promise else {}),
+            'advice': None,
+        }
     # The new member by its stable name: kernel names change across a restart.
     member = member_name(disk['by_id'], target, ctx.dev)
     if member is None:
@@ -292,7 +331,7 @@ def run_job(request, ctx):
         ctx.clear()
         return {
             'state': 'failed',
-            'message': 'The new drive was erased, but the server could not find it again by its name, so nothing was changed in it. Restart the server, then try again.',
+            'message': 'The new drive was erased, but your server could not find it again by its name, so the mirror itself was not changed. Restart your server, then try again.',
             'advice': None,
         }
     gone = drive_gone(array, ctx)
@@ -300,7 +339,7 @@ def run_job(request, ctx):
         ctx.clear()
         return {
             'state': 'failed',
-            'message': 'The new drive was erased, but nothing was changed in the mirror. ' + gone,
+            'message': 'The new drive was erased, but the mirror itself was not changed. ' + gone,
             'advice': None,
         }
     ctx.journal('add', committed=False, undo={'disk': disk, 'member': member})
@@ -321,15 +360,20 @@ def mirror_folder(array, ctx):
 
 
 def drive_gone(array, ctx):
-    """T1-18, before the job starts and before each write to the mirror: the words that
+    """Before the job starts and before each write to the mirror: the words that
     refuse it when the mirror's drive is away or another drive is mounted in its place;
     None when it is there (or the mirror is mounted nowhere, so no drive names it)."""
     folder = mirror_folder(array, ctx)
     found = folder and ctx.away(folder)
     if not found:
         return None
-    what = 'is not connected' if found == 'missing' else 'is another drive than the one set up'
-    return f'The drive of this mirror ({folder}) {what}. Plug it in (the same drive), then try again.'
+    said = (
+        'The drive of this mirror ({folder}) is not connected. Plug it in (the same drive), then try again.'
+        if found == 'missing'
+        else 'A different drive is connected where the drive of this mirror ({folder}) should be. Plug in the drive '
+        'that was set up, then try again.'
+    )
+    return said.format(folder=folder)
 
 
 def resolve(dev, name):
@@ -363,7 +407,7 @@ def add(array, target, member, ctx):
             ctx.clear()
             return {
                 'state': 'failed',
-                'message': 'The mirror did not take the new drive, so nothing was changed in it. The new drive was erased.',
+                'message': 'The mirror did not take the new drive, so the mirror itself was not changed. The new drive was erased.',
                 'advice': (said.strip().splitlines() or [''])[-1][:300] or None,
             }
         ctx.clear()
@@ -377,10 +421,11 @@ def add(array, target, member, ctx):
         ctx.clear()
         return {
             'state': 'failed',
-            'message': 'The pool did not take the new drive, so nothing was changed in it. The new drive was erased.',
+            'message': 'The pool did not take the new drive, so the pool itself was not changed. The new drive was erased.',
             'advice': (said.strip().splitlines() or [''])[-1][:300] or None,
         }
     ctx.journal('rebuild', committed=True, undo={'array': array['id'], 'member': member})
+    ctx.let_go()
     return finish_btrfs(array, member, ctx)
 
 
@@ -450,20 +495,8 @@ def finish_btrfs(array, member, ctx):
     """Wait for Btrfs's replace, then mirror what was written meanwhile (RECOVERY.md).
     Done only on the kernel's own "finished" and a pool that misses no device."""
     how, said = wait_replace(array, ctx)
-    if how == 'unknown':
-        # Btrfs may well go on copying: the journal stays, so no other job is taken, and
-        # the next start finishes this one (`finish`).
-        return {
-            'state': 'failed',
-            'message': 'The copy onto the new drive could not be followed. Btrfs goes on with it by itself; restart the server, and the dashboard then finishes it.',
-            # The journal holds every other Drives job until this finishes: if it never
-            # does, the person can look for themselves.
-            'advice': (
-                f'If this comes back after a restart, run `sudo btrfs replace status {array["mount"]}` '
-                '(RECOVERY.md, "A drive of a Btrfs pool failed"). Btrfs said: ' + last_words(said)
-            ),
-        }
-    # Every other state is over for this job: the journal goes, so the page is never held.
+    # Every state is over for this job: the journal goes, so nothing waits for it. A copy
+    # Btrfs still makes goes on by itself, and the page shows the pool rebuilding.
     ctx.clear()
     # A pool whole again counts, whatever the replace record says: a cut after the replace
     # ended leaves no record at the next mount ("Never started").
@@ -473,18 +506,31 @@ def finish_btrfs(array, member, ctx):
     return balanced(array, read_errors(said), ctx)
 
 
+def converted(mount, ctx):
+    """The balance filters that bring what was written while a drive was missing back to
+    the pool's own layout (RAID1C3, RAID6...), as `btrfs filesystem df` names it. ',soft'
+    rewrites only the chunks that are not in it yet. RAID1 when the layout can not be read."""
+    _rc, said = ctx.run(['btrfs', 'filesystem', 'df', mount])
+
+    def kept(kind):
+        found = re.findall(rf'^{kind}, (\w+):', said, re.MULTILINE)
+        return next((p.lower() for p in found if p.lower() not in ('single', 'dup')), 'raid1')
+
+    return [f'-dconvert={kept("Data")},soft', f'-mconvert={kept("Metadata")},soft']
+
+
 def balanced(array, errors, ctx):
     """The balance after a replace, and the result it ends with."""
-    rc, said = ctx.run(['btrfs', 'balance', 'start', *BALANCE, array['mount']])
+    rc, said = ctx.run(['btrfs', 'balance', 'start', *converted(array['mount'], ctx), array['mount']])
     if errors:
         return {
-            'state': 'done',
+            'state': 'problem',
             'message': f'The new drive is in the pool, but {errors} pieces could not be read from the drive left, so some files may be damaged. Check the pool as RECOVERY.md says.',
             'advice': f'Run `sudo btrfs scrub start -B {array["mount"]}` to find which files.',
         }
     if rc != 0:
         return {
-            'state': 'done',
+            'state': 'problem',
             'message': 'The new drive is in the pool. Mirroring what was written while the drive was missing did not finish; restart the server, then run the balance RECOVERY.md names.',
             'advice': last_words(said),
         }
@@ -517,7 +563,7 @@ def resume(journal, ctx):
     erased = phase == 'add'
     return {
         'state': 'undone',
-        'message': 'The server stopped before the new drive was added, so nothing was changed in the mirror.'
+        'message': 'Your server stopped before the new drive was added, so the mirror itself was not changed.'
         + (
             ' The new drive was erased; add it again from the Drives page.'
             if erased
@@ -530,35 +576,42 @@ def resume(journal, ctx):
 
 def finish(journal, ctx):
     """A Btrfs rebuild started before a restart: waited for and balanced. Nothing is erased
-    and no replace is started. A pool not open, or a replace that cannot be read, keeps the
-    journal for the next start, but for HOLD_RUNS starts at most: the page is never held for
-    good (a replace still at work keeps the pool shown as rebuilding, so nothing is offered)."""
+    and no replace is started. A pool not open is waited for (OPEN_LOOKS), then keeps the
+    journal for the next start or "Try again", but for HOLD_RUNS of them at most: the page
+    is never held for good (a replace still at work keeps the pool shown as rebuilding, so
+    nothing is offered)."""
     undo = journal.get('undo') or {}
     array = find((journal.get('request') or {}).get('array'), ctx.run, ctx.sys_block)
     if array is None:
-        # Btrfs lists no such pool: its drive is unplugged (T5 on 57eb40c), so it waits too.
+        # Btrfs lists no such pool: its drive is unplugged, so it waits too.
         gone = 'The drive of this pool is not connected. Plug it in (the same drive), then try again.'
     else:
         gone = drive_gone(array, ctx) if array['kind'] == 'btrfs' else None
     if gone:
-        # It waits for the drive (T1-18): the journal stays as it is, a start that finds
+        # It waits for the drive: the journal stays as it is, a start that finds
         # the drive away is not one of the HOLD_RUNS, and the next start finishes it.
         return {'state': 'failed', 'message': 'The copy onto the new drive waits. ' + gone, 'advice': None}
+    for _ in range(OPEN_LOOKS if array['kind'] == 'btrfs' else 0):
+        if array['mount']:
+            break
+        ctx.sleep(30)
+        array = find(array['id'], ctx.run, ctx.sys_block) or array
     runs = undo.get('runs', 0) + 1
     if runs > HOLD_RUNS:
         ctx.clear()
         return {
             'state': 'failed',
-            'message': f'The copy onto the new drive could not be followed in {HOLD_RUNS} starts, so the Drives page lets go of it. See RECOVERY.md, "A drive of a Btrfs pool failed".',
+            'message': f'The pool was not open in {HOLD_RUNS} tries, so the Drives page lets go of the copy onto the new drive. See RECOVERY.md, "A drive of a Btrfs pool failed".',
             'advice': 'Run `sudo btrfs replace status <the pool folder>` to see how it stands.',
         }
     ctx.journal('rebuild', committed=True, undo={**undo, 'runs': runs})
     if array is None or array['kind'] != 'btrfs' or not array['mount']:
         return {
             'state': 'failed',
-            'message': 'The pool is not open, so the copy onto the new drive cannot be finished now. Restart the server once more.',
+            'message': 'The pool is not open, so the copy onto the new drive cannot be finished now. Press Retry on the Drives page; if the pool still does not open, see RECOVERY.md, "A drive of a Btrfs pool failed".',
             'advice': None,
         }
+    ctx.let_go()
     return finish_btrfs(array, undo.get('member'), ctx)
 
 
@@ -586,13 +639,17 @@ class Context:
         journal,
         progress,
         clear,
-        sys_block='/sys/block',
+        sys_block=SYS_BLOCK,
         dev='/dev',
         sleep=time.sleep,
         away=None,
+        let_go=None,
     ):
         self.run = run
-        # T1-18: `away(folder)`: None when the drive mounted at `folder` is there and the one
+        # `let_go()`: called once a Btrfs rebuild is committed, before its hours of waiting;
+        # storage_jobs lets go of the operation lock then (let_go_of_operation).
+        self.let_go = let_go or (lambda: None)
+        # `away(folder)`: None when the drive mounted at `folder` is there and the one
         # the settings name, else what is wrong ("missing", "other"); storage_jobs gives
         # neko_common.drive_away. Without one, nothing is checked.
         self.away = away or (lambda folder: None)

@@ -5,13 +5,28 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
-from neko_common import VERSION, safe_path, atomic_write, atomic_json, plain_folder
+
+import native_runtime
+from modules import app_backup, host_backup
+from neko_common import (
+    JOB_NAMES,
+    RECOVERY,
+    VERSION,
+    safe_path,
+    atomic_write,
+    atomic_json,
+    held_lock_reason,
+    json_object,
+    plain_folder,
+)
 from neko_common import mounted_here
+from translatable import filled
 
 DEPENDENCIES = ['storage', 'capacity']
-DESCRIPTION = 'Preserve installer, templates and current configuration on the application SSD'
+DESCRIPTION = 'Keep a copy of NekoServer and your settings on the apps drive, for recovery'
 
 
 def bundle_files(project):
@@ -31,11 +46,13 @@ def bundle_files(project):
             project / 'runtime/bin/nekoserver-runtime',
         ]
     )
-    files.extend((project / 'runtime/src').rglob('*.rs'))  # with the folders, src/cardset/ (0.51.0)
+    files.extend((project / 'runtime/src').rglob('*.rs'))  # with the folders, src/cardset/
     files.extend(
         (
             project / 'runtime/src/shared.json',  # the facts setup and the runtime share
             project / 'recommended-indexers.json',  # the download sources setup may recommend
+            project / 'linux-support.json',  # how well each Linux is supported, said at setup's start
+            project / 'subtitle-languages.json',  # the languages subtitles may be found in
             project / 'runtime/THIRD-PARTY-NOTICES.md',
         )
     )
@@ -47,6 +64,7 @@ def bundle_files(project):
 MANIFEST = 'release-manifest.json'  # in the kept copy: the checksum of every file as NekoServer wrote it
 SET_ASIDE = '.replaced-'  # v<VERSION>.replaced-<time>: the kept copy another build of the version replaced
 SETTINGS_FILE = 'config.json'  # in the kept copy: the settings this installation runs with
+INCOMING = '.incoming'  # v<VERSION>.incoming: another build of the version, filled before the swap
 
 
 def own_untouched(dest):
@@ -64,21 +82,24 @@ def own_untouched(dest):
     )
 
 
-def set_aside(dest, log):
-    """The kept copy moved to v<VERSION>.replaced-<time> (an earlier one set aside for this
-    version goes: one is enough to look at, and the settings it kept are carried over
-    first, so none is lost). Returns the new place."""
+def set_aside(dest, log, new):
+    """The kept copy moved to v<VERSION>.replaced-<time>, and the complete copy `new` put
+    in its place (an earlier one set aside for this version goes: one is enough to look
+    at). The settings both kept (the ones from before a reinstall, say) are carried into
+    `new` first, where recovery and RECOVERY.md look for them, so none is lost. Returns
+    the place it was set aside at."""
+    carry_settings(dest, new)
     for earlier in dest.parent.glob(dest.name + SET_ASIDE + '*'):
-        carry_settings(earlier, dest)
+        carry_settings(earlier, new)
         shutil.rmtree(safe_path(earlier))
     aside = dest.with_name(dest.name + SET_ASIDE + time.strftime('%Y%m%d-%H%M%S'))
+    # Two renames back to back: a task that starts meanwhile (its unit runs this copy's
+    # programs) finds the old copy or the new one whole, never a folder being filled.
     dest.rename(aside)
-    # The settings it kept (the ones from before a reinstall, say) stay where recovery and
-    # RECOVERY.md look for them: in the copy that takes its place.
-    carry_settings(aside, dest)
+    new.rename(dest)
     log(
-        f'The copy of NekoServer {VERSION} kept on the SSD was from other sources than this one (the same version, built or '
-        f'downloaded again): it is set aside at {aside} and this one takes its place'
+        f'The apps drive had another copy of NekoServer {VERSION}. This one takes its place, and the earlier one is at '
+        f'{aside}.'
     )
     return aside
 
@@ -133,11 +154,15 @@ def preserve(data, project, config, log=print):
     data = safe_path(data)
     project = safe_path(project)
     if not mounted_here(data):
-        raise RuntimeError('Mounted data SSD required for installer preservation')
+        raise RuntimeError(
+            f'The apps drive is not open at {data}, so setup cannot keep its recovery copy there and this part of setup stops here. Check that '
+            'the drive is connected, then run setup again: its drives step opens it.'
+        )
     dest = safe_path(data / 'installer' / 'releases' / ('v' + VERSION))
     if not (project / 'runtime/bin/nekoserver-runtime').is_file() or not (project / 'runtime/build.json').is_file():
         raise RuntimeError(
-            'The runtime is not built yet (runtime/bin, runtime/build.json): run  sudo bash install.sh, which builds it, then setup again'
+            "NekoServer's background program is not built yet (runtime/bin, runtime/build.json). Run  sudo bash install.sh : it "
+            'builds the program, then runs setup.'
         )
     files = bundle_files(project)
     payloads = {str(file.relative_to(project)): safe_path(file).read_bytes() for file in files}
@@ -150,19 +175,16 @@ def preserve(data, project, config, log=print):
     if differing:
         if not own_untouched(dest):
             raise RuntimeError(
-                f'The copy of NekoServer {VERSION} kept on the SSD differs from this one ({differing[0]}) and is not '
-                f'as NekoServer wrote it (changed since, or without its manifest): if this one is the newer download, '
-                f'move the old copy away (sudo mv {dest} {dest}.old) and run setup again; a copy you changed yourself is kept'
+                f'The copy of NekoServer {VERSION} on the apps drive was changed after NekoServer saved it, and it differs '
+                f'from this one (in {differing[0]}). Setup does not overwrite it, so this part of setup stops here. If you do not need your '
+                f'changes, move that copy away with  sudo mv {dest} {dest}.old , then run setup again.'
             )
-        set_aside(dest, log)
-    for rel, payload in payloads.items():
-        target = safe_path(dest / rel)
-        if not target.exists():
-            atomic_write(
-                target,
-                payload,
-                0o750 if target.suffix in ('.py', '.sh') or target.name == 'nekoserver-runtime' else 0o640,
-            )
+        new = dest.with_name(dest.name + INCOMING)
+        if new.exists():
+            shutil.rmtree(safe_path(new))  # what a run cut off before its switch left
+        write_missing(new, payloads)
+        set_aside(dest, log, new)
+    write_missing(dest, payloads)
     atomic_json(
         dest / MANIFEST,
         {'version': VERSION, 'sha256': {rel: hashlib.sha256(payload).hexdigest() for rel, payload in payloads.items()}},
@@ -170,6 +192,18 @@ def preserve(data, project, config, log=print):
     keep_previous(dest / SETTINGS_FILE, config, log)
     atomic_json(dest / SETTINGS_FILE, config)
     return dest
+
+
+def write_missing(folder, payloads):
+    """Each file of the release that `folder` does not hold yet."""
+    for rel, payload in payloads.items():
+        target = safe_path(folder / rel)
+        if not target.exists():
+            atomic_write(
+                target,
+                payload,
+                0o750 if target.suffix in ('.py', '.sh') or target.name == 'nekoserver-runtime' else 0o640,
+            )
 
 
 PREVIOUS_KEPT = 5
@@ -199,14 +233,63 @@ def keep_previous(saved, config, log=print, now=None):
     kept = sorted(folder.glob('config.previous-*.json'), key=lambda p: p.stat().st_mtime_ns)
     for old in kept[1 : -(PREVIOUS_KEPT - 1)] if len(kept) > PREVIOUS_KEPT else []:
         old.unlink()
-    log(f'The settings kept on the SSD were different; the earlier ones are kept at {previous}')
+    log(f'The copy of your settings on the apps drive is brought up to date. The one from before is at {previous}.')
+
+
+# The nightly backups that stop something while they copy it: each one's report and name
+# (JOB_NAMES), the runtime's command that starts it again after a backup was cut off, that
+# backup's settings, and the records of what it stopped.
+CUT_OFF_BACKUPS = (
+    ('applications', 'app-resume', app_backup.GUARD, (RECOVERY['app'][0], RECOVERY['nextcloud'][0])),
+    ('host', 'host-resume', host_backup.PRIVATE, (RECOVERY['host'][0],)),
+)
+RESUME_LONGEST = 1200  # seconds: each app stops and starts again in turn
+NOT_FINISHED = (
+    '{backup}: a backup had stopped half way, and what it had stopped could not be started again now. NekoServer tries '
+    'again when this server next starts. {reason}'
+)
+
+
+def was_cut_off(data, job, records):
+    """Whether a backup left something to finish, by its own records alone: a list of what it
+    stopped, or a report that still says it runs. (The runtime's command checks the drives
+    first: with a new drive in place it fails also when nothing was cut off.)"""
+    report = data / 'reports/jobs' / (job + '.json')
+    return any(record.exists() for record in records) or json_object(report).get('status') == 'running'
+
+
+def finish_cut_off_backups(ctx, ask=native_runtime.ask_runtime):
+    """What a backup cut off by a power cut left stopped, started again before the steps
+    after this one. Setup runs the runtime itself, never the service that does it at a
+    start: that one waits until no upgrade is at work, so a setup of an upgrade that waited
+    for it would wait for itself. A release put back after a failed upgrade does wait for
+    it, so nothing may be left for it either. While another job holds the shared lock, a
+    backup may be at work: nothing is known to be cut off then."""
+    data = Path(ctx.config['data_mount'])
+    if held_lock_reason([(data / 'installer/recovery.lock', True)]):
+        return
+    project = Path(__file__).resolve().parents[1]
+    for job, command, settings, records in CUT_OFF_BACKUPS:
+        if not settings.is_file() or not was_cut_off(data, job, records):
+            continue
+        try:
+            code, said = ask(project, ctx.config, [command, '--config', str(settings)], timeout=RESUME_LONGEST)
+        except (OSError, subprocess.SubprocessError) as exc:
+            code, said = None, str(exc)
+        if code != 0:
+            ctx.log(
+                filled(
+                    NOT_FINISHED, backup=JOB_NAMES[job], reason=native_runtime.reason_of(said, 'It did not say why.')
+                )
+            )
 
 
 def run(ctx):
     if not ctx.apply:
-        ctx.log('Installer preservation available with --apply')
+        ctx.log('This run only looked: no recovery copy was made.')
         return
     dest = preserve(Path(ctx.config['data_mount']), Path(__file__).resolve().parents[1], ctx.config, ctx.log)
-    ctx.log(f'Installer preserved: {dest}/install.sh; config: {dest}/config.json')
+    ctx.log(f'A copy of NekoServer and of your settings is on the apps drive, for recovery: {dest}')
     # Future modules and retries use the persistent configuration copy.
     ctx.config_path = dest / SETTINGS_FILE
+    finish_cut_off_backups(ctx)

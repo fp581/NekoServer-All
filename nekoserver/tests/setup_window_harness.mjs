@@ -3,8 +3,8 @@
    status, {"fail": "gone"} as a server that is no longer there); argv[3] "start"
    presses Start setup on the choose screen. What the page did is printed as JSON. */
 import { setImmediate as settle } from 'node:timers/promises';
-// The first page's cards and part titles, the ones folded under "More options" too (1.1.0:
-// the optional and storage extras are in a closed <details> after the apps).
+// The first page's cards and part titles, the ones folded under "More options" too (the
+// optional and storage extras are in a closed <details> after the apps).
 function firstPageCards() {
   return (elements.extras?.children ?? []).flatMap(node =>
     node.className === 'more-options' ? node.children[1].children : [node]
@@ -70,7 +70,8 @@ globalThis.document = {
     elements[id] ??= element(id);
     return elements[id];
   },
-  createElement: tag => Object.assign(element(tag), { tagName: tag })
+  createElement: tag => Object.assign(element(tag), { tagName: tag }),
+  documentElement: element('html')
 };
 let poll = 0;
 // {"refuseStart": "why"} in any state: Start setup is answered as the server's 409 is.
@@ -121,6 +122,14 @@ globalThis.fetch = async (route, options) => {
   if (state.fail === 'gone') throw new TypeError('Failed to fetch');
   if (state.fail) return { ok: false, status: state.fail, json: async () => ({}) };
   return { ok: true, status: 200, json: async () => state };
+};
+// The window's storage for this session: {"session": {"key": "value"}} in the first state is
+// what an earlier window left there; what is in it at the end is printed.
+const kept = new Map(Object.entries(states[0].session ?? {}));
+globalThis.sessionStorage = {
+  getItem: key => (kept.has(key) ? kept.get(key) : null),
+  setItem: (key, value) => kept.set(key, String(value)),
+  removeItem: key => kept.delete(key)
 };
 const waits = [];
 globalThis.setTimeout = fn => {
@@ -275,14 +284,21 @@ const BEFORE_LOGIN = [
 // Every element under `node`, itself first (a string child is text, not an element).
 const under = node =>
   node ? [node, ...(node.children ?? []).filter(c => c && typeof c === 'object').flatMap(under)] : [];
-// The finishing page: {"finishRetry": true} presses its first "Try this step again".
+// The finishing page: {"finishRetry": true} presses its first "Try this step again",
+// unless it is greyed out (a browser sends no click then).
 function finishRetry(state) {
   if (!state.finishRetry) return;
-  under(elements['finish-page'])
-    .find(node => node.textContent === 'Try this step again')
-    ?.fire('click');
+  const button = under(elements['finish-page']).find(node => node['data-action'] === 'retry');
+  if (!button?.disabled) button?.fire('click');
 }
-const AFTER_LOGIN = [retryCard, leaveCards, chooseOption, finishRetry];
+// {"toggleGroup": 2} opens (or closes) the second heading of the step list, as a person does.
+function toggleGroup(state) {
+  if (!state.toggleGroup) return;
+  const group = elements.steps.children[state.toggleGroup - 1].children[0];
+  group.open = !group.open;
+  group.fire('toggle');
+}
+const AFTER_LOGIN = [retryCard, leaveCards, chooseOption, finishRetry, toggleGroup];
 
 // One poll after another, in order: each step waits for the page to settle, does what the
 // state asks (the plain actions at once, as a person's clicks come; the two that wait for
@@ -305,8 +321,12 @@ await settle();
 const shown = ['choose', 'running', 'finished', 'gone', 'moved', 'finish-closed'].filter(
   id => elements[id] && !elements[id].hidden
 );
-const marks = list =>
-  (list?.children ?? []).map(li => [li.className, li.children[0].textContent, li.children[1].children[0]]);
+// A step's row as "its title: its status" (the status alone is left out when it has none).
+const stepLine = li => {
+  const [title, status] = li.children[1].children;
+  return status.textContent ? title.textContent + ': ' + status.textContent : title.textContent;
+};
+const marks = list => (list?.children ?? []).map(li => [li.className, li.children[0].textContent, stepLine(li)]);
 const cards = firstPageCards()
   .filter(card => card.className.startsWith('extra'))
   .map(card => [
@@ -418,8 +438,8 @@ const groupsOf = list =>
         summary.children[1].textContent,
         summary.children[2].textContent,
         group.open,
-        steps.map(li => li.children[1].children[0]),
-        steps.map(li => cardOf(li.children[1].children.slice(1))).filter(Boolean)
+        steps.map(stepLine),
+        steps.map(li => cardOf(li.children[1].children.slice(2))).filter(Boolean)
       ];
     });
 console.log(
@@ -433,7 +453,7 @@ console.log(
     groupsFinal: groupsOf(elements['steps-final']),
     flatCards: (elements.steps?.children ?? [])
       .filter(li => li.className !== 'group-row')
-      .map(li => cardOf(li.children[1].children.slice(1)))
+      .map(li => cardOf(li.children[1].children.slice(2)))
       .filter(Boolean),
     nowDetails: [
       elements['now-details']?.hidden ?? null,
@@ -449,6 +469,7 @@ console.log(
         button: card.children[card.children.length - 1].textContent
       })),
     savesAtOnce,
+    session: Object.fromEntries(kept),
     parts,
     subs,
     review,
@@ -456,8 +477,9 @@ console.log(
     accounts,
     title: elements['finish-title']?.textContent ?? '',
     shown,
-    badge: elements['phase-badge']?.textContent ?? '',
-    label: elements['finish-label']?.textContent ?? '',
+    badge: elements['phase-badge']?.hidden ? '' : (elements['phase-badge']?.textContent ?? ''),
+    // The state the badge shows, by its fixed name (data-state), whatever its words.
+    badgeState: elements['phase-badge']?.dataset.state ?? null,
     // Every text on the finishing page, in order (its strings too), for what it says.
     finishText: under(elements['finish-page'])
       .flatMap(node => [node.textContent, ...(node.children ?? []).filter(c => typeof c === 'string')])
@@ -475,7 +497,11 @@ console.log(
       .map(row => [
         row.children[0]?.textContent ?? '',
         (row.children[1]?.children ?? []).map(input => input.value),
-        row.children[2]?.textContent ?? ''
+        // The lines under the inputs, each a sentence of its own: read as one.
+        (row.children ?? [])
+          .slice(2)
+          .map(part => part.textContent)
+          .join(' ')
       ]),
     fieldTypes: (elements['ask-page']?.children ?? []).map(row =>
       (row.children[1]?.children ?? []).map(input => input.type)
@@ -558,6 +584,8 @@ console.log(
         )
       ),
     contextHidden: elements['ask-context']?.hidden ?? null,
+    context: elements['ask-context']?.textContent ?? '',
+    said: elements['ask-said']?.hidden ? '' : (elements['ask-said']?.textContent ?? ''),
     logins: (elements['ask-page']?.children ?? [])
       .filter(card => card.className === 'retry login')
       .map(card => ({

@@ -1,7 +1,7 @@
-//! The Drives page (1.0.1), on the control service's side (control.rs; the PIN is already
+//! The Drives page, on the control service's side (control.rs; the PIN is already
 //! checked when these are called, and re-typed for the ops that erase or delete). The
-//! contract is plans/1.0.1-contract.md; the names, paths and words are shared.json's
-//! "storage_jobs", which storage_jobs.py reads too.
+//! names, paths and words are shared.json's "storage_jobs", which storage_jobs.py reads
+//! too.
 //!
 //! As the Media folders page (media_folders.rs): the page never changes anything itself
 //! and never reads a disk. A request is checked field by field, written as request.json
@@ -9,7 +9,9 @@
 //! storage_jobs.py as root. One job at a time; a job cut off by a power cut (its journal
 //! still there) is finished or put back at the next start before anything else is taken.
 use crate::common::{self, SHARED};
+use crate::control::refuse;
 use crate::media_folders::Runner;
+use crate::words::{filled, Technical};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -34,13 +36,17 @@ fn listed(key: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// The Drives page's record of a job that is not finished: until it is, nothing else may
+/// start or stop the apps (apps::journals).
+pub(crate) static JOURNAL: std::sync::LazyLock<PathBuf> =
+    std::sync::LazyLock::new(|| Path::new(fact("state")).join(fact("journal")));
 /// A request younger than this whose service has not started yet is still on its way.
 const ON_ITS_WAY: Duration = Duration::from_secs(60);
-const NOT_STARTED: &str = "The change could not be started, so nothing was changed. Try again; if it keeps failing, restart the server.";
-const STOPPED: &str = "The change stopped before it had finished, and nothing more is changed. Press Look again to see your drives as they are now.";
-const UNFINISHED: &str = "A change to your drives did not finish (the server stopped during it, or a drive it needs is away). Restart the server, or use Try again or Give it up on this page: the change is finished, or put back as it was, before anything else.";
-const NOTHING_WAITS: &str = "No change is waiting to be finished.";
-const ASK_DISK: &str = "Choose the drive again from the list (press Look again).";
+const NOT_STARTED: &str = "The change couldn't start, so nothing was changed. Try again. If it keeps failing, restart your server.";
+const STOPPED: &str = "The change stopped half way, perhaps because your server restarted. Nothing more will change. Press Scan for drives to see your drives as they are now.";
+const UNFINISHED: &str = "A change to your drives stopped half way, because your server stopped during it or a drive it needs is not connected. Connect the drive, then press Retry on this page or restart your server. If you have lost that drive for good, press Finish without that drive. Your server finishes the change, or puts it back as it was, before it starts another one.";
+const NOTHING_WAITS: &str = "No change is waiting to finish.";
+const ASK_DISK: &str = "Press Scan for drives, then choose the drive again from the list.";
 
 /// The page's ops (serve.rs names them) and the job each one starts.
 fn job_of(op: &str) -> Option<&'static str> {
@@ -52,7 +58,7 @@ fn job_of(op: &str) -> Option<&'static str> {
         "app_data_move_back" => "back",
         "app_data_delete_old" => "delete_old",
         "app_mirror_add" => "mirror_add",
-        // A change that could not be finished: tried again, or given up (T1-20).
+        // A change that could not be finished: tried again, or given up.
         "app_data_retry" => "retry",
         "app_data_give_up" => "give_up",
         _ => return None,
@@ -101,7 +107,7 @@ fn hex16(value: &Value) -> Option<&str> {
 /// The request as storage_jobs.py takes it: only the fields the job needs, each one
 /// checked; Err(why) in the person's words. The PIN is never written.
 pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static str> {
-    let job = job_of(op).ok_or("That is not a change this page makes.")?;
+    let job = job_of(op).ok_or("This request is not supported. Reload the page and try again.")?;
     let mut asked = json!({"job": job});
     let disk = |asked: &mut Value| -> std::result::Result<(), &'static str> {
         let id = by_id(&request["disk"]).ok_or(ASK_DISK)?;
@@ -115,19 +121,32 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
     };
     let confirm = |asked: &mut Value| -> std::result::Result<(), &'static str> {
         asked["confirm"] =
-            json!(words(&request["confirm"], 100).ok_or("Type the words shown, to confirm.")?);
+            json!(words(&request["confirm"], 100).ok_or("To confirm, type the words shown.")?);
         Ok(())
     };
     let kind = |asked: &mut Value| -> std::result::Result<(), &'static str> {
         let kind = request["kind"]
             .as_str()
             .filter(|k| listed("kinds").contains(k))
-            .ok_or("Which of your data?")?;
+            .ok_or("Choose which of your files this is for, then try again.")?;
         asked["kind"] = json!(kind);
         Ok(())
     };
+    // A tick the page sends with its window's words, passed on only when it is true:
+    // "beside_ok" for a move, or a move back, that backs a kind up on its own drive
+    // (storage_jobs.py beside_ticked); "old_copy_ok" for releasing a drive that is away
+    // and holds an old copy (release); "extra_ok" for erasing a disk a mirror could take
+    // (use); "saved_ok" for deleting an old copy or set-aside files that may hold the only
+    // copy of a file (delete_old).
+    let tick = |asked: &mut Value, name: &str| {
+        if request[name] == true {
+            asked[name] = json!(true);
+        }
+    };
     let copy = |asked: &mut Value| -> std::result::Result<(), &'static str> {
-        asked["copy"] = json!(hex16(&request["copy"]).ok_or("Which old copy?")?);
+        asked["copy"] =
+            json!(hex16(&request["copy"])
+                .ok_or("Choose which old copy this is for, then try again.")?);
         Ok(())
     };
     match job {
@@ -137,36 +156,38 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             let how = request["how"]
                 .as_str()
                 .filter(|h| ["take_over", "erase"].contains(h))
-                .ok_or("Use the drive as it is, or erase it?")?;
+                .ok_or("Choose whether to use the drive as it is or to erase it.")?;
             asked["how"] = json!(how);
             if how == "erase" {
                 confirm(&mut asked)?;
+                tick(&mut asked, "extra_ok");
             }
         }
         "release" => {
             let drive = request["drive"]
                 .as_str()
                 .filter(|d| crate::drives::extra(d))
-                .ok_or("Which extra drive?")?;
+                .ok_or("Choose which Extra drive this is for, then try again.")?;
             asked["drive"] = json!(drive);
+            tick(&mut asked, "old_copy_ok");
         }
         "move" => {
             kind(&mut asked)?;
-            asked["to"] = json!(place(&request["to"]).ok_or("Move it to which drive?")?);
-            // The tick for a move that backs a kind up on its own drive (storage_jobs.py
-            // beside_backups): passed on only when it is true.
-            if request["beside_ok"] == true {
-                asked["beside_ok"] = json!(true);
-            }
+            asked["to"] = json!(place(&request["to"]).ok_or("Choose the drive to move it to.")?);
+            tick(&mut asked, "beside_ok");
         }
         "back" => {
             kind(&mut asked)?;
             copy(&mut asked)?;
+            tick(&mut asked, "beside_ok");
         }
         "delete_old" => {
             kind(&mut asked)?;
             copy(&mut asked)?;
             confirm(&mut asked)?;
+            // The window's tick that what may be the only copy of a file was saved: the job
+            // checks it itself (storage_jobs.py delete_old, delete_kept).
+            tick(&mut asked, "saved_ok");
         }
         _ => {
             let array = request["array"]
@@ -179,17 +200,13 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
                                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
                     })
                 })
-                .ok_or("Which mirror?")?;
+                .ok_or("Choose which mirror this is for, then try again.")?;
             asked["array"] = json!(array);
             disk(&mut asked)?;
             confirm(&mut asked)?;
         }
     }
     Ok(asked)
-}
-
-fn refuse(code: &str, message: &str) -> Value {
-    json!({"ok": false, "error": code, "message": message})
 }
 
 /// The page's job folder and the state folder, and how it starts the service. One lock:
@@ -218,12 +235,14 @@ impl Storage {
             one: Mutex::new(()),
         }
     }
+    /// No answer in time (a busy server) is not "stopped".
     fn running(&self) -> bool {
-        let (_, said) = (self.run)(&["systemctl", "is-active", fact("unit")]);
-        matches!(
-            said.trim(),
-            "active" | "activating" | "reloading" | "deactivating"
-        )
+        let (code, said) = (self.run)(&["systemctl", "is-active", fact("unit")]);
+        code < 0
+            || matches!(
+                said.trim(),
+                "active" | "activating" | "reloading" | "deactivating"
+            )
     }
     fn waiting(&self) -> bool {
         fs::symlink_metadata(self.folder.join(fact("request")))
@@ -251,12 +270,31 @@ impl Storage {
         look
     }
 
+    /// How the last job ended (result.json): null before the first. One that is there but
+    /// cannot be read (damaged, of another format, or bigger than is read back) is said as
+    /// "unreadable" with its path: shown as no result, it would hide how a change ended.
+    fn result(&self) -> Value {
+        let path = self.state.join(fact("result"));
+        match common::json_from(&path, 200_000) {
+            Ok(found) if found["format"] == fact("format") => found,
+            Err(_) if fs::symlink_metadata(&path).is_err() => Value::Null,
+            _ => json!({
+                "state": "unreadable",
+                "path": path,
+                "message": filled(
+                    "Your server can't tell how the last change to your drives ended, because its record ({file}) is damaged or too big. Press Scan for drives to see where your files are now.",
+                    &[("file", &Technical(path.display()))],
+                ),
+            }),
+        }
+    }
+
     /// /api/status "storage_job": whether a job is at work, how far, and how the last one
     /// ended.
     pub fn job(&self) -> Value {
         let working = self.running() || self.waiting();
         let unfinished = self.unfinished();
-        let mut result = self.read("result", 200_000);
+        let mut result = self.result();
         if !working && !unfinished && result["state"] == "working" {
             result["state"] = json!("failed");
             result["message"] = json!(STOPPED);
@@ -326,14 +364,16 @@ impl Storage {
             .one
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // "Try again" and "Give it up" are for the unfinished change only; every other job
-        // waits for it (T1-20: never a lock for good).
+        // A job at work first: it keeps a journal while it works, which is not a change
+        // that did not finish.
+        if self.running() || self.waiting() {
+            return refuse("E47", fact("busy"));
+        }
+        // "Try again" and "Finish without that drive" are for the unfinished change only; every other job
+        // waits for it, so the unfinished change never locks the page for good.
         let way_on = matches!(asked["job"].as_str(), Some("retry" | "give_up"));
         if self.unfinished() != way_on {
             return refuse("E47", if way_on { NOTHING_WAITS } else { UNFINISHED });
-        }
-        if self.running() || self.waiting() {
-            return refuse("E47", fact("busy"));
         }
         let Ok(id) = crate::control::random_hex(8) else {
             return refuse("E46", NOT_STARTED);
@@ -383,14 +423,24 @@ pub(crate) fn stuck_in(cfg: &Value, journal: &Value, table: &str, by_uuid: &Path
                 "away": away_in(cfg, place, table, by_uuid)})
         })
         .collect();
+    // tried_again: a Try again did not finish it, so Cancel this change is offered even
+    // with every drive there (storage_jobs.py give_up, stuck_advice).
     json!({"job": journal["job"], "kind": journal["request"]["kind"],
-        "committed": journal["committed"] == true, "needs": needs})
+        "committed": journal["committed"] == true, "needs": needs,
+        "tried_again": journal["tried_again"] == true})
 }
-/// Why the drive `place` is away: "missing" (nothing mounted at its folder, or no such
-/// drive), "other" (another filesystem there), None when it is there.
+/// Why a drive is away: nothing at its folder, or its device is gone.
+const AWAY_MISSING: &str = "missing";
+/// Another filesystem is at its folder.
+pub(crate) const AWAY_OTHER: &str = "other";
+/// Pulled and connected again: Linux still holds the old connection until a restart.
+pub(crate) const AWAY_RESTART: &str = "restart";
+/// Why the drive `place` is away (one of the AWAY_ words above), None when it is there. A
+/// drive pulled while the server runs stays in the mount table, so its device is looked at
+/// too (collect.rs dead_mount).
 fn away_in(cfg: &Value, place: &str, table: &str, by_uuid: &Path) -> Option<&'static str> {
     let Some(root) = common::drive_folder(cfg, place) else {
-        return Some("missing");
+        return Some(AWAY_MISSING);
     };
     let key = match place {
         "ssd" => "data_ssd",
@@ -402,13 +452,21 @@ fn away_in(cfg: &Value, place: &str, table: &str, by_uuid: &Path) -> Option<&'st
         .filter(|u| !u.is_empty())
     else {
         // A layout that names no filesystem for it needs its folder.
-        return (!root.is_dir()).then_some("missing");
+        return (!root.is_dir()).then_some(AWAY_MISSING);
     };
     let Some(entry) = common::mount_table_entry_in(table, &root, by_uuid) else {
-        return Some("missing");
+        return Some(AWAY_MISSING);
     };
+    if crate::collect::dead_mount(&entry, &Path::exists) {
+        let connected_again = by_uuid.join(uuid).exists();
+        return Some(if connected_again {
+            AWAY_RESTART
+        } else {
+            AWAY_MISSING
+        });
+    }
     let now = entry.split(' ').next().unwrap_or("");
-    (!now.is_empty() && now != uuid).then_some("other")
+    (!now.is_empty() && now != uuid).then_some(AWAY_OTHER)
 }
 /// The drive whose folder holds `path`, the deepest one.
 fn place_holding(cfg: &Value, path: &Path) -> Option<String> {
@@ -439,15 +497,17 @@ pub fn answer(storage: &Storage, op: &str, request: &Value, cfg: &Value) -> Opti
     Some(storage.start(op, request))
 }
 
-/// A kind's name on the page ("Photos", "Films and shows").
-fn kind_name(kind: &str) -> String {
-    let said = facts()["kind_words"][kind].as_str().unwrap_or(kind);
-    let said = said.strip_prefix("your ").unwrap_or(said);
-    let mut chars = said.chars();
-    chars
-        .next()
-        .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
-        .unwrap_or_default()
+/// A kind's name on the page (storage_jobs.py KIND_NAMES says the same).
+pub(crate) fn kind_name(kind: &str) -> String {
+    match kind {
+        "backups" => "Backups",
+        "photos" => "Photos",
+        "movies" => "Films and shows",
+        "music" => "Music",
+        "cloud" => "Nextcloud files",
+        other => other,
+    }
+    .to_string()
 }
 
 /// /api/status "data_kinds": where each kind of data is (the settings), and from the last
@@ -467,18 +527,20 @@ pub fn data_kinds(cfg: &Value, look: &Value) -> Vec<Value> {
                 .as_str()
                 .filter(|p| place(&json!(p)).is_some())
                 .unwrap_or(fallback);
-            let old = look["old_copies"]
+            // Every old copy of the kind, the newest first: each has its own row and Delete.
+            let mut old: Vec<Value> = look["old_copies"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter(|c| c["kind"] == kind)
-                .max_by(|a, b| {
-                    a["at"]
-                        .as_f64()
-                        .unwrap_or(0.0)
-                        .total_cmp(&b["at"].as_f64().unwrap_or(0.0))
-                })
-                .cloned();
+                .cloned()
+                .collect();
+            old.sort_by(|a, b| {
+                b["at"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+                    .total_cmp(&a["at"].as_f64().unwrap_or(0.0))
+            });
             let size = &look["sizes"][kind];
             json!({
                 "kind": kind,
@@ -487,7 +549,7 @@ pub fn data_kinds(cfg: &Value, look: &Value) -> Vec<Value> {
                 "place_words": crate::drives::drive_words(place),
                 "bytes": size["bytes"].as_u64(),
                 "measured_at": size["at"].as_f64(),
-                "old_copy": old,
+                "old_copies": old,
                 "targets": look["targets"][kind].as_array().cloned().unwrap_or_default(),
                 // Backed up on the drive it is on (the last look; the backups page's "same drive").
                 "same_drive": look["same_drive"].as_array().is_some_and(|k| k.iter().any(|v| v.as_str() == Some(kind))),
@@ -503,7 +565,7 @@ mod tests {
 
     /// The collector's settings as setup writes them for a server with photos, music and
     /// Nextcloud's files on the media drive and no third drive (tests/golden, made by
-    /// dashboard.collector_settings): each kind is shown where it is (T1-1).
+    /// dashboard.collector_settings): each kind is shown where it is.
     #[test]
     fn each_kind_is_where_the_settings_setup_writes_say() {
         let cfg: Value = serde_json::from_str(include_str!(
@@ -523,7 +585,8 @@ mod tests {
         asked: Mutex<Vec<String>>,
     }
     fn storage(name: &str) -> (Storage, Arc<Systemd>, PathBuf) {
-        let root = std::env::temp_dir().join(format!("neko-storage-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-storage-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("state")).unwrap();
         let systemd = Arc::new(Systemd {
@@ -550,7 +613,7 @@ mod tests {
             "size_bytes": 4_000_787_030_016u64, "how": "erase", "confirm": "4 TB 4567", "pin": "123456"})
     }
 
-    /// Contract §3: each field checked, only the ones the job needs passed on, the PIN never.
+    /// Each field checked, only the ones the job needs passed on, the PIN never.
     #[test]
     fn every_field_is_checked_and_only_the_needed_ones_go_on() {
         assert_eq!(
@@ -570,7 +633,7 @@ mod tests {
         assert!(needs_pin("app_drive_use", &erase()));
         assert!(needs_pin("app_data_delete_old", &json!({})));
         assert!(needs_pin("app_mirror_add", &json!({})));
-        // Try again and Give it up (T1-18): the PIN again, nothing else asked.
+        // Try again and Finish without that drive: the PIN again, nothing else asked.
         for op in ["app_data_retry", "app_data_give_up"] {
             assert!(needs_pin(op, &json!({})), "{op}");
             let asked = checked(op, &json!({"kind": "photos", "to": "d3", "pin": "1"})).unwrap();
@@ -629,6 +692,24 @@ mod tests {
             .unwrap(),
             json!({"job": "move", "kind": "photos", "to": "d3"})
         );
+        // A move back takes the same tick (it may put a kind beside its backups too).
+        let old = "0123456789abcdef";
+        assert_eq!(
+            checked(
+                "app_data_move_back",
+                &json!({"kind": "photos", "copy": old, "beside_ok": true})
+            )
+            .unwrap(),
+            json!({"job": "back", "kind": "photos", "copy": old, "beside_ok": true})
+        );
+        assert_eq!(
+            checked(
+                "app_data_move_back",
+                &json!({"kind": "photos", "copy": old, "beside_ok": 1})
+            )
+            .unwrap(),
+            json!({"job": "back", "kind": "photos", "copy": old})
+        );
         for to in ["d2", "d100", "d03", "/mnt/x", "hdd"] {
             assert!(
                 checked("app_data_move", &json!({"kind": "photos", "to": to})).is_err(),
@@ -645,6 +726,24 @@ mod tests {
             .unwrap(),
             json!({"job": "release", "drive": "d3"})
         );
+        // The tick that an away drive's old copy is then forgotten goes on; only true.
+        for (tick, passed) in [(json!(true), true), (json!("yes"), false)] {
+            let asked = checked(
+                "app_drive_release",
+                &json!({"drive": "d3", "old_copy_ok": tick}),
+            )
+            .unwrap();
+            assert_eq!(asked.get("old_copy_ok").is_some(), passed, "{asked}");
+        }
+        // The tick for erasing a disk a mirror could take goes on with an erase; only true.
+        let mut extra = erase();
+        extra["extra_ok"] = json!(true);
+        assert_eq!(checked("app_drive_use", &extra).unwrap()["extra_ok"], true);
+        extra["extra_ok"] = json!(1);
+        assert!(checked("app_drive_use", &extra)
+            .unwrap()
+            .get("extra_ok")
+            .is_none());
         // A kernel name of any length is no stable name, nor one of a known kind only.
         for disk in ["sdcdefghijk", "md127abcdef", "ata-"] {
             let mut wrong = erase();
@@ -653,6 +752,13 @@ mod tests {
         }
         let copy = json!({"kind": "music", "copy": "0123456789abcdef", "confirm": "delete music"});
         assert!(checked("app_data_delete_old", &copy).is_ok());
+        // The tick that what may be the only copy of a file was saved goes on; only true.
+        for (tick, passed) in [(json!(true), true), (json!(1), false)] {
+            let mut ticked = copy.clone();
+            ticked["saved_ok"] = tick;
+            let asked = checked("app_data_delete_old", &ticked).unwrap();
+            assert_eq!(asked.get("saved_ok").is_some(), passed, "{asked}");
+        }
         assert_eq!(
             checked("app_data_move_back", &copy).unwrap(),
             json!({"job": "back", "kind": "music", "copy": "0123456789abcdef"})
@@ -705,11 +811,11 @@ mod tests {
         assert_eq!(cut["error"], "E47");
         let said = cut["message"].as_str().unwrap();
         assert!(
-            said.contains("Try again") && said.contains("Give it up"),
+            said.contains("Retry") && said.contains("Finish without that drive"),
             "{said}"
         );
         assert!(s.job()["unfinished"] == true);
-        // T1-20: "Try again" and "Give it up" are the way on past it, never a lock for good.
+        // "Try again" and "Finish without that drive" are the way on past it, never a lock for good.
         assert_eq!(
             checked("app_data_retry", &json!({"x": 1})).unwrap(),
             json!({"job": "retry"})
@@ -732,11 +838,26 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// The stuck job (T1-18) as /api/status gives it: the drives it needs, and which is
+    /// A request while a move runs (its journal is written while it works) is told the
+    /// page is busy, never that a change did not finish and the server needs a restart.
+    #[test]
+    fn a_request_during_a_running_move_is_told_busy() {
+        let (s, systemd, root) = storage("busy");
+        systemd.active.store(true, Ordering::SeqCst);
+        fs::write(root.join("state/journal.json"), "{}").unwrap();
+        for op in ["app_storage_look", "app_data_retry"] {
+            let said = s.start(op, &json!({}));
+            assert_eq!(said["error"], "E47", "{op}");
+            assert_eq!(said["message"], fact("busy"), "{op}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The stuck job as /api/status gives it: the drives it needs, and which is
     /// away and why (nothing mounted there, another filesystem there, or there).
     #[test]
     fn a_stuck_job_names_the_drives_it_needs_and_the_one_that_is_away() {
-        let root = std::env::temp_dir().join(format!("neko-stuck-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-stuck-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let by_uuid = root.join("by-uuid");
         fs::create_dir_all(&by_uuid).unwrap();
@@ -759,8 +880,13 @@ mod tests {
         assert_eq!(
             stuck,
             json!({"job": "move", "kind": "photos", "committed": true, "needs": [
-                {"place": "media", "words": "Media and backups drive", "away": null},
-                {"place": "d3", "words": "Extra drive d3", "away": "other"}]})
+                {"place": "media", "words": "Media drive", "away": null},
+                {"place": "d3", "words": "Extra drive d3", "away": "other"}], "tried_again": false})
+        );
+        let tried = json!({"job": "move", "tried_again": true, "undo": {}});
+        assert_eq!(
+            stuck_in(&cfg, &tried, &table, &by_uuid)["tried_again"],
+            true
         );
         // Leaving a lost drive: only the one it went to.
         let left = json!({"job": "back", "undo": {"here": "d4", "to": "media", "here_away": true}});
@@ -789,6 +915,43 @@ mod tests {
         fs::write(state.join("state/journal.json"), "{}").unwrap();
         assert_eq!(s.job_with(&cfg)["stuck"]["needs"], json!([]));
         let _ = fs::remove_dir_all(&state);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A drive pulled while the server runs stays in the mount table, on a device that is
+    /// gone: it is not connected. Plugged in again, it gets a new device name, and the old
+    /// mount stays dead until a restart.
+    #[test]
+    fn a_drive_pulled_during_a_move_is_not_called_connected() {
+        let root = crate::testkit::temp_dir().join(format!("neko-pulled-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let by_uuid = root.join("by-uuid");
+        fs::create_dir_all(&by_uuid).unwrap();
+        let cfg = json!({"data_mount": "/srv/nekoserver", "media_mount": "/mnt/nekoserver-media",
+            "storage": {"d3": {"uuid": "cccc"}}});
+        let on = |device: &str| {
+            format!("37 30 253:49 / /mnt/nekoserver-drives/d3 rw - ext4 {device} rw\n")
+        };
+        let pulled = on("/dev/neko-test-pulled1");
+        assert_eq!(
+            away_in(&cfg, "d3", &pulled, &by_uuid),
+            Some(AWAY_MISSING),
+            "pulled"
+        );
+        let device = root.join("vde1");
+        fs::write(&device, b"").unwrap();
+        std::os::unix::fs::symlink(&device, by_uuid.join("cccc")).unwrap();
+        assert_eq!(
+            away_in(&cfg, "d3", &pulled, &by_uuid),
+            Some(AWAY_RESTART),
+            "connected again, the old mount still there"
+        );
+        let mounted = on(&device.to_string_lossy());
+        assert_eq!(
+            away_in(&cfg, "d3", &mounted, &by_uuid),
+            None,
+            "after the restart"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -826,6 +989,37 @@ mod tests {
         assert_eq!(job["step_words"], "Copying your photos");
         assert_eq!(job["progress"]["bytes_done"], 5);
         assert_eq!(job["progress"]["percent"], 50.0);
+        // common::probe's answer when systemctl did not answer in time.
+        let late = Storage::new(
+            root.join("run"),
+            root.join("state"),
+            Arc::new(|_: &[&str]| (-1, String::new())),
+        );
+        assert_eq!(late.job()["result"]["state"], "working");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A result too big to read, or damaged, is said as such, with where it is: never as
+    /// no result at all, which would hide how the last change ended.
+    #[test]
+    fn a_result_that_cannot_be_read_is_said() {
+        let (s, _, root) = storage("unreadable");
+        let path = root.join("state/result.json");
+        let left = vec!["/mnt/nekoserver-drives/d3/a-long-path-left-behind"; 8000];
+        common::atomic_json(
+            &path,
+            &json!({"format": "neko-storage-v1", "id": "aa", "job": "move", "state": "problem", "left": left}),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let result = &s.job()["result"];
+            assert_eq!(result["state"], "unreadable", "{result}");
+            let message = result["message"].as_str().unwrap();
+            assert!(message.contains(&*path.to_string_lossy()), "{message}");
+            fs::write(&path, b"{\"format\": \"neko-storage-v1\", \"state\": ").unwrap();
+        }
+        fs::remove_file(&path).unwrap();
+        assert_eq!(s.job()["result"], Value::Null, "no result yet");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -843,7 +1037,17 @@ mod tests {
         assert_eq!(row("photos")["place"], "d3");
         assert_eq!(row("photos")["place_words"], "Extra drive d3");
         assert_eq!(row("photos")["bytes"], 7);
-        assert_eq!(row("photos")["old_copy"]["copy"], "b");
+        let photos = row("photos");
+        let copies: Vec<&Value> = photos["old_copies"].as_array().unwrap().iter().collect();
+        assert_eq!(
+            copies
+                .iter()
+                .map(|c| c["copy"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["b", "a"],
+            "every old copy of a kind is listed, the newest first"
+        );
+        assert_eq!(row("movies")["old_copies"], json!([]));
         assert_eq!(row("photos")["targets"][0]["to"], "media");
         assert_eq!(
             row("music")["place"],
@@ -852,7 +1056,7 @@ mod tests {
         );
         assert_eq!(row("movies")["words"], "Films and shows");
         assert_eq!(row("backups")["place"], "media");
-        assert_eq!(row("backups")["place_words"], "Media and backups drive");
+        assert_eq!(row("backups")["place_words"], "Media drive");
         assert_eq!(row("cloud")["bytes"], Value::Null);
         assert_eq!(row("cloud")["targets"], json!([]));
         assert_eq!(row("photos")["same_drive"], false);

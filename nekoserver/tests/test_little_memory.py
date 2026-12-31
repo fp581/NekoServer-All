@@ -1,8 +1,9 @@
-"""Deep check 275: a computer with little memory (here: 1 GB of address space). The card
-restore tool's progress file and the recovery menu's list of a backup's files were read
-with one read(1 GB + 1), which sets that much memory aside before reading anything: the
-restore stopped with MemoryError however small the file. Each now reads a chunk at a time."""
+"""A computer with little memory (here: 1 GB of address space). The card restore tool's
+progress file and the recovery menu's list of a backup's files are read a chunk at a time:
+one read(1 GB + 1) sets that much memory aside before reading anything, and the restore
+would stop with MemoryError however small the file."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import gzip
 import json
 import resource

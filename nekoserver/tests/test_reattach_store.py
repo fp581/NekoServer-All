@@ -2,6 +2,7 @@
 empty folder tree in /var/lib/docker (the same test setup uses), and still refuses a
 default store with containers, images or volumes in it."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import json
 import platform
@@ -108,10 +109,8 @@ class ReattachDefaultStoreTests(unittest.TestCase):
             self.preview()
 
     def test_settings_of_another_server_are_refused_with_what_differs_and_what_to_use(self):
-        """Plan 149, run for real on two ext4 images with another server's settings: the
-        refusals said only "Recovery checkpoint storage differs", "Recovery media UID/GID
-        differs; no automatic ownership changes" and "Preserved installer storage
-        configuration differs", naming neither what differs nor which settings to use."""
+        """A store reattached with another server's settings: each refusal names what differs
+        and which settings to use, not only "Recovery checkpoint storage differs"."""
         kept = '/bundle/config.json'
         other = {**self.config, 'storage': {'data_ssd': {'uuid': 'bbbb-2222'}}}
         with self.assertRaises(RuntimeError) as drives:
@@ -122,7 +121,7 @@ class ReattachDefaultStoreTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as owners:
             recovery_tools.reattach(uid, Path('/bundle'))
         self.assertIn(
-            'media account 1001:1001, but the apps\' files on this SSD belong to 1000:1000', str(owners.exception)
+            'media account 1001:1001, but the apps\' files on this drive belong to 1000:1000', str(owners.exception)
         )
         self.assertIn('--config ' + kept, str(owners.exception))
         # The settings kept with NekoServer's copy on the SSD, compared by verify_bundle.
@@ -183,7 +182,9 @@ class ReattachDefaultStoreTests(unittest.TestCase):
     def test_without_the_ssds_uuid_nothing_is_reattached(self):
         """`reattach --apply` without --confirm: refused, with the command to run."""
         with mock.patch.object(recovery_tools, 'require_root'):
-            with self.assertRaisesRegex(RuntimeError, "Nothing was changed: reattaching needs your SSD's UUID"):
+            with self.assertRaisesRegex(
+                RuntimeError, 'Nothing was changed: reattaching needs the UUID of your apps drive'
+            ):
                 recovery_tools.reattach(self.config, Path('/bundle'), True)
 
 

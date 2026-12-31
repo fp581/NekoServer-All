@@ -1,7 +1,7 @@
-"""0.50.0 gate run A: with Docker stopped, the connecting step said each app was
-"unavailable" and blamed Jellyfin's setup. It now says Docker is down first, in words the
-retry page has a fix for."""
+"""With Docker stopped, the connecting step says Docker is down first, in words the retry
+page has a fix for, rather than calling each app "unavailable" and blaming its setup."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import subprocess
 import sys
 import unittest
@@ -21,7 +21,7 @@ class DockerDownTests(unittest.TestCase):
         down = mock.Mock(return_value=SimpleNamespace(returncode=1, stdout='', stderr='Cannot connect'))
         with self.assertRaises(RuntimeError) as stopped:
             onboarding.docker_running(down)
-        self.assertEqual(known_fixes.fix_for(str(stopped.exception))['id'], 'docker_down')
+        self.assertEqual(stopped.exception.reason_id, 'docker_down')
         missing = mock.Mock(side_effect=FileNotFoundError('docker'))
         with self.assertRaises(RuntimeError):
             onboarding.docker_running(missing)

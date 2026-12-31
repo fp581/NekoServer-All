@@ -20,11 +20,13 @@ import setup_progress
 # file, then goes through setup_progress and reaches the setup window too.
 setup_progress.own_prompts()
 
+import backup_secrets
 import capabilities
 import guided_setup
 import host
 import known_fixes
 import resume_checks
+from translatable import counted, filled, listed, technical
 from neko_common import (
     atomic_json,
     mount_path,
@@ -40,17 +42,34 @@ from neko_common import (
     BUNDLE_MANIFEST,
     MEDIA_APPS,
     OPTIONAL_STEPS,
+    PHOTO_SCHEDULE_DEFAULT,
     readable_output,
     stopping_on_hangup,
 )
 from neko_common import mounted_here
 
-# The installer's own log lines (a step's status), as against a step's own words.
-MARKERS = ('START ', 'PASS ', 'FAILED ', 'NEEDS SETUP ', 'UNAVAILABLE ', 'BLOCKED ', 'Finished:')
+# The installer's own log lines (a step's status), as against a step's own words. A file
+# format, not prose: upgrade.py (this release's and the release an upgrade or its way back
+# runs: FAILED_LINE, FINISHED_LINE, STARTED_LINE), the setup window (setup_progress.py,
+# where they are written down, as that file is loaded before this one), the Drives page's
+# jobs (storage_jobs.py refused_place) and CI (real-apps.yml) read install.log by these
+# words. Never reword or translate them (tests/test_installer_log_format.py pins their bytes).
+from setup_progress import (
+    LOG_BLOCKED,
+    LOG_FAILED,
+    LOG_FINISHED,
+    LOG_NEEDS_SETUP,
+    LOG_PASS,
+    LOG_START,
+    LOG_UNAVAILABLE,
+    STEP_MARKERS,
+)
+
+MARKERS = (*STEP_MARKERS, LOG_FINISHED)
 # What a setup run ends with (install.sh hands it on): 0 when every step is done, WAITING
 # when a step only waits for you (Tailscale's sign-in, say) or for such a step, STEP_FAILED
-# when a step failed. Until 0.48.1 a failed step ended with 1 as well, and the upgrade
-# took it for a step that waits (upgrade.setup_problem). 2 is an error before any step
+# when a step failed. A failed step must not end with 1 (WAITING): the upgrade would take
+# it for a step that waits (upgrade.setup_problem). 2 is an error before any step
 # ran and 130 Ctrl+C; install.sh's own refusals end with 1, 3 or 4 before this program
 # starts, so STEP_FAILED is none of those.
 WAITING, STEP_FAILED = 1, 5
@@ -78,8 +97,8 @@ class Context:
     def persist_config(self):
         """Save what this run changed in the settings (drives chosen, say) into the settings
         file as it is now. A change made to the file meanwhile is kept: the run never writes
-        back the settings it read at the start over it (gate run C10: a fix made while the
-        run went on was undone, and "Retry this step" failed again). The file keeps its
+        back the settings it read at the start over it, so a fix made while the run goes on
+        is not undone (and "Retry this step" can use it). The file keeps its
         owner, and setup runs as root."""
         for path in dict.fromkeys(p for p in (self.original_config_path, self.config_path) if p is not None):
             owner = (path.stat().st_uid, path.stat().st_gid) if path.exists() else None
@@ -90,7 +109,7 @@ class Context:
         from neko_common import extra_drives, read_places, write_places
 
         # Once the Drives page has recorded the places, a change setup makes to them is
-        # recorded too; a server that never used it gets no record (T1-17).
+        # recorded too; a server that never used it gets no record.
         if read_places() is not None:
             # A drive this run had and took out (given up) leaves the record too.
             gone = set(extra_drives(self.saved)) - set(extra_drives(self.config))
@@ -126,8 +145,8 @@ def merged(before, after, now):
 
 def read_json(path):
     """A settings or state file (.json): absolute, no '..', no symlinks along the way.
-    Named, with what is wrong: Python's own words ("Expecting value: line 1 column 1",
-    "[Errno 2] No such file or directory") were all setup said before."""
+    Named, with what is wrong, not with Python's own words alone ("Expecting value: line 1
+    column 1", "[Errno 2] No such file or directory")."""
     try:
         return read_settings(path)
     except RuntimeError as exc:
@@ -176,13 +195,14 @@ def ordered(modules, selected):
 
 
 # Errors of setup's own code: their text alone ("'data_ssd'" from a KeyError) tells a
-# person nothing, so the reason says what happened and what to do (deep check 291).
+# person nothing, so the reason says what happened and what to do.
 CODE_ERRORS = (LookupError, TypeError, AttributeError, NameError, AssertionError, ArithmeticError, RecursionError)
 
 
 def code_error_reason(exc, log_path=None):
     """Plain words for a slip in setup's own code, with the raw detail (and where it
-    happened) kept in brackets for a bug report."""
+    happened) kept in brackets for a bug report: a KnownFailure (OWN_CODE) whose words
+    are the reason."""
     detail = type(exc).__name__ + (f' {exc}' if str(exc) else '')
     frames = traceback.extract_tb(exc.__traceback__) if exc.__traceback__ else []
     if frames:
@@ -191,9 +211,11 @@ def code_error_reason(exc, log_path=None):
         shown = where.relative_to(here) if where.is_relative_to(here) else where.name
         detail += f' in {shown}, line {frames[-1].lineno}'
     log = f'the setup log ({log_path})' if log_path else 'the setup log'
-    return (
+    return known_fixes.KnownFailure(
         f'Setup stopped on an unexpected problem in its own code ({detail}). Run setup again: '
-        f'it starts this step over. If it stops here again, send {log} with a bug report.'
+        f'it starts this step over. If it stops here again, send {log} with a bug report.',
+        known_fixes.OWN_CODE,
+        f'Setup stopped on an unexpected problem in its own code ({detail})',
     )
 
 
@@ -215,16 +237,36 @@ def failure_reason(exc):
     if str(exc):
         return str(exc)
     if isinstance(exc, EOFError):
-        return 'Stopped at a question (end of input); run setup again in a terminal'
+        return 'Setup stopped at a question that got no answer (end of input, such as Ctrl+D). Run setup again in a terminal.'
     return type(exc).__name__
 
 
-def stopped_by_hand(states, name, state_path, log):
-    """Stopped with Ctrl+C: recorded as such (not "running"), so the next run starts this
-    step again; the setup then ends without a traceback."""
-    states[name] = {'status': 'failed', 'reason': 'Stopped with Ctrl+C'}
+def failed_record(exc, log_path):
+    """A failed step's state: its reason, with its kind (known_fixes) and its first
+    sentence when the failure names them."""
+    if isinstance(exc, CODE_ERRORS):
+        exc = code_error_reason(exc, log_path)
+    record = {'status': 'failed', 'reason': failure_reason(exc)}
+    if isinstance(exc, subprocess.TimeoutExpired):
+        reason_id = 'download_timeout' if host.downloads(exc.cmd) else 'server_slow'
+    else:
+        reason_id = known_fixes.reason_id_of(exc)
+    if reason_id:
+        record['reason_id'] = reason_id
+    if known_fixes.short_of(exc):
+        record['short'] = known_fixes.short_of(exc)
+    return record
+
+
+def step_stopped(states, name, state_path, log, reason):
+    """Stopped with Ctrl+C, or the whole run ended (SystemExit: recovery_tools.set_aside
+    found an unfinished monthly update): recorded as such, not "running", which would say
+    a power cut, so the next run starts this step again; the setup then ends without a
+    traceback. The step keeps its start, so an add cut off this way is seen as cut off
+    (collect.rs step_cut_off)."""
+    states[name] = {'status': 'failed', 'reason': reason, 'started_at': states[name].get('started_at')}
     atomic_json_write(state_path, states)
-    log(f'STOPPED {name}: Ctrl+C')
+    log(f'STOPPED {name}: {reason}')
 
 
 # Every setup run adds to its log (each upgrade and "Run setup again" too), so it grew for
@@ -261,8 +303,8 @@ def atomic_json_write(path, data):
 # Settings every installation needs, with what they are for (shown when one is missing).
 REQUIRED = {
     'data_mount': 'where the apps drive is mounted',
-    'media_mount': 'where the media and backups drive is mounted',
-    'external_backup_mount': 'where the offline backup drive is mounted',
+    'media_mount': 'where the media drive is mounted',
+    'external_backup_mount': 'where the USB backup drive is mounted',
 }
 
 
@@ -284,13 +326,30 @@ def require_settings(config):
 # cannot tell that from a choice, so fewer backups are never kept without asking: setup
 # asks once (when someone is at the keyboard), and the answer is kept.
 # (group, key, earlier default, current default, what is counted)
-# (The nightly app and settings backups, 14 before v0.30.0 and 7 until 0.50.0, are
-# reviewed by review_backup_counts since 0.50.0: their count is 1 to 7 now, 3 by default.)
+# (The nightly app and settings backups have their own review, review_backup_counts:
+# their count is 1 to 7, 3 by default.)
 RETIRED_DEFAULTS = (('photos', 'database_keep', 8, 4, 'weekly Immich database copies'),)
 
 # Set in the settings once the earlier defaults were reviewed: a number seen after that is
 # someone's choice, also when it equals an earlier default.
 RETENTION_REVIEWED = 'retention_reviewed'
+
+
+# The log's line for each earlier count (retire_old_defaults, review_backup_counts): changed
+# on a yes, else kept as it is (every one kept, or a number of them).
+FEWER_FROM_NOW = 'Backups: the newest {new} {what} are kept from now on, not {old}.'
+OLD_COUNT_STAYS = (
+    'Backups: the newest {old} {what} are still kept. New servers keep {new}. To change it, set "{key}" under '
+    '"{group}" in my-config.json.'
+)
+COUNT_STAYS = (
+    'Backups: {kept} are still kept, as before. New servers keep {default}, and at most {most}. Setup deleted no '
+    'backup. To change it, use the page "When should backups run?" when you run setup again.'
+)
+EVERY_ONE_STAYS = (
+    'Backups: {kept} is still kept, as before. New servers keep {default}, and at most {most}. Setup deleted no '
+    'backup. To change it, use the page "When should backups run?" when you run setup again.'
+)
 
 
 def retire_old_defaults(config, ask=None):
@@ -307,11 +366,10 @@ def retire_old_defaults(config, ask=None):
             continue
         if ask is not None and ask(keep_fewer_words(old, new, what)) is True:
             options[key] = new
-            lines.append(f'Backups: the newest {new} {what} are kept from now on, not {old}')
+            lines.append(filled(FEWER_FROM_NOW, new=new, what=what, old=old))
         else:
             lines.append(
-                f'Backups: the newest {old} {what} stay kept (the default is {new} now; '
-                f'set "{key}" under "{group}" in my-config.json to change it)'
+                filled(OLD_COUNT_STAYS, old=old, what=what, new=new, key=technical(key), group=technical(group))
             )
     if ask is None and lines:
         return lines, False  # asked when someone is at the keyboard
@@ -320,7 +378,7 @@ def retire_old_defaults(config, ask=None):
 
 
 def review_backup_counts(config, ask=None, held=None):
-    """0.50.0 keeps 3 nightly app backups and 3 nightly settings backups on a new server,
+    """A new server keeps 3 nightly app backups and 3 nightly settings backups,
     and 1 to 7 at most. A server set up earlier may keep more (up to 3650), or every one
     (0). Such a count is never changed, and nothing is removed, without the person's yes:
     it is marked as the earlier setting and goes on working as it did. With `ask` (a
@@ -348,55 +406,25 @@ def review_backup_counts(config, ask=None, held=None):
                 + backup_plan.rule(group)
             )
         else:
-            lines.append(
-                f'Backups: {kept} stay kept, as before (new servers keep {backup_plan.DEFAULT}, at most '
-                f'{backup_plan.MOST}); nothing was removed. The backup page of setup changes it'
-            )
+            stays = EVERY_ONE_STAYS if keep == 0 else COUNT_STAYS
+            lines.append(filled(stays, kept=kept, default=backup_plan.DEFAULT, most=backup_plan.MOST))
     if ask is None and waiting:
         return lines, marked  # asked when someone is at the keyboard
     config[backup_plan.REVIEWED] = True
     return lines, True
 
 
-# Set in the settings once the release channel was reviewed (1.0.0): a "beta" seen after
-# that is the owner's choice and is kept.
-CHANNEL_REVIEWED = 'channel_reviewed'
-
-
-def stable_channel_once(config):
-    """1.0.0 makes "stable" the default channel. Before it, every settings file said
-    "beta" (the template did), and a file cannot tell that from a choice, so a "beta"
-    from before 1.0.0 moves to "stable" once, without a question (the dashboard's
-    upgrade has nobody at the keyboard), with a line saying how to get betas back.
-    Returns (lines for the log, whether the settings changed)."""
-    if config.get(CHANNEL_REVIEWED) is True:
-        return [], False
-    options = config.get('maintenance')
-    lines = []
-    if isinstance(options, dict) and options.get('nekoserver_channel') == 'beta':
-        options['nekoserver_channel'] = 'stable'
-        lines.append(
-            'Updates: this server is offered stable NekoServer releases only from now on '
-            '(stable is the default since 1.0.0). To be offered betas again, press Join the beta '
-            'on the dashboard\'s Updates page, NekoServer tab'
-        )
-    config[CHANNEL_REVIEWED] = True
-    return lines, True
-
-
 def review_retention(ctx, apply):
     """The earlier backup counts reviewed (retire_old_defaults, review_backup_counts),
-    asking only when someone is at the keyboard, and the channel moved to stable once
-    (stable_channel_once); the answers saved with --apply."""
+    asking only when someone is at the keyboard; the answers saved with --apply."""
     import backup_plan
 
     ask = guided_setup.yes_no if apply and sys.stdin.isatty() else None
     lines, changed = retire_old_defaults(ctx.config, ask)
     more, counts = review_backup_counts(ctx.config, ask, lambda group: backup_plan.held(ctx.config, group))
-    moved, channel = stable_channel_once(ctx.config)
-    for line in lines + more + moved:
+    for line in lines + more:
         ctx.log(line)
-    if (changed or counts or channel) and apply:
+    if (changed or counts) and apply:
         ctx.persist_config()
 
 
@@ -406,7 +434,7 @@ def old_switches_defaulted(config):
     for group, defaults in (
         ('monitoring', {'enabled': False}),
         ('music', {'backup_enabled': False}),
-        ('photos', {'backup_schedule': 'weekly'}),
+        ('photos', {'backup_schedule': PHOTO_SCHEDULE_DEFAULT}),
     ):
         options = config.setdefault(group, {})
         if not isinstance(options, dict):
@@ -467,27 +495,41 @@ def validate_config(config):
         raise InstallerError('Photo archive must be separate from the Immich upload tree')
     problem = services_problem(config.get('media', {}).get('services'))
     if problem:
-        raise InstallerError(
-            f'"services" under "media" in the settings file {problem}. It lists the media apps by name: '
-            + ', '.join(MEDIA_APPS)
-            + '. Fix that line, or copy it from config.json in this folder'
-        )
+        raise InstallerError(filled(SERVICES_FIX, problem=problem, apps=listed(MEDIA_APPS, 'plain')))
+
+
+# A wrong "services" line under "media" (services_problem), then how to fix it.
+SERVICES_FIX = (
+    '{problem} The line lists the media apps by name, from these: {apps}. Fix that line, or copy it from '
+    'config.json in this folder'
+)
+SERVICES_MISSING = 'The settings file has no "services" line under "media".'
+SERVICES_NOT_A_LIST = (
+    'The "services" line under "media" in the settings file must list at least one app, like ["jellyfin"].'
+)
+SERVICES_UNKNOWN = {
+    'one': 'The "services" line under "media" in the settings file names an app NekoServer does not have: {apps}.',
+    'other': 'The "services" line under "media" in the settings file names apps NekoServer does not have: {apps}.',
+}
+SERVICES_TWICE = {
+    'one': 'The "services" line under "media" in the settings file names an app twice: {apps}.',
+    'other': 'The "services" line under "media" in the settings file names apps twice: {apps}.',
+}
 
 
 def services_problem(selected):
     """What is wrong with the media apps a settings file lists (`media.services`), in
-    words, or None. Named, so that a name mistyped by hand is found (plan 96: setup only
-    said "must contain unique known services")."""
+    words, or None. Each wrong name is named, so that a name mistyped by hand is found."""
     if selected is None:
-        return 'is missing'
+        return SERVICES_MISSING
     if not isinstance(selected, list) or not selected:
-        return 'must be a list of at least one app, like ["jellyfin"]'
-    unknown = [name for name in selected if name not in MEDIA_APPS]
+        return SERVICES_NOT_A_LIST
+    unknown = [technical(str(name)) for name in selected if name not in MEDIA_APPS]
     if unknown:
-        return 'names an app NekoServer does not have: ' + ', '.join(str(name) for name in unknown)
+        return counted(len(unknown), SERVICES_UNKNOWN, apps=listed(unknown, 'plain'))
     twice = sorted({name for name in selected if selected.count(name) > 1})
     if twice:
-        return 'names an app twice: ' + ', '.join(twice)
+        return counted(len(twice), SERVICES_TWICE, apps=listed([technical(name) for name in twice], 'plain'))
     return None
 
 
@@ -521,21 +563,26 @@ def save_profiles(ctx, added, changed, apply):
 
 def record_profile(path, profile, plan, previous, log):
     """The steps this server is set up with, for the upgrade to run the same ones
-    (upgrade.py setup_profile): it ran "full" for everyone (the review of 0.47.2). A run
-    narrower than the server (a repair with --profile foundation on a full installation)
-    keeps the profile recorded before: recorded as the server's, the upgrade would set up
-    the foundation alone and leave the installed apps out (the review of 0.47.9)."""
+    (upgrade.py setup_profile), not "full" for everyone. A run narrower than the server (a
+    repair with --profile foundation on a full installation) keeps the profile recorded
+    before: recorded as the server's, the upgrade would set up the foundation alone and
+    leave the installed apps out."""
     done = {name for name, state in previous.items() if state.get('status') == 'success'}
     left_out = sorted(done - set(plan))
     if left_out:
-        log(
-            f'The recorded setup profile is kept: this run ({profile or "the steps switched on"}) leaves out '
-            'steps already set up: ' + ', '.join(left_out)
-        )
+        kept = PROFILE_KEPT if profile else PROFILE_KEPT_SWITCHED_ON
+        log(filled(kept, profile=technical(profile or ''), steps=listed([technical(n) for n in left_out], 'plain')))
         return
     atomic_json(path, {'format': PROFILE_FORMAT, 'profile': profile})
 
 
+# A run narrower than the server (record_profile): the profile recorded before stays.
+PROFILE_KEPT = (
+    'The recorded setup profile is kept: this run (profile {profile}) leaves out steps already set up: {steps}'
+)
+PROFILE_KEPT_SWITCHED_ON = (
+    'The recorded setup profile is kept: this run (the steps switched on) leaves out steps already set up: {steps}'
+)
 INSTALL_LOG = 'install.log'
 # The steps that run NekoServer's own program: its files are checked before they start.
 RUNTIME_STEPS = {
@@ -549,6 +596,7 @@ RUNTIME_STEPS = {
     'app_backup',
     'host_backup',
     'backup_cards',
+    'family_nest',
     'notifications',
     'heartbeat',
     'maintenance',
@@ -627,7 +675,7 @@ def selected_steps(args, config, previous, modules, lost=()):
 def looked_again(args, config, previous, modules):
     """{step: the line that says so} for the finished steps that "Continue unfinished
     setup" (--retry-failed) or "Retry this step" would skip, but whose result is not there
-    any more (resume_checks). Every other run runs its steps anyway: nothing is looked at."""
+    any more, or not all there yet (resume_checks). Every other run runs its steps anyway: nothing is looked at."""
     if getattr(args, 'retry_step', None) in modules:
         steps = resume_checks.needs(args.retry_step, modules)
     elif args.retry_failed and not (args.profile or args.module):
@@ -635,7 +683,7 @@ def looked_again(args, config, previous, modules):
     else:
         return {}
     found = resume_checks.looked(config, previous, [name for name in modules if name in steps])
-    return {step: resume_checks.said(step, words) for step, words in resume_checks.gone(found).items()}
+    return {step: resume_checks.said(step, *result) for step, result in resume_checks.to_set_up(found).items()}
 
 
 def read_only_plan(args, plan, modules, added):
@@ -656,7 +704,7 @@ def make_state_folder(on_the_ssd, state_dir, given, config):
         return
     # Its path comes from the settings: it is made as the path with every link
     # followed, once that is proved to lie on the SSD. safe_path refused links on the
-    # way above, so on a real server this is the same path as state_dir.
+    # way above, so outside tests this is the same path as state_dir.
     checked = os.path.realpath(state_dir)
     if not checked.startswith(os.path.realpath(config['data_mount']) + os.sep):
         raise InstallerError(f'The setup state folder must lie on the apps drive: {state_dir}')
@@ -693,25 +741,25 @@ def tried_step(name, modules, ctx, states, state_path, log, apply):
             'started_at': dt.datetime.now(dt.timezone.utc).isoformat(),
         }
         atomic_json_write(state_path, states)
-        log(f'START {name}')
+        log(LOG_START + name)
         setup_progress.step(name, 'running')
         try:
             return modules[name]['object'].run(ctx)
-        except KeyboardInterrupt:
-            stopped_by_hand(states, name, state_path, log)
+        except (KeyboardInterrupt, SystemExit) as stop:
+            step_stopped(states, name, state_path, log, str(stop) or 'Stopped with Ctrl+C')
             raise
         except Exception as exc:
-            reason = code_error_reason(exc, log.path) if isinstance(exc, CODE_ERRORS) else failure_reason(exc)
-            states[name] = {'status': 'failed', 'reason': reason}
+            states[name] = failed_record(exc, log.path)
+            reason = states[name]['reason']
             # Written now, before "Retry this step now?": Ctrl+C or a closed terminal at
             # that question would leave the step "running" on file, its reason lost.
             atomic_json_write(state_path, states)
-            log(f'FAILED {name}: {reason}')
+            log(f'{LOG_FAILED}{name}: {reason}')
             # Avoid tracebacks from providers that may contain sensitive arguments.
             # With a person at the terminal: the reason, the fix when it is a known
             # one, and "Retry this step now?", up to MOST_RETRIES times.
             card = step_card(name, states, modules, ctx, log, tried)
-            if apply and retry_now(name, reason, tried, log, card=card):
+            if apply and retry_now(name, reason, tried, log, card=card, reason_id=states[name].get('reason_id')):
                 tried += 1
                 continue
             return None
@@ -758,17 +806,18 @@ def record_outcome(name, result, states, complete_status, tally, log):
     states[name] = outcome(result, complete_status)
     if states[name]['status'] == 'needs_setup':
         tally.failures.append(name)
-        log(f'NEEDS SETUP {name}: {states[name]["reason"]}')
+        log(f'{LOG_NEEDS_SETUP}{name}: {states[name]["reason"]}')
     elif states[name]['status'] == UNAVAILABLE:
         tally.unavailable.append(name)
-        log(f'UNAVAILABLE {name}: {states[name]["reason"]}')
+        log(f'{LOG_UNAVAILABLE}{name}: {states[name]["reason"]}')
     else:
-        log(f'PASS {name}')
+        log(LOG_PASS + name)
 
 
-def state_to_the_ssd(config, states, plan, name, log, state_path):
-    """Once the storage step has mounted the SSD: the state and the log move onto it.
-    Returns (the states, the state file) from then on."""
+def state_to_the_ssd(config, states, ran, log, state_path):
+    """Once the storage step has mounted the SSD: the state and the log move onto it, this
+    setup's records of the steps in `ran` kept over the SSD's. Returns (the states, the
+    state file) from then on."""
     persistent = Path(config['data_mount']) / 'installer' / 'state'
     # Made as the path with every link followed, once that is proved to lie on
     # the SSD (ensure_directory refuses links on the way, so it is the same path).
@@ -778,7 +827,7 @@ def state_to_the_ssd(config, states, plan, name, log, state_path):
     ensure_directory(Path(checked), 0o700)
     next_state = persistent / 'state.json'
     previous_persistent = read_json(next_state) if next_state.exists() else {}
-    states = moved_states(previous_persistent, states, plan[: plan.index(name) + 1])
+    states = moved_states(previous_persistent, states, ran)
     old_log = log.path
     log.path = persistent / INSTALL_LOG
     move_log(old_log, log.path)
@@ -797,15 +846,23 @@ def refresh_settings(args, states, complete_status, modules, config, log):
                 log(f'{name}: settings not refreshed: {exc}')
 
 
+# The last line's sentences after its marker (finished): the steps done out of those this PC
+# can have, those it cannot, those not done, and the log.
+STEPS_DONE = {'one': '{done} of {count} step done.', 'other': '{done} of {count} steps done.'}
+NOT_USED_HERE = 'Not used on this server: {count}.'
+NOT_DONE = 'Failed, waiting or not finished: {count}.'
+LOG_AT = 'Log: {log}'
+
+
 def finished(plan, tally, log):
     """The last line, counted as the finishing screen and the setup window count (steps
     done, out of the steps this PC can have), and the exit code."""
     here = len(plan) - len(tally.unavailable)
-    log(
-        f'Finished: {here - len(tally.failures)} of {here} steps done; '
-        + (f'{len(tally.unavailable)} not available on this system; ' if tally.unavailable else '')
-        + f'{len(tally.failures)} failed, waiting or unfinished; log={log.path}'
-    )
+    said = [LOG_FINISHED, counted(here, STEPS_DONE, done=here - len(tally.failures))]
+    if tally.unavailable:
+        said.append(filled(NOT_USED_HERE, count=len(tally.unavailable)))
+    said += [filled(NOT_DONE, count=len(tally.failures)), filled(LOG_AT, log=technical(str(log.path)))]
+    log(' '.join(said))
     if tally.failed:
         return STEP_FAILED
     return WAITING if tally.failures else 0
@@ -849,14 +906,16 @@ def run_context(args, config, log, as_read, plan, previous):
     return ctx
 
 
-def moves_to_the_ssd(args, name, states):
+def moves_to_the_ssd(args, config, name, states):
     """Whether the state and the log move onto the SSD now: the storage step has just
-    mounted it, in a run with --apply that keeps its state in the usual place."""
+    run, in a run with --apply that keeps its state in the usual place, and passed or
+    left the SSD mounted. A storage step that mounts the SSD and then fails on a later
+    question still moves them, as the end of setup reads the SSD's file once it is there."""
     return (
         name == 'storage'
-        and states[name]['status'] == 'success'
         and args.apply
         and Path(args.state_dir).expanduser() == DEFAULT_STATE
+        and (states[name]['status'] == 'success' or mounted_here(os.path.realpath(config['data_mount'])))
     )
 
 
@@ -878,7 +937,7 @@ class Run:
         held = waiting_for(name, self.modules, self.states, self.complete_status)
         if held:
             self.states[name] = blocked(held)
-            log(f'BLOCKED {name}: {self.states[name]["reason"]}')
+            log(f'{LOG_BLOCKED}{name}: {self.states[name]["reason"]}')
             setup_progress.step(name, 'blocked', self.states[name]['reason'])
             self.tally.failures.append(name)
             atomic_json_write(self.state_path, self.states)
@@ -886,15 +945,21 @@ class Run:
         result = tried_step(name, self.modules, self.ctx, self.states, self.state_path, log, self.args.apply)
         record_outcome(name, result, self.states, self.complete_status, self.tally, log)
         setup_progress.step(name, self.states[name]['status'], self.states[name].get('reason', ''))
-        if moves_to_the_ssd(self.args, name, self.states):
-            self.states, self.state_path = state_to_the_ssd(self.config, self.states, plan, name, log, self.state_path)
+        if moves_to_the_ssd(self.args, self.config, name, self.states):
+            # A retry follows this setup's own run, so every record so far is this setup's.
+            ran = list(self.states) if getattr(self.args, 'retry_step', None) else plan[: plan.index(name) + 1]
+            self.states, self.state_path = state_to_the_ssd(self.config, self.states, ran, log, self.state_path)
             setup_progress.event('log', path=str(log.path))
         atomic_json_write(self.state_path, self.states)
 
 
 def after_the_steps(args, config, states, log):
-    """With --apply: the failed steps noted for the dashboard, and old releases tidied."""
+    """With --apply: the encrypted list of app passwords brought up to date, the failed steps
+    noted for the dashboard, and old releases tidied."""
     if args.apply:
+        # Once the drives are in place: a run is where passwords and the backup key are made.
+        if states.get('storage', {}).get('status') == 'success':
+            backup_secrets.seal_password_list(config, log)
         note_unfinished(config, states, log)
         # Also after a run with a step still pending (Tailscale not signed in, say), or
         # earlier releases' files would pile up with every upgrade: only folders no service
@@ -905,7 +970,7 @@ def after_the_steps(args, config, states, log):
 
 def settings_for_run(path, apply, out=print):
     """The settings file, with the places the Drives page recorded when the file is older
-    than them (T1-17): said in one line, and saved into the file in a run with --apply."""
+    than them: said in one line, and saved into the file in a run with --apply."""
     from neko_common import take_places
 
     config = read_json(Path(path))
@@ -952,8 +1017,14 @@ def _execute(args, root=ROOT):
         setup_progress.event('plan', steps=list(plan), needs={name: list(modules[name]['deps']) for name in plan})
     setup_progress.event('log', path=str(log.path))  # where the window's details say the full log is
     run = Run(args, config, modules, ctx, dict(previous) if args.apply else {}, state_path)
-    for name in plan:
-        run.step(name, plan, log)
+    try:
+        for name in plan:
+            run.step(name, plan, log)
+    except BaseException:
+        # Stopped part-way (Ctrl+C, a hangup): the dashboard is told which step did not finish.
+        if args.apply:
+            note_unfinished(config, run.states, log)
+        raise
     refresh_settings(args, run.states, run.complete_status, modules, config, log)
     after_the_steps(args, config, run.states, log)
     return finished(plan, run.tally, log)
@@ -980,10 +1051,12 @@ def note_unfinished(config, states, log):
             'id': name,
             'title': title(name),
             'reason': str(record.get('reason', ''))[:1000],
-            'fix': known_fixes.fix_for(record.get('reason')),
+            'fix': known_fixes.fix_of(record),
         }
         for name, record in states.items()
-        if record.get('status') == 'failed'
+        # A step only a newer release has (its upgrade failed and was put back) is not said:
+        # this release cannot run it, so its fix could never work.
+        if record.get('status') == 'failed' and (ROOT / 'modules' / f'{name}.py').is_file()
     ]
     try:
         ensure_directory(Path(reports), 0o700)
@@ -1008,29 +1081,33 @@ def keep_fewer_words(old, new, what):
 
 
 MOST_RETRIES = 3
+# A step that failed every retry (retry_now): setup goes on without it.
+TRIED_OUT = (
+    "{step}: retried {times} times and it still doesn't finish. Setup continues with the steps that don't need "
+    'it. To try this step again, run  sudo bash install.sh  later.'
+)
 
 
-def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None):
+def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None, reason_id=None):
     """A step just failed: with a person at the terminal, the fix setup knows for that
     reason (known_fixes.py) and "Retry this step now?", in the setup window as a
     button. True when the step is to run again. After MOST_RETRIES tries it is no
-    longer asked: the step stays failed, and setup says to run it again later."""
+    longer asked: the step stays failed, and setup says to run it again later. `reason_id`:
+    the failure's kind (known_fixes), when it names one."""
     if not (sys.stdin.isatty() if interactive is None else interactive):
         return False
     if tried >= MOST_RETRIES:
-        log(
-            f'{name}: tried again {MOST_RETRIES} times and it still does not finish. Setup goes on with the '
-            'steps that do not need it; run  sudo bash install.sh  again later for this one.'
-        )
+        log(filled(TRIED_OUT, step=technical(name), times=MOST_RETRIES))
         # The window says it too, on the step's card in the list (it is not asked again).
         setup_progress.event('tried_out', name=name, times=MOST_RETRIES)
         return False
     from wizard import title
 
-    row = {'answer': 'yes', 'title': title(name), 'reason': reason, 'fix': known_fixes.fix_for(reason)}
+    row = {'answer': 'yes', 'title': title(name), 'reason': reason, 'fix': known_fixes.fix_for(reason, reason_id)}
     if card is not None:
         row['card'] = card
-    return (asked or guided_setup.retry_question)([row], leave='no') == 'yes'
+    with setup_progress.waiting_at_most_an_hour(print):
+        return (asked or guided_setup.retry_question)([row], leave='no') == 'yes'
 
 
 def retry_selection(name, states, modules, lost=()):
@@ -1070,8 +1147,15 @@ def blocked(held):
     return {
         'status': 'blocked',
         'waiting_for': held,
-        'reason': 'Waits for ' + ', '.join(title(n) for n in held) + ' to finish first',
+        'reason': counted(len(held), WAITING_FIRST, steps=listed([title(n) for n in held])),
     }
+
+
+# A waiting step's reason (blocked): what it waits for, and that nothing is needed for it.
+WAITING_FIRST = {
+    'one': 'Waiting for {steps} to finish first. Once it does, this step runs automatically.',
+    'other': 'Waiting for {steps} to finish first. Once they do, this step runs automatically.',
+}
 
 
 def outcome(result, complete_status):
@@ -1080,12 +1164,19 @@ def outcome(result, complete_status):
     done."""
     if isinstance(result, dict) and result.get('status') == 'needs_setup':
         waiting = {'status': 'needs_setup', 'reason': result.get('reason', 'Setup incomplete')}
+        # A reason the step knows the kind of (known_fixes.KnownReason) keeps it beside the words.
+        if known_fixes.reason_id_of(waiting['reason']):
+            waiting['reason_id'] = known_fixes.reason_id_of(waiting['reason'])
+        # The apps it waits for (the accounts step's): what a later run compares, not the words.
+        apps = result.get('apps_waiting')
+        if isinstance(apps, list) and all(isinstance(app, str) for app in apps):
+            waiting['apps_waiting'] = apps
         # `later`: the step did everything a program can, and what is left is for the
         # person whenever they like (their phone, a USB drive for the offline copy). The
         # finishing screen lists it as something for later, not as an unfinished server.
         return {**waiting, 'later': True} if result.get('later') is True else waiting
     if isinstance(result, dict) and result.get('status') == UNAVAILABLE:
-        return {'status': UNAVAILABLE, 'reason': result.get('reason', 'Not available on this system')}
+        return {'status': UNAVAILABLE, 'reason': result.get('reason', 'Not used on this server')}
     return {'status': complete_status, 'timestamp': dt.datetime.now(dt.timezone.utc).isoformat()}
 
 
@@ -1158,6 +1249,10 @@ def execute(args, root=ROOT):
         raise InstallerError(blocked)
     found = capabilities.detect()
     capabilities.report(found)
+    if getattr(args, 'retry_step', None):
+        # A retry follows a run that passed these checks: a restart an update asked for
+        # since then waits until setup ends, so the finishing page still comes.
+        found = [row for row in found if row['name'] != 'restart']
     capabilities.require(found)
     path = safe_path('/run/nekoserver-install.lock')
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -1231,7 +1326,7 @@ def main(argv=None):
     # Named as people run it (install.sh hands its options on), not as this file.
     parser = argparse.ArgumentParser(
         prog='sudo bash install.sh',
-        description='Set up NekoServer on this PC. With no options it runs the guided setup (--wizard).',
+        description='Set up NekoServer on this server. With no options it runs the guided setup (--wizard).',
         epilog='The other options are for repairs and checks; README.md, "Other ways to run setup", lists each one.',
     )
     mode = parser.add_mutually_exclusive_group()
@@ -1281,9 +1376,9 @@ def main(argv=None):
             parser.error(str(exc))
     if args.apply and (args.check or args.dry_run):
         parser.error('--apply cannot be combined with --check or --dry-run')
-    # A closed terminal or a dropped SSH connection ended setup on the spot, with no
-    # cleanup: the USB drive mounted to measure it stayed mounted read-only (the weekly
-    # copy could not use it), and the step stayed "running". It stops as Ctrl+C does now.
+    # A closed terminal or a dropped SSH connection stops setup as Ctrl+C does, so it
+    # cleans up: a USB drive it mounted is unmounted (the weekly copy needs it), and the
+    # step is not left "running".
     try:
         with stopping_on_hangup():
             if args.wizard:

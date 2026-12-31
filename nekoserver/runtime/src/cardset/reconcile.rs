@@ -1,4 +1,4 @@
-//! Recovery of every gap between two durable steps (format document, section 10).
+//! Recovery of every gap between two durable steps of the commit protocol.
 //!
 //! It runs when a card is attached, before any new transaction, under the set's lock. It
 //! works from what is on the card, so it gives the same result with or without the
@@ -78,7 +78,7 @@ pub fn reconcile(vol: &Volume, cat: &mut dyn Catalogue) -> Res<Report> {
     if names.len() > STAGING_LIMIT {
         return Err(CardError::new(
             Kind::Invalid,
-            "too many files in the card's staging folder: nothing is written",
+            "The card holds too many unfinished files, so nothing is written to it",
         ));
     }
     let mut report = Report::default();

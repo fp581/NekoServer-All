@@ -18,16 +18,16 @@ Cleanup: restore the post-install snapshot; remove the local registry tag
 
 The failed update:
 
-- A snapshot with `manifest.json` under `backups/monthly/` on the HDD exists before any
-  image changes (the monthly run's order: snapshot, restore test, update; README.md:222).
+- A snapshot with `manifest.json` under `backups/updates/` on the media drive exists before any
+  image changes (MONTHLY-MAINTENANCE.md, "Weekly app updates").
 - The rollback puts back exactly the images and config files that run saved
   (`a_rollback_puts_back_only_what_its_run_saved`, runtime/src/maintenance.rs:6808;
   `a_rollback_puts_back_earlier_images_docker_no_longer_has`, runtime/src/maintenance.rs:7615;
   `rollback_with_encryption_restores_the_left_out_config_files`, runtime/src/maintenance.rs:6026).
 - The app answers at its old version and checkdata.py prints `OK` for every file.
 - The report says `fail`, with a reason that names the app and keeps no password
-  (`sanitize`, runtime/src/common.rs:883), and that it tries again tomorrow night; on the
-  night the clocks go back, tomorrow is the calendar day after today
+  (`sanitize`, runtime/src/common.rs:883), and that it is tried again. A monthly check that failed is tried again
+  tomorrow night; on the night the clocks go back, tomorrow is the calendar day after today
   (`the_retry_on_the_night_the_clocks_go_back_is_set_for_tomorrow_not_today`,
   runtime/src/maintenance.rs:8013; B-0481-18).
 - The dashboard's updates card shows the failure and the app at its old version; a new
@@ -40,11 +40,11 @@ it is checked):
 - The earlier image is back and the app's container runs on it; the app's page answers with
   its settings as before.
 - The report says `fail` with `rolled_back` true and the reason in plain words:
-  `<app> <version>: <what failed>; undone, <app> runs its previous version and the update is
-  tried again next week`; the update stays pending.
-- The dashboard shows a warning, `Weekly app updates: the update was undone, your apps work`,
-  with `The update was undone: your apps are back on their previous version and work as
-  before. It is tried again next week. Why: ...`, never `Urgent`
+  `<app> <version>: <what failed>. The update was undone, <app> runs its previous version
+  again, and the update is tried again next week`; the update stays pending.
+- The dashboard shows a warning, `Weekly app updates: an update was undone, and the app runs
+  as before`, with `The update was undone. What it changed is back on its previous version and
+  works as before. NekoServer tries the update again next week. Reason: ...`, never `Urgent`
   (`a_rolled_back_weekly_update_says_the_apps_are_back_and_working`, runtime/src/collect.rs).
   An app left broken after another app's update was undone that night makes the night a
   failure (`an_app_left_broken_after_an_undone_one_makes_the_night_a_failure`,

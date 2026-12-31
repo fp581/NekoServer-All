@@ -1,4 +1,4 @@
-"""The status rows of the "connect your phone" page (wizard specification P08): what setup
+"""The status rows of the "connect your phone" page: what setup
 can check by itself about Tailscale, the private HTTPS addresses, a phone and each app.
 
 Every check gives a row: {'id', 'status', 'reason', 'next'} and, for some, more fields.
@@ -249,7 +249,7 @@ def private_https(status, addresses, routes, probe=gateway_tools.https_answers, 
             'https',
             FAIL,
             'The certificate is there, but the address of ' + ', '.join(silent) + ' does not answer.',
-            f'Open the app on this PC to see that it runs. {SETUP_AGAIN} if it does not.',
+            f'Open the app on this server to see that it runs. {SETUP_AGAIN} if it does not.',
             **parts,
         )
     waiting = [gateway_tools.APPS[app][0] for app, answer in parts['answers'].items() if answer == UNKNOWN]
@@ -261,7 +261,7 @@ def private_https(status, addresses, routes, probe=gateway_tools.https_answers, 
             'See each app below for why its address is off.',
             **parts,
         )
-    return row('https', PASS, "Every selected app's private HTTPS address answers from this PC.", **parts)
+    return row('https', PASS, "Every selected app's private HTTPS address answers from this server.", **parts)
 
 
 def _tailscale_says():
@@ -418,15 +418,10 @@ def app_row(more, login_reason, answer):
         step = f'{SETUP_AGAIN}: its phone step switches the address on.'
         return row('app:' + app, FAIL, why, step, route_reason=why, **more)
     if answer == FAIL:
-        why = f'The address of {title} is on, but does not answer from this PC.'
+        why = f'The address of {title} is on, but does not answer from this server.'
         return row('app:' + app, FAIL, why, 'See "private HTTPS addresses" above.', route_reason='', **more)
     why = f'{title}: login verified, address on' + (' and answering.' if answer == PASS else '.')
     return row('app:' + app, PASS, why, route_reason='', **more)
-
-
-def route_may_open(app_row):
-    """T19: an app's address may be switched on only when its login check passed."""
-    return app_row.get('login') == PASS
 
 
 # ----- rows 5 and 6: what is kept between runs, and the person's own observation
@@ -500,7 +495,7 @@ def remembered(config, addresses):
     """The rows kept from the last check that still stand on the same addresses, by id:
     what the page shows when it is opened again, before anything is checked (each has
     'checked_at'). A row whose addresses changed since is left out: that one has to be
-    checked again, the others do not (T23)."""
+    checked again, the others do not."""
     rows = _saved(config).get('rows')
     found = {}
     for row_id, old in (rows if isinstance(rows, dict) else {}).items():

@@ -1,6 +1,7 @@
-"""v0.23.0: re-runs do not repeat finished steps, optional extras can be skipped,
+"""Re-runs do not repeat finished steps, optional extras can be skipped,
 and recovery never shares the USB drive with a running backup."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import fcntl
 import json
 import os
@@ -67,10 +68,12 @@ class TvTests(unittest.TestCase):
     )
 
     def test_vulkan_driver_matches_the_graphics(self):
-        self.assertEqual(tv.graphics(self.LSPCI), ['intel', 'amd'])
+        # From lspci alone: this computer's own graphics (/sys/class/drm) are not the test's.
+        no_drm = Path('/nonexistent/drm')
+        self.assertEqual(tv.graphics(self.LSPCI, no_drm), ['intel', 'amd'])
         self.assertEqual(tv.vulkan_packages(['amd']), ['vulkan-radeon', 'lib32-vulkan-radeon'])
         self.assertEqual(tv.vulkan_packages(['nvidia']), [])
-        self.assertEqual(tv.graphics('01:00.0 "3D controller" "NVIDIA Corporation" "GA107"'), ['nvidia'])
+        self.assertEqual(tv.graphics('01:00.0 "3D controller" "NVIDIA Corporation" "GA107"', no_drm), ['nvidia'])
 
     def test_confirmed_tests_are_remembered(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -208,16 +211,17 @@ class CapacityRerunTests(unittest.TestCase):
             with mock.patch.object(capacity, 'assess', return_value=(['SSD too small'], ['low'])):
                 self.assertIsNone(capacity.run(ctx, prompt=answers()))
             self.assertIn('Drive space: SSD too small', ctx.logs)
-            self.assertNotIn(capacity.MEASURING, ctx.logs)  # nothing there to add up: nothing said
+            self.assertNotIn('Drive space: ' + capacity.MEASURING, ctx.logs)  # nothing there to add up: nothing said
 
     def test_adding_up_a_big_library_is_said_before_it_starts(self):
-        """1.1.0, a real server: setup said nothing for minutes while it added up the photos
-        on a slow hard disk, and looked stuck."""
+        """Adding up a big photo library on a slow hard disk can take minutes: setup says so
+        before it starts, so it does not look stuck."""
         with tempfile.TemporaryDirectory() as folder:
             media = Path(folder) / 'media'
             ctx = Ctx({'data_mount': folder, 'media_mount': str(media)})
             library = capacity.photo_library(ctx.config)
             library.mkdir(parents=True)
+            measuring = 'Drive space: ' + capacity.MEASURING
             before = []  # what had been said each time the adding up started
             with mock.patch.object(
                 capacity, 'assess', side_effect=lambda config, **how: before.append(list(ctx.logs)) or ([], [])
@@ -225,8 +229,8 @@ class CapacityRerunTests(unittest.TestCase):
                 capacity.run(ctx, prompt=answers())
                 (library / 'photo.jpg').write_text('x')
                 capacity.run(ctx, prompt=answers())
-            self.assertNotIn(capacity.MEASURING, before[0])  # an empty library: added up in no time
-            self.assertEqual(before[1][-1], capacity.MEASURING)  # said before the adding up starts
+            self.assertNotIn(measuring, before[0])  # an empty library: added up in no time
+            self.assertEqual(before[1][-1], measuring)  # said before the adding up starts
 
 
 class PhoneGuidePathTests(unittest.TestCase):
@@ -268,7 +272,7 @@ class RecoverySafetyTests(unittest.TestCase):
         fcntl.flock(holder, fcntl.LOCK_EX)
         usb = recovery_wizard.Usb({'photos': {'external_backup_uuid': '1234-ABCD'}})
         with mock.patch.object(recovery_wizard, 'USB_LOCK', lock):
-            with self.assertRaisesRegex(RuntimeError, 'weekly backup is using the USB drive'):
+            with self.assertRaisesRegex(RuntimeError, 'weekly USB copy is using the USB backup drive'):
                 usb.__enter__()
             fcntl.flock(holder, fcntl.LOCK_UN)
             with (

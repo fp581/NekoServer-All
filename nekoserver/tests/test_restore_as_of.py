@@ -1,5 +1,6 @@
 """Restoring an add-only backup "as of" a backup: only the files you had then."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import gzip
 import hashlib
 import json
@@ -122,9 +123,9 @@ class RestoreAsOfTests(Restoring):
         self.assertIn('Restoring the 2 files you had', out)
 
     def test_restored_files_get_the_dates_their_originals_had(self):
-        # D1: a restored file was dated the moment of the restore. The backup notes each
-        # original's date in its checksum list ("mtime_ns"), and the restore gives it back
-        # once the copy is checked; a copy without a noted date keeps the restore's time.
+        # The backup notes each original's date in its checksum list ("mtime_ns"), and the
+        # restore gives it back once the copy is checked; a copy without a noted date keeps
+        # the restore's time.
         files, entries = self.tree / 'alice/files', {}
         dates = {
             'keep.txt': 1_000_000_000_123_456_789,
@@ -170,12 +171,20 @@ class RestoreAsOfTests(Restoring):
             ).encode(),
         )
 
+    def test_a_run_that_found_the_same_files_is_the_last_backup(self):
+        """A run with nothing new writes no list of its own; its note names the list it matches."""
+        self.last_run('20261108T030000Z', '20261101T030000Z.json.gz')
+        _, out = self.restore('1', '1', '1', 'yes')
+        self.assertIn('As of the last backup (2026-11-08 03:00 UTC)', out)
+        self.assertIn('you had at the backup of 2026-11-08 03:00 UTC', out)
+        self.assertNotIn('2026-11-01', out)
+
     def test_a_run_cut_off_after_copying_files_makes_the_menu_warn(self):
         # The run noted itself as pending, copied later.txt and was cut off before any list.
         self.write(self.tree / 'alice/files/later.txt', b'later')
         self.last_run('20261108T030000Z', None, 'pending')
         got, out = self.restore('1', '1', '1', '1', 'yes')
-        self.assertIn('did not finish: it was cut off part-way', out)
+        self.assertIn('did not finish: it was cut off half way', out)
         self.assertNotIn('As of the last backup', out)
         self.assertEqual(got['later.txt'], b'later')
         # A note that says pending is never taken as complete, whatever list it names.
@@ -184,16 +193,16 @@ class RestoreAsOfTests(Restoring):
         self.assertIn('did not finish', out)
 
     def test_a_damaged_newest_list_is_said_as_damaged_not_as_an_empty_backup(self):
-        """Review of 0.51.2 (P2): a list cut short by a power cut was read as "lists no
-        files: the folder was empty then", and an older list was recommended, which leaves
-        out the newest backup's files."""
+        """A list cut short by a power cut is not read as "the folder was empty then", and the
+        older list it would recommend instead (missing the newest backup's files) is only
+        offered by its date."""
         self.write(self.tree / 'alice/files/later.txt', b'later')
         newest = sorted((self.tree / '.neko-inventory').glob('2026*.json.gz'))[-1]
         newest.write_bytes(newest.read_bytes()[:20])  # cut short
         got, out = self.restore('1', '1', '1', '1', 'yes')
         self.assertIn('is damaged and cannot be read', out)
         self.assertNotIn('lists no files', out)
-        self.assertIn('1. Everything ever kept, also files you deleted or renamed (recommended', out)
+        self.assertIn('1. Everything ever saved, also files you deleted or renamed (recommended', out)
         self.assertEqual(got['later.txt'], b'later')
         # The older list is still offered, by its date.
         _, out = self.restore('1', '2', '1', 'yes')
@@ -207,7 +216,7 @@ class RestoreAsOfTests(Restoring):
         self.assertNotIn('As of the last backup', out)
         self.assertIn('The newest backup (2026-11-08 03:00 UTC) did not finish', out)
         self.assertIn('The newest complete list is from 2026-11-01 03:00 UTC and leaves out', out)
-        self.assertIn('1. Everything ever kept, also files you deleted or renamed (recommended', out)
+        self.assertIn('1. Everything ever saved, also files you deleted or renamed (recommended', out)
         self.assertIn('As of 2026-11-01 03:00 UTC (an older list', out)
         self.assertEqual(got['later.txt'], b'later')
         # The older list is still there, by its date.
@@ -222,9 +231,8 @@ class RestoreAsOfTests(Restoring):
         self.assertNotIn('has no list', out)
 
     def test_a_restore_stopped_while_copying_names_its_folder_as_incomplete(self):
-        """Plan 152: Ctrl+C after the first of two files, through the menu itself. The
-        folder kept one file and the menu said only "what was already restored or repaired
-        stays as it is", so it read as a finished restore."""
+        """Ctrl+C after the first of two files, through the menu itself: the folder is marked
+        incomplete and the menu says so, so it never reads as a finished restore."""
         real = recovery_wizard.copy_checked_into
         copied = []
 
@@ -244,9 +252,9 @@ class RestoreAsOfTests(Restoring):
         self.assertEqual(code, 1)
         folder = next(p for p in (self.media / 'restored').iterdir() if p.is_dir())
         self.assertEqual([p.name for p in (folder / 'files').iterdir()], ['keep.txt'])
-        self.assertTrue(recovery_wizard.incomplete_mark(folder).is_file())  # the next menu run names it (T1-R15)
+        self.assertTrue(recovery_wizard.incomplete_mark(folder).is_file())  # the next menu run names it
         said = '\n'.join(out)
-        self.assertIn(f'The restore was stopped part-way: {folder} holds only some of it (incomplete)', said)
+        self.assertIn(f'The restore stopped half way, so {folder} holds only part of it', said)
         self.assertIn(f'sudo rm -r "{folder}"', said)
         # A nightly restore's tool stopped the same way (its folder made, not finished).
         target = self.media / 'restored/apps-stopped'
@@ -297,7 +305,7 @@ class RestoreAsOfTests(Restoring):
             path.write_bytes(b'not gzip')
         got, out = self.restore('1', '1', '1', '1', 'yes')
         self.assertIn('is damaged and cannot be read', out)
-        self.assertIn('1. Everything ever kept, also files you deleted or renamed (recommended', out)
+        self.assertIn('1. Everything ever saved, also files you deleted or renamed (recommended', out)
         self.assertEqual(len(got), 4)
 
     def test_a_backup_without_lists_behaves_as_before_and_says_so(self):
@@ -317,7 +325,7 @@ class RestoreAsOfTests(Restoring):
         self.assertIsNone(recovery_wizard.read_inventory(self.tree / 'missing.json.gz'))
 
     def test_backup_dates_are_shown_in_this_computer_s_own_time(self):
-        # UP-11: a household in Israel was shown UTC (03:00 for its 05:00 backup).
+        # A household in Israel sees 05:00 for its 05:00 backup, not UTC's 03:00.
         self.addCleanup(zone('Asia/Jerusalem'))
         self.assertEqual(recovery_wizard.readable('20261101T030000Z'), '2026-11-01 05:00 IST')
         self.assertEqual(recovery_wizard.when(1793502000 * 10**6), '2026-11-01 05:00 IST')
@@ -406,7 +414,7 @@ class FileFolderFileTests(Restoring):
         self.lists(1)
         first, out = self.restore('1', '2', '2', '1', 'yes')
         self.assertEqual(first, {})
-        self.assertIn('can\'t be told', out)
+        self.assertIn('can\'t tell which saved copy', out)
         self.assertIn('Left out (1 file): they became a folder', out)
         # A file that was never replaced still restores from such a list.
         self.write(self.tree / 'alice/files/plain.txt', b'plain')

@@ -44,9 +44,18 @@ services:
       - /dev/dri:/dev/dri
     restart: unless-stopped
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     networks:
       - neko-media
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
 networks:
   neko-media:
     external: true

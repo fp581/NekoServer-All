@@ -1,5 +1,5 @@
-# Favourite shows and search in Jellyfin, against the real Jellyfin, Sonarr and Seerr
-# (nekoserver/lab/real_apps.py says what it checks). The apps are started from
+# Favourite shows, search in Jellyfin and automatic subtitles, against the real Jellyfin,
+# Sonarr, Seerr and Bazarr (nekoserver/lab/real_apps.py says what it checks). The apps are started from
 # NekoServer's own Compose files; this needs the internet, which GitHub's runners have.
 # Like ci.yml, it runs when a pull request opens, not on every change to one.
 name: Real apps
@@ -14,11 +14,13 @@ permissions:
 
 jobs:
   real-apps:
-    name: Favourite shows and search in Jellyfin (real apps)
+    name: Favourite shows, search in Jellyfin and subtitles (real apps)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Folders and settings as setup makes them
         run: |
@@ -26,7 +28,7 @@ jobs:
           root=/srv/nekoserver
           sudo mkdir -p "$root"
           sudo chown "$(id -u):$(id -g)" "$root"
-          mkdir -p "$root"/appdata/{jellyfin,sonarr,seerr} "$root"/library/{movies,tv,existing,streaming}
+          mkdir -p "$root"/appdata/{jellyfin,sonarr,seerr,bazarr} "$root"/library/{movies,tv,existing,streaming}
           # Setup mounts the person's own folders under library/existing (shared, so the
           # apps' rslave binds see them).
           sudo mount --bind "$root/library/existing" "$root/library/existing"
@@ -44,10 +46,13 @@ jobs:
       - name: ffmpeg, to make the show's episodes
         run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -yq ffmpeg)
 
-      - name: Start Jellyfin, Sonarr and Seerr from NekoServer's Compose files
+      - name: Bazarr's settings file, as the media step writes it before Bazarr first starts
+        working-directory: nekoserver
+        run: python3 lab/real_apps.py seed "$NEKO_ROOT"
+
+      - name: Start Jellyfin, Sonarr, Seerr and Bazarr from NekoServer's Compose files
         run: |
           docker network create nekoserver-media
-          # Docker Hub turns pulls away now and then (toomanyrequests): tried again.
           # The registries limit how fast an image is pulled (toomanyrequests): one layer
           # at a time, the layers pulled already kept, and a longer wait each time.
           up() {
@@ -60,16 +65,17 @@ jobs:
           up -p neko-jellyfin -f nekoserver/compose/jellyfin.yaml -f nekoserver/lab/real-apps-no-gpu.yaml
           up -p neko-sonarr -f nekoserver/compose/sonarr.yaml
           up -p neko-seerr -f nekoserver/compose/seerr.yaml
+          up -p neko-bazarr -f nekoserver/compose/bazarr.yaml
           docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
 
-      - name: Run both features against them
+      - name: Run the three features against them
         working-directory: nekoserver
         run: python3 lab/real_apps.py "$NEKO_ROOT"
 
       - name: The apps' logs, when something failed
         if: failure()
         run: |
-          for app in jellyfin sonarr seerr; do
+          for app in jellyfin sonarr seerr bazarr; do
             echo "::group::$app"
             docker logs --tail 300 "neko-$app-$app-1" 2>&1 || true
             echo "::endgroup::"
@@ -84,6 +90,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Folders and settings as setup makes them
         run: |
@@ -141,16 +149,31 @@ jobs:
     # a fresh install of this release, and upgrades from earlier ones, on a PC with one
     # disk (the runner's) and the media apps. Each must end with the apps connected,
     # Byparr running and the download sites Cloudflare guards in Prowlarr.
-    name: Setup for real (${{ matrix.from || 'fresh install' }})
+    name: Setup for real (${{ matrix.from || 'fresh install' }}${{ matrix.way_back && ', a failed upgrade first' || '' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        from: ['', v1.0.0, v1.1.0, v1.2.1, v1.2.8, v1.2.9]
+        # A numbered beta (v2.0.0-beta.2) is read by 1.2.4 and later only: 1.2.3 and older
+        # say it "is not newer than this release". So a server reaches the beta from 1.2.4,
+        # and these jobs upgrade from 1.2 releases that can: 1.2.5 (which also puts a failed
+        # upgrade back cleanly), 1.2.8, and 1.2.10, the release stable servers take before 2.0
+        # (its own upgrade program carries the rules the jump to 2.0 follows).
+        # And the last 2.0 release candidate, from before Bazarr: it must come with the upgrade.
+        from: ['', v1.2.5, v1.2.8, v1.2.10, v2.0.0-rc.13]
+        way_back: [false]
+        # And from the two releases people run, with a first try whose last step fails: the
+        # older release must come back whole, by its own setup, and the next try must work.
+        include:
+          - from: v1.2.10
+            way_back: true
+          - from: v2.0.0-rc.13
+            way_back: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: The checks of this release, kept aside
@@ -163,9 +186,9 @@ jobs:
         run: git checkout --quiet "$FROM"
 
       - name: 1.0.0 counts a folder bound in place as a drive, as 1.1.0 does
-        # 1.0.0 needed drives of their own: with the apps in a folder of the Linux disk (the
-        # runner's only disk) it stopped at "Mounted data SSD required" (fixed in 1.1.0,
-        # tests/test_for_later.py). Until the upgrade, Python's ismount also sees bind mounts.
+        # 1.0.0 needs drives of their own: with the apps in a folder of the Linux disk (the
+        # runner's only disk) it stops at "Mounted data SSD required". Until the upgrade,
+        # Python's ismount also sees bind mounts.
         if: matrix.from == 'v1.0.0'
         run: |
           site="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
@@ -176,8 +199,8 @@ jobs:
 
       - name: An earlier release sees the runner's disk once, as 1.2.3 does
         # Some runners run Linux from a copy-on-write overlay over the disk's partition
-        # (/dev/mapper/cow-root), both showing one filesystem: releases before 1.2.3 took
-        # the partition for a copy of the drive and stopped (lab/lsblk-overlay.sh).
+        # (/dev/mapper/cow-root), both showing one filesystem: releases before 1.2.3 take
+        # the partition for a copy of the drive and stop (lab/lsblk-overlay.sh).
         if: matrix.from != ''
         run: |
           findmnt -no SOURCE /
@@ -225,11 +248,33 @@ jobs:
           done=0
           sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 "$RUNNER_TEMP/at_a_terminal.py" || done=$?
           if [[ "$done" != 0 && -n "$FROM" ]]; then
+            # The installer's log markers (installer.py MARKERS): a frozen protocol, never reworded.
             left="$(sudo grep -ohE '(FAILED|NEEDS SETUP|BLOCKED) [a-z_]+' /srv/nekoserver/installer/state/install.log | sort -u)"
             echo "Left for later by $FROM: $left"
             [[ "$left" == 'NEEDS SETUP onboarding' ]] && done=0
           fi
           exit "$done"
+
+      - name: An upgrade whose last step fails
+        # As the next step does it, with a settings backup cut off before it, and the offered
+        # release changed so that its last step fails (--fail-late). Exit code 1: the older
+        # release was put back and passed its own check.
+        if: matrix.way_back
+        working-directory: nekoserver
+        run: |
+          git checkout --quiet "$GITHUB_SHA"
+          sudo python3 lab/real_setup.py cut_off
+          done=0
+          sudo python3 lab/dashboard_upgrade.py --fail-late </dev/null || done=$?
+          [[ "$done" == 1 ]]
+
+      - name: Check the older release put back
+        if: matrix.way_back
+        env:
+          FROM: ${{ matrix.from }}
+        run: |
+          sudo sh -c 'cd "/srv/nekoserver/installer/releases/$1" && python3 "$2" way_back' \
+            sh "$FROM" "$RUNNER_TEMP/real_setup.py"
 
       - name: Upgrade to this release from the dashboard
         # As the dashboard's "Upgrade NekoServer" button does: the old release's own
@@ -254,12 +299,20 @@ jobs:
         working-directory: nekoserver
         run: sudo python3 lab/real_setup.py check
 
+      - name: The monthly check, as its timer starts it
+        # Its snapshot of every app, and each one started from it on a network with no
+        # way out (the restore test), as on the first night of a month (lab/real_setup.py).
+        working-directory: nekoserver
+        timeout-minutes: 45
+        run: sudo python3 lab/real_setup.py monthly
+
       - name: Setup's log and the apps, when something failed
         if: failure()
         run: |
           sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
           sudo sh -c 'tail -n 200 /srv/nekoserver/installer/upgrades/*.log' || true
           sudo journalctl -u nekoserver-hdd-policy.service -n 40 --no-pager || true
+          sudo journalctl -u nekoserver-maintenance.service -n 80 --no-pager || true
           systemctl --failed --no-pager || true
           systemctl status --no-pager srv-nekoserver.mount 'mnt-nekoserver\x2dmedia.mount' mnt.mount || true
           sudo journalctl -u docker.service -n 40 --no-pager || true
@@ -269,3 +322,162 @@ jobs:
             docker logs --tail 200 "$name" 2>&1 || true
             echo "::endgroup::"
           done
+
+  real-home:
+    # Setup itself, as a person runs it, with photos, files and music in place of films and
+    # shows (nekoserver/lab/real_home.py says what it checks): Immich, Nextcloud and
+    # Navidrome on a PC with one disk, each running, answering and taking setup's login;
+    # then the nightly app backup, run by its own unit, restored into new folders and
+    # compared; then the monthly check, with Nextcloud's accounts those of an earlier server
+    # (nekoserver/lab/restored_nextcloud.py). A fresh install only.
+    name: Setup for real (photos, files and music)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: The settings of a person with one disk who chose photos, files and music
+        # The job's token only for the Immich and Nextcloud releases, when the runner's
+        # shared address has nearly used up GitHub's limit (lab/real_home.py pin_releases).
+        working-directory: nekoserver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 lab/real_home.py config
+
+      - name: A PC whose Docker holds nothing yet
+        # As in real-setup: setup never takes over a Docker that holds someone's things.
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          sudo rm -rf /var/lib/docker
+          sudo systemctl start docker.service
+          df -h /
+
+      - name: No fstab line for a disk this runner does not have
+        # As in real-setup: Azure's temporary disk at /mnt, which some runners lack.
+        run: |
+          if ! mountpoint -q /mnt; then
+            sudo sed -i -E '/^\S+\s+\/mnt\s/d' /etc/fstab
+            sudo systemctl daemon-reload
+            sudo systemctl reset-failed mnt.mount || true
+          fi
+
+      - name: Install, at a terminal
+        # Answered as in real-setup (lab/at_a_terminal.py): Enter at every question, "no"
+        # to a yes or no with no recommended answer. Every step must finish.
+        working-directory: nekoserver
+        timeout-minutes: 60
+        run: sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 lab/at_a_terminal.py
+
+      - name: Check Immich, Nextcloud and Navidrome
+        working-directory: nekoserver
+        run: sudo python3 lab/real_home.py check
+
+      - name: The nightly app backup, restored into new folders
+        working-directory: nekoserver
+        run: sudo python3 lab/real_home.py backup
+
+      - name: Nextcloud as on a server rebuilt after everything was lost
+        # Its accounts are those of the server before, so the administrator the new
+        # server's settings name is not in it (lab/restored_nextcloud.py).
+        working-directory: nekoserver
+        run: sudo python3 lab/restored_nextcloud.py state
+
+      - name: The monthly check, as its timer starts it
+        # As in real-setup, with Immich's and Nextcloud's databases restored and checked. It passes in
+        # that state, before setup runs again.
+        working-directory: nekoserver
+        timeout-minutes: 45
+        run: sudo python3 lab/real_setup.py monthly
+
+      - name: Setup run again takes the real administrator's name
+        working-directory: nekoserver
+        timeout-minutes: 30
+        run: sudo python3 lab/restored_nextcloud.py setup
+
+      - name: Nextcloud's health check with each kind of administrator, and each way it fails
+        working-directory: nekoserver
+        run: sudo python3 lab/restored_nextcloud.py cases
+
+      - name: Setup's log and the apps, when something failed
+        if: failure()
+        run: |
+          sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
+          systemctl --failed --no-pager || true
+          sudo journalctl -u nekoserver-app-backup.service -n 60 --no-pager || true
+          sudo journalctl -u nekoserver-maintenance.service -n 80 --no-pager || true
+          df -h / || true
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
+          for name in $(docker ps -a --format '{{.Names}}' | grep -E 'immich|nextcloud|navidrome'); do
+            echo "::group::$name"
+            docker logs --tail 200 "$name" 2>&1 || true
+            echo "::endgroup::"
+          done
+
+  real-sync:
+    # A computer that keeps a folder the same as Nextcloud (nekoserver/lab/synced_computer.py
+    # says what it checks): Nextcloud's own command-line client, on a server set up as in
+    # real-home. Its files must stay when the media drive is replaced by an empty one, and
+    # when Nextcloud is brought back from a backup older than they are.
+    name: Synced computers after a restore (Nextcloud)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: The settings of a person with one disk who chose photos, files and music
+        # As in real-home.
+        working-directory: nekoserver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 lab/real_home.py config
+
+      - name: A PC whose Docker holds nothing yet
+        # As in real-setup: setup never takes over a Docker that holds someone's things.
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          sudo rm -rf /var/lib/docker
+          sudo systemctl start docker.service
+          df -h /
+
+      - name: No fstab line for a disk this runner does not have
+        # As in real-setup: Azure's temporary disk at /mnt, which some runners lack.
+        run: |
+          if ! mountpoint -q /mnt; then
+            sudo sed -i -E '/^\S+\s+\/mnt\s/d' /etc/fstab
+            sudo systemctl daemon-reload
+            sudo systemctl reset-failed mnt.mount || true
+          fi
+
+      - name: Install, at a terminal
+        # As in real-home.
+        working-directory: nekoserver
+        timeout-minutes: 60
+        run: sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 lab/at_a_terminal.py
+
+      - name: Nextcloud's client, as a computer has it
+        # Only now: setup never takes over a Docker that holds something.
+        working-directory: nekoserver
+        run: sudo python3 lab/synced_computer.py client
+
+      - name: The media drive replaced, setup run again, nothing restored yet
+        working-directory: nekoserver
+        timeout-minutes: 45
+        run: sudo python3 lab/synced_computer.py new_drive
+
+      - name: Nextcloud brought back from a backup older than the computer's files
+        if: ${{ !cancelled() }}
+        working-directory: nekoserver
+        timeout-minutes: 30
+        run: sudo python3 lab/synced_computer.py older
+
+      - name: Setup's log and the apps, when something failed
+        if: failure()
+        run: |
+          sudo tail -n 200 /srv/nekoserver/installer/state/install.log || true
+          df -h / || true
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
+          docker logs --tail 100 neko-nextcloud-nextcloud-1 2>&1 || true

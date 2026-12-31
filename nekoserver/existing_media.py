@@ -1,4 +1,4 @@
-"""Media a person already has, used where it is (0.50.0, page P03).
+"""Media a person already has, used where it is.
 
 A folder of films, shows or music on a drive or a network share is checked, mounted into
 the library at a fixed place, and added to Jellyfin or Navidrome as a library of its own.
@@ -36,12 +36,16 @@ import music_client
 import nfs_exports
 import placement
 import source_import
+from translatable import filled
 from neko_common import (
+    DATA_WORDS,
     EXTRA_MOUNTS,
+    Fact,
     SHARED,
     app_port,
     atomic_json,
     atomic_write,
+    command_failed,
     extra_drives,
     files_root,
     findmnt,
@@ -52,11 +56,15 @@ from neko_common import (
     music_downloads,
     music_library,
     real_path,
+    room_to_keep,
     verify_storage,
 )
 
 # category -> (its row of the placement table, the library's name, Jellyfin's kind).
 # "tv" is what the page calls shows (the name source_import and the library folder use).
+# The names, and the endings below, are kept in Jellyfin and Navidrome, where setup knows
+# the libraries it made by them (empty_library_removed): never reworded or translated
+# (tests/test_names_in_other_apps.py pins them).
 CATEGORIES = {
     'movies': ('movies', 'Movies (your folder)', 'movies'),
     'tv': ('movies', 'TV Shows (your folder)', 'tvshows'),
@@ -72,6 +80,8 @@ EXISTING = 'existing'
 CONTAINER = '/data/existing'
 FSTAB = Path('/etc/fstab')
 # The lines setup keeps in /etc/fstab for these folders, between two marks.
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 BEGIN = '# NekoServer: existing media used where it is (written by setup from my-config.json)'
 END = '# NekoServer: end of existing media'
 # Never a media folder: the system's own.
@@ -96,52 +106,52 @@ class Away(RuntimeError):
 
 
 REFUSALS = {
-    'not_a_folder': '{path} is not a folder on this PC. Type the folder as this PC sees it (for a NAS: where its '
-    'shared folder is mounted here, not its network address).',
+    'not_a_folder': '{path} is not a folder on this server. Type the folder as this server sees it (for a NAS: the '
+    'folder where its shared folder is opened here, not its network address).',
     'unsafe': '{path} cannot be used: {why}.',
     'own': '{path} is inside NekoServer\'s own folders ({inside}). Those are used already; choose a folder of yours.',
     'holds_own': '{path} holds NekoServer\'s own folders ({inside}: {what}), which are used already. Choose a folder '
     'of yours inside it, beside them.',
-    'not_mounted': 'Nothing is mounted at {mount} now, so {path} is an empty folder on this PC, not your {what}. '
-    'Switch the NAS or the drive on (or mount it), then try again. Nothing was changed.',
-    'bare_mount_folder': '{path} is a folder on the disk Linux runs from, in the place where drives and shares are '
-    'mounted, and nothing is mounted there now. Mount the drive or the share first, then try again.',
+    'not_mounted': 'No drive or share is open at {mount} now, so {path} is an empty folder on this server, not '
+    'your {what}. Switch on the NAS or connect the drive, open (mount) it, then try again. Nothing was changed.',
+    'bare_mount_folder': '{path} is a folder on the system drive (the drive Linux runs from), in the place where '
+    'drives and shares are opened, and nothing is open there now. Open the drive or the share first, then try again.',
     'not_permanent': '{mount} is connected only until the next restart (it is not in /etc/fstab), so the apps would '
     'lose {path} then. Make it permanent first (Disks: "Mount at system startup", or a line in /etc/fstab), then '
     'try again.',
-    'unreadable': 'The apps\' account ({uid}:{gid}) cannot read {path} ({said}). NekoServer never changes the '
-    'permissions of your folder. {fix}',
-    'whitespace_share': 'The shared folder {share} is mounted at a folder with a space in its name ({mount}); '
-    'NekoServer cannot write that into /etc/fstab. Mount it at a folder without spaces, then try again.',
-    'nekoserver_drive': '{path} is on the drive you chose as {role}. Setup mounts that drive itself, at {base}, so '
+    'unreadable': 'The apps\' account ({uid}:{gid}) cannot read {path}, so the apps could not show your files. '
+    'NekoServer never changes the permissions of your folder. {fix} The reason given: {said}.',
+    'whitespace_share': 'The shared folder {share} is opened at a folder with a space in its name ({mount}). '
+    'NekoServer cannot write that into /etc/fstab. Open it at a folder without spaces, then try again.',
+    'nekoserver_drive': '{path} is on the drive you chose as {role}. Setup opens that drive itself, at {base}, so '
     'a folder on it is not added as a folder of yours (and it needs no line of its own in /etc/fstab). Press Enter '
     'here for now. Once setup has finished, move your {what} into NekoServer\'s library, where the apps find '
     'them:  sudo mv "{later}"/* "{library}"/{note}',
 }
 # Why "save new ones here too" is not offered for a folder that can be read.
 NO_NEW_FILES = {
-    'read_only': '{path} is read-only here ({share} is mounted or shared read-only), so new {what} cannot be saved '
+    'read_only': '{path} is read-only here ({share} is opened or shared read-only), so new {what} cannot be saved '
     'there. Your existing files are still used. Choose another folder for new {what}, or share it for writing '
-    'on the NAS and mount it again.',
+    'on the NAS and open it again.',
     'no_write': 'The apps\' account ({uid}:{gid}) may read {path} but not write there ({said}). NekoServer never '
     'changes the permissions of your folder. {fix} Or choose another folder for new {what}.',
     'owner': 'A file the apps\' account ({uid}:{gid}) wrote to {path} belongs to {said} there: the NAS maps every '
     'account to one of its own, and the apps could not change their own files later. Switch that mapping off '
-    'for this PC on the NAS, or choose another folder for new {what}.',
+    'for this server on the NAS, or choose another folder for new {what}.',
     # A drive from Windows or a camera: see FIX_WINDOWS.
     'windows': 'A file the apps\' account ({uid}:{gid}) wrote to {path} belongs to {said} there, so the apps '
     'could not change their own files later. {fix} Or choose another folder for new {what}.',
 }
-FIX_ON_NAS = 'On the NAS, give this PC (or the account {uid}:{gid}) access to the shared folder.'
+FIX_ON_NAS = 'On the NAS, give this server (or the account {uid}:{gid}) access to the shared folder.'
 FIX_LOCAL = 'Give the account {uid}:{gid} access to it yourself (for example add it to the folder\'s group).'
 # A drive from Windows or a camera (NTFS, exFAT, FAT) keeps no Linux owners or
 # permissions: whoever mounted it owns every file, and chown, chmod or a group change
-# nothing. The one fix is the mount's own options (deep check 816: an NTFS drive of films
-# was told "the NAS maps every account", or to add the account to the folder's group).
+# nothing. The one fix is the mount's own options, so the advice must not be the NAS's or
+# the folder-group advice given for other drives.
 FIX_WINDOWS = (
     'The drive is formatted for Windows (NTFS, exFAT or FAT), which keeps no Linux owners: its owner is set when '
     'it is mounted. Add  uid={uid},gid={gid}  to its mount options (Disks: "Edit Mount Options", or its line in '
-    '/etc/fstab), restart the PC, then try again.'
+    '/etc/fstab), restart the server, then try again.'
 )
 # How such a drive shows when mounted (ntfs-3g and exFAT's FUSE driver show as fuseblk).
 WINDOWS_STYLE = ('ntfs', 'ntfs3', 'exfat', 'vfat', 'msdos', 'fuseblk')
@@ -154,8 +164,8 @@ def fix_for(fstype, uid, gid):
     return (FIX_WINDOWS if fstype in WINDOWS_STYLE else FIX_LOCAL).format(uid=uid, gid=gid)
 
 
-# As the pages that ask about them say it (existing_page.KINDS): "films", not "movies" (1.1.0:
-# one message said "New films are saved there" and "New movies are downloaded to").
+# As the pages that ask about them say it (existing_page.KINDS): "films", not "movies", so
+# every message uses the same word.
 WHAT = {'movies': 'films', 'tv': 'shows', 'music': 'music'}
 
 
@@ -198,8 +208,8 @@ def drives_copies(path):
 def own_on_drives(config):
     """[(folder, what it holds)]: NekoServer's own folders on its Extra drives, which the
     Drives page put there: a kind of data moved to one (its folders, as placement names
-    them), and the copies a move keeps, makes or deletes at a drive's top (T3-101-2: a
-    drive holding moved photos or an old copy was accepted as a films folder)."""
+    them), and the copies a move keeps, makes or deletes at a drive's top. None of them
+    may be taken for a folder of films."""
     import storage_jobs
 
     found = []
@@ -210,7 +220,7 @@ def own_on_drives(config):
             continue
         if place in extra_drives(config):
             top = storage_jobs.root_of(config, place)
-            found += [(str(top / f), f'your {storage_jobs.KIND_WORDS[kind]}') for f in storage_jobs.kind_folders(kind)]
+            found += [(str(top / f), f'your {DATA_WORDS[kind]}') for f in storage_jobs.kind_folders(kind)]
     said = {
         storage_jobs.OLD_NAME: 'an old copy the Drives page keeps after a move',
         storage_jobs.NEW_COPY: 'a copy a move on the Drives page is making',
@@ -527,7 +537,7 @@ def check(
 # others are read-only), or neither (new files go to NekoServer's own library). "mount",
 # "share" and "fstype" are what the folder was on when it was chosen: later checks want
 # the same thing mounted there. "slot": the folder's name under library/existing (see
-# slot_of); settings saved by 0.51 have none, and mean the names 0.51 gave.
+# slot_of); older settings have none, and mean the original names (slot()).
 
 FACTS = SHARED['media_folders']
 FOLDERS_PER_KIND = FACTS['folders_per_kind']
@@ -565,7 +575,7 @@ def is_full(config, category):
 
 
 def free_slot(entries, category, use):
-    """The slot of a folder newly put into the settings: the one 0.51 gave the first
+    """The slot of a folder newly put into the settings: the original one for the first
     folder of its use ("movies", "movies-new") when no folder of the kind has it, else
     "<kind>-2", "<kind>-3" ..., the first one no folder has. Slots are never moved up
     when a folder is taken away: the others keep theirs."""
@@ -578,8 +588,8 @@ def free_slot(entries, category, use):
 
 def read_only_now(entry):
     """A folder that takes no new files any more, as its settings entry: one that took
-    only the new files stays connected as an ordinary folder used where it is (the
-    owner's decision on PR 89: its files stay in the apps' libraries), under its slot."""
+    only the new files stays connected as an ordinary folder used where it is, so its
+    files stay in the apps' libraries, under its slot."""
     return {**entry, 'use': IN_PLACE, 'new_files': False, 'slot': slot_of(entry)}
 
 
@@ -721,9 +731,9 @@ def extras(config):
 
 
 def slot(category, use=IN_PLACE):
-    """The slot 0.51 gave a folder of this use: the kind, or "<kind>-new" for a folder
+    """The original slot of a folder of this use: the kind, or "<kind>-new" for a folder
     that only takes the new files. The first folder of each use still gets it
-    (free_slot), and settings without "slot" mean it."""
+    (free_slot), and older settings without "slot" mean it."""
     category_of(category)
     if use not in USES:
         raise RuntimeError(f'Not a way to use a folder: {use!r}')
@@ -737,9 +747,9 @@ def is_slot(category, name):
 
 
 def slot_of(entry):
-    """A folder's name under library/existing and /data/existing: as saved, or the one
-    0.51 gave (settings saved by 0.51 have none). Kept for as long as the folder is
-    connected, so the apps' libraries and root folders stay where they are."""
+    """A folder's name under library/existing and /data/existing: as saved, or the
+    original one (slot()) for older settings that saved none. Kept for as long as the
+    folder is connected, so the apps' libraries and root folders stay where they are."""
     return entry.get('slot') or slot(entry['holds'], entry['use'])
 
 
@@ -798,7 +808,7 @@ def not_backed_up(config):
 
 
 def backed_up(config):
-    """The person's music folders the music backup copies too (G7): [{'slot', 'path'}],
+    """The person's music folders the music backup copies too: [{'slot', 'path'}],
     'path' where setup mounts it (mount_point), as the runtime's music copy reads them."""
     return [
         {'slot': e['slot'], 'path': str(mount_point(config, e['holds'], e['slot']))}
@@ -815,11 +825,16 @@ def backed_up(config):
 # only once qBittorrent stops sharing it (qbit_setup.SHARE_LIMITS: up to 7 days), so a
 # hard link is never promised here; the room is needed twice until then.
 
-COPIED_TWICE = (
-    'New {what} {are} downloaded to {downloads} first and then copied into {path}. The download is removed from '
-    'there once qBittorrent has finished sharing it (after up to 7 days), so each one needs room in both places '
-    'until then, and the copy takes as long as the file is big.'
+# Said per kind, whole (music "is", films "are").
+COPIED_TWICE_TAIL = (
+    ' The download is removed from there once qBittorrent has finished sharing it (after up to 7 days), so each one '
+    'needs room in both places until then, and the copy takes as long as the file is big.'
 )
+COPIED_TWICE = {
+    'movies': 'New films are downloaded to {downloads} first and then copied into {path}.' + COPIED_TWICE_TAIL,
+    'tv': 'New shows are downloaded to {downloads} first and then copied into {path}.' + COPIED_TWICE_TAIL,
+    'music': 'New music is downloaded to {downloads} first and then copied into {path}.' + COPIED_TWICE_TAIL,
+}
 
 
 def downloads_folder(config, category):
@@ -831,9 +846,8 @@ def downloads_folder(config, category):
 
 def new_files_note(config, category, path):
     """What to say when new files are to be saved in a folder of the person's."""
-    # ("New music is ...", "New films are ...".)
-    are = 'is' if category_of(category)[0] == 'music' else 'are'
-    return COPIED_TWICE.format(what=WHAT[category], are=are, downloads=downloads_folder(config, category), path=path)
+    category_of(category)  # a kind it knows, or said plainly
+    return COPIED_TWICE[category].format(downloads=downloads_folder(config, category), path=path)
 
 
 def new_files_ready(config, category, **how):
@@ -855,11 +869,10 @@ def new_files_ready(config, category, **how):
 def open_to_the_apps(entry):
     """Whether the apps may write in a connected folder. One of the person's own is
     read-only unless new files are saved there: what is in it is theirs, and no app
-    changes it. A folder NekoServer made on an Extra drive ("made", 1.1.0) holds only what
-    the apps saved, so it stays open when new downloads move on to the next drive: Sonarr
-    saves a new episode in the folder its show is in already, and replaces or deletes a
-    file there (seen on a real server: after "Continue on this drive" on a second Extra
-    drive, the shows on the first could take no new episode until moved by hand)."""
+    changes it. A folder NekoServer made on an Extra drive ("made") holds only what the
+    apps saved, so it stays open when new downloads move on to the next drive: Sonarr
+    saves a new episode in the folder its show is in already, and replaces or deletes
+    files there, so a read-only folder would stop those shows from getting new episodes."""
     return bool(entry['new_files'] or entry.get('made'))
 
 
@@ -906,20 +919,22 @@ FSTAB_UNENDED = (
     + BEGIN
     + ') but not the line that ends that part ('
     + END
-    + '), so setup cannot tell which lines below it are its own. Nothing was changed. Put the end line back '
+    + '), so setup cannot tell which lines below it are its own and did not change the file. Put the end line back '
     "after NekoServer's lines (or delete NekoServer's lines), then run setup again."
 )
 
 
 def still_there(entry, find=findmnt, kind=source_import.share_type):
     """The folder is on what it was on when it was chosen: the same drive or share,
-    mounted at the same place (not the empty folder left when a share is away). Looked
+    mounted at the same place (not the empty folder left when a share is away). A local
+    drive is known by its place alone: /etc/fstab mounts it there by UUID, and its device
+    name (/dev/sdb1) may change at the next start. Looked
     at with a time limit first: a share mounted hard that is away holds any look in this
     process for ever (setup, the checkup and every write ask this)."""
     if not folder_answers(entry['path']) or kind(entry['path']) == 'autofs':
         return False
     return find('TARGET', entry['path'], '--target') == entry['mount'] and (
-        not entry['share'] or find('SOURCE', entry['path'], '--target') == entry['share']
+        entry['fstype'] not in NETWORK or find('SOURCE', entry['path'], '--target') == entry['share']
     )
 
 
@@ -955,7 +970,8 @@ def use_in_place(
     # the new ones no longer name is disconnected, so no app goes on seeing it.
     for point in sorted(set(fstab_mounts('\n'.join(own_lines(before)))) - set(fstab_mounts('\n'.join(lines)))):
         if mounted(point) is not None and not disconnected(run, mounted, point):
-            log(STILL_CONNECTED.format(point=point, written=written_there(closed_to_new_files(run, point))))
+            written = written_there(closed_to_new_files(run, point))
+            log(Fact(Fact.STILL_CONNECTED, STILL_CONNECTED.format(point=point, written=written)))
     return [mounted_row(config, entry, (run, find, kind, mounted), log) for entry in wanted]
 
 
@@ -1006,9 +1022,9 @@ def disconnected(run, mounted, point):
 def closed_to_new_files(run, point):
     """The folder still connected at `point` made read-only. It could not be disconnected
     (an app has it open), and it may be one that took new files: left as it was, the apps
-    went on saving into a folder the person had taken back or replaced, while setup said
-    nothing new was written there. False when even that is refused (an app is writing a
-    file there right now)."""
+    would go on saving into a folder the person had taken back or replaced, while setup
+    said nothing new was written there. False when even that is refused (an app is
+    writing a file there right now)."""
     try:
         run(['mount', '-o', 'remount,bind,ro', str(point)], 120)
     except RuntimeError:
@@ -1036,12 +1052,12 @@ def written_there(closed):
 
 
 STILL_CONNECTED = (
-    'The folder chosen before is still connected at {point} (an app has it open), so it was left. {written} '
-    'Restart the PC, then run setup again.'
+    'The folder chosen before is still connected at {point}, because an app has a file in it open. {written} '
+    'Restart the server, then run setup again.'
 )
 OTHER_FOLDER = (
-    'Your {what} were changed to {path}, but the folder chosen before is still connected to the library '
-    '(an app has it open). {written} Restart the PC, then run setup again.'
+    'Your {what} were changed to {path}, but the folder chosen before is still connected to the library, '
+    'because an app has a file in it open. {written} Restart the server, then run setup again.'
 )
 
 
@@ -1070,8 +1086,8 @@ def mounted_row(config, entry, tools, log):
         return row
     mode = 'rw' if open_to_the_apps(entry) else 'ro'
     # The folder was changed: what is connected there is the one chosen before. A remount
-    # would only change its options and leave the old folder in the library (review of
-    # 0.51.2: the settings and the checks named the new folder, the apps saw the old one).
+    # would only change its options and leave the old folder in the library, while the
+    # settings and the checks name the new one.
     if mounted(point) is not None and not same_folder(point, entry['path']):
         if not disconnected(run, mounted, point):
             written = written_there(closed_to_new_files(run, point))
@@ -1099,7 +1115,7 @@ def away_words(entry):
 def must_run(argv, timeout):
     done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     if done.returncode:
-        raise RuntimeError(f'{" ".join(argv[:3])} failed: {(done.stderr or done.stdout)[-300:].strip()}')
+        raise RuntimeError(command_failed(argv, (done.stderr or done.stdout)[-300:].strip()))
     return done.stdout
 
 
@@ -1122,7 +1138,7 @@ def available(config, find=findmnt, kind=source_import.share_type, mounted=sourc
             written = written_there(not takes_new_files(point))
             reason = OTHER_FOLDER.format(what=WHAT[entry['holds']], path=entry['path'], written=written)
         elif not bound:
-            reason = f'{entry["path"]} is there, but not connected to the library yet; run setup again (or restart)'
+            reason = f'{entry["path"]} is there, but not connected to the library yet. Run setup again, or restart the server.'
         rows.append(
             {
                 'holds': entry['holds'],
@@ -1149,29 +1165,44 @@ def guard(config, category, **how):
 # ---- the libraries in the apps -------------------------------------------------------------
 
 
-NAME_TAKEN = '{app} already has a library called "{name}" for another folder; rename it in {app}, then run setup again'
+NAME_TAKEN = (
+    '{app} already has a library called "{name}" for another folder, so setup did not add yours. Rename that library '
+    'in {app}, then run setup again.'
+)
 WRONG_KIND = (
-    'Jellyfin has your folder {path} in the library "{name}", which is for {has}, not for {what}: they would not '
-    'be shown properly. In Jellyfin open Dashboard, Libraries and remove "{name}" (this deletes no files), then '
-    'run setup again; it makes the right library'
+    'Jellyfin has your folder {path} in the library "{name}", which is for {has}, not for {what}, so they would '
+    'not be shown properly. In Jellyfin open Dashboard, Libraries and remove "{name}" (this deletes no files), then '
+    'run setup again: it makes the right library.'
 )
-API_FAILED = 'Library API/path check failed; existing settings preserved'
+API_FAILED = (
+    'Setup could not check or add the library, because the app did not answer as expected. Check that the app runs, '
+    'then run setup again.'
+)
+NOT_ADMIN = (
+    "The login saved for Navidrome is not an administrator's, so setup cannot add your music folder. Give that account "
+    'administrator rights in Navidrome (Settings, Users), then run setup again.'
+)
+NO_ADMIN_YET = (
+    'Navidrome has no saved administrator login yet, so setup cannot add your music folder. Run setup again: its '
+    'accounts step makes one.'
+)
+ACCESS_NOT_KEPT = 'Navidrome did not keep the change to what this account may play, so it cannot play the library yet. Run setup again.'
 NAVIDROME_LIBRARIES = '/api/library'  # Navidrome's list of libraries, read and added to
-TOO_OLD = (
-    'This Navidrome cannot have a second music folder (it needs version 0.58 or newer); update it, then run setup again'
-)
+TOO_OLD = 'This Navidrome cannot have a second music folder (it needs version 0.58 or newer). Update it, then run setup again.'
 
 
 YOUR_FOLDER = '(your folder)'  # how a library of the person's own folder ends
-# A folder NekoServer made on an Extra drive (1.1.0) is not "your folder": its library says
-# where it is, as the dashboard names that drive.
+YOUR_NEW_FOLDER = '(new, your folder)'  # ... of the folder that takes only the new files
+YOUR_FOLDER_NUMBER = '(your folder {number})'  # ... of a second (third...) folder
+# A folder NekoServer made on an Extra drive is not "your folder": its library says where
+# it is, as the dashboard names that drive.
 ON_A_DRIVE = '(Extra drive {drive})'
 
 
 def library_name(entry):
     """What the library for one of the person's folders is called in the app, after its
     slot (so it never changes): "Movies (your folder)", "Movies (new, your folder)" for
-    the folder 0.51 made for new files only, "Movies (your folder 2)" for a second one.
+    the "<kind>-new" slot (new files only), "Movies (your folder 2)" for a second one.
     A folder NekoServer made on an Extra drive: "Movies (Extra drive d4)" (a kind has one
     folder on a drive, so no two are called the same). A library made before under the
     other name is found by its folder and keeps its name."""
@@ -1180,8 +1211,8 @@ def library_name(entry):
         return name.replace(YOUR_FOLDER, ON_A_DRIVE.format(drive=entry['made']))
     number = entry['slot'][len(entry['holds']) + 1 :]
     if number == 'new':
-        return name.replace(YOUR_FOLDER, '(new, your folder)')
-    return name.replace(YOUR_FOLDER, f'(your folder {number})') if number else name
+        return name.replace(YOUR_FOLDER, YOUR_NEW_FOLDER)
+    return name.replace(YOUR_FOLDER, YOUR_FOLDER_NUMBER.format(number=number)) if number else name
 
 
 def ready_row(config, entry, how):
@@ -1207,8 +1238,8 @@ def library_row(check_name, make, too_old=()):
 
 def has_library(values, path, kind, entry):
     """A library of Jellyfin's (`values`) has the folder `path`. Of the right kind, or said:
-    Jellyfin reads films as films only in a library for films (review of 0.51.2: a folder
-    of films in a music library passed, on its path alone)."""
+    Jellyfin reads films as films only in a library for films, so the path alone is not
+    enough."""
     found = [x for x in values if path in [str(p).rstrip('/') for p in x['Locations']]]
     wrong = next((x for x in found if str(x.get('CollectionType') or '').casefold() != kind), None)
     if wrong:
@@ -1235,8 +1266,9 @@ def watch_libraries_of(client, values, path, on_share):
         media_libraries.scan_every_hour(client)
 
 
-def jellyfin_library(client, config, entry, kind, apply, how):
-    """Jellyfin's library for one folder: there already, or made and read back."""
+def jellyfin_library(client, config, entry, kind, apply, how, asked_for):
+    """Jellyfin's library for one folder: there already, or made and read back. The name of
+    one Jellyfin is asked to add goes into `asked_for`."""
     name, check_name = library_name(entry), f"jellyfin:existing:{entry['slot']}"
     ready_row(config, entry, how)
     path = container_path(entry['holds'], entry['slot'])
@@ -1253,13 +1285,12 @@ def jellyfin_library(client, config, entry, kind, apply, how):
     if any(str(x.get('Name', '')).casefold() == name.casefold() for x in values):
         raise media_libraries.SetupRequired(NAME_TAKEN.format(app='Jellyfin', name=name))
     if not apply:
-        return media_libraries.row(check_name, 'needs_setup', 'Preview: library would be created')
-    asked = {'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'true'}
-    client.call(
-        '/Library/VirtualFolders?' + urllib.parse.urlencode(asked), 'POST', media_libraries.new_library_options()
-    )
+        return media_libraries.row(check_name, 'needs_setup', media_libraries.LIBRARY_NOT_MADE)
+    asked = {'name': name, 'collectionType': kind, 'paths': path, **media_libraries.NO_SCAN_YET}
+    asked_for.append(name)
+    media_libraries.ask_for_library(client, asked, lambda: there(media_libraries.folders(client)))
     if not there(media_libraries.folders(client)):
-        raise RuntimeError('Library creation was not retained')
+        raise RuntimeError(filled(media_libraries.LIBRARY_NOT_KEPT, app='Jellyfin'))
     if on_share:
         media_libraries.scan_every_hour(client)
     return media_libraries.row(check_name, 'pass')
@@ -1270,7 +1301,7 @@ def jellyfin_libraries(client, config, apply=False, **how):
     where Jellyfin sees it (/data/existing/movies). `client`: a media_libraries.Client
     signed in as administrator. Nothing is made while the folder is away. Rows as
     media_libraries.row gives them."""
-    rows = []
+    rows, asked_for = [], []
     for entry in extras(config):
         kind = category_of(entry['holds'])[2]
         if kind is None:
@@ -1278,9 +1309,12 @@ def jellyfin_libraries(client, config, apply=False, **how):
         check_name = f"jellyfin:existing:{entry['slot']}"
         rows.append(
             library_row(
-                check_name, lambda entry=entry, kind=kind: jellyfin_library(client, config, entry, kind, apply, how)
+                check_name,
+                lambda entry=entry, kind=kind: jellyfin_library(client, config, entry, kind, apply, how, asked_for),
             )
         )
+    if asked_for:
+        media_libraries.scan_new_libraries(client)
     try:
         rows += jellyfin_left_over(client, config, apply)
     except (RuntimeError, ValueError, TypeError, KeyError):
@@ -1330,11 +1364,9 @@ def made_on_a_drive(kind, name):
 def empty_library_removed(client, library, place, slot_name):
     """True when a library left over was removed from Jellyfin: one NekoServer made for
     that place (its name, and no other folder in it) in which Jellyfin lists nothing, so
-    nothing watched goes with it (1.1.0, seen on a real server: a folder made on an Extra
-    drive and taken away again a minute later left "TV Shows (your folder 2)" in Jellyfin,
-    and the page sent the person to Jellyfin's settings and to setup for an empty library).
-    Removing a library deletes no files. Anything not exactly so, or not answered: False,
-    and the library is said as before."""
+    nothing watched goes with it, and the person is not sent to remove an empty library by
+    hand. Removing a library deletes no files. Anything not exactly so, or not answered:
+    False, and the library is said as before."""
     kind = next((kind for kind in CATEGORIES if is_slot(kind, slot_name)), None)
     name, ident = str(library.get('Name', '')), library.get('ItemId')
     ours = kind is not None and (
@@ -1364,15 +1396,15 @@ def navidrome_listed(call, endpoint=NAVIDROME_LIBRARIES):
 NAVIDROME_USERS = '/api/user'  # Navidrome's users; <this>/<id>/library: the libraries one may play
 NOT_SHARED = (
     'Your own music folder is in Navidrome, but the login "{user}" could not be allowed to play it. In Navidrome '
-    'open Settings, Users, "{user}", tick the library "{name}" and save; then run setup again'
+    'open Settings, Users, "{user}", tick the library "{name}" and save, then run setup again.'
 )
 
 
 def navidrome_share(call, library, name, listeners):
     """Let the logins NekoServer keeps that are not administrators (`listeners`, by user
     name) play this library too. Navidrome shows such a user only the libraries given to
-    them, and setup gives them when it makes the account: a library added afterwards was
-    not theirs (review of 0.51.2). What they may play already is kept as it is;
+    them, and setup gives them only when it makes the account, so a library added
+    afterwards must be given here. What they may play already is kept as it is;
     administrators see every library anyway."""
     if not listeners:
         return
@@ -1388,7 +1420,7 @@ def navidrome_share(call, library, name, listeners):
             if library not in have:
                 call('PUT', theirs, {'libraryIds': [*have, library]})
                 if library not in [x['id'] for x in navidrome_listed(call, theirs)]:
-                    raise RuntimeError('Library access was not retained')
+                    raise RuntimeError(ACCESS_NOT_KEPT)
         except (RuntimeError, LookupError):
             raise media_libraries.SetupRequired(NOT_SHARED.format(user=user['userName'], name=name)) from None
 
@@ -1409,11 +1441,11 @@ def navidrome_one(call, config, entry, apply, how, listeners=()):
         if any(str(x.get('name', '')).casefold() == name.casefold() for x in listed):
             raise media_libraries.SetupRequired(NAME_TAKEN.format(app='Navidrome', name=name))
         if not apply:
-            return media_libraries.row(check_name, 'needs_setup', 'Preview: library would be created')
+            return media_libraries.row(check_name, 'needs_setup', media_libraries.LIBRARY_NOT_MADE)
         call('POST', NAVIDROME_LIBRARIES, {'name': name, 'path': path})
         found = ours(navidrome_listed(call))
         if not found:
-            raise RuntimeError('Library creation was not retained')
+            raise RuntimeError(filled(media_libraries.LIBRARY_NOT_KEPT, app='Navidrome'))
     if apply:
         navidrome_share(call, found[0]['id'], found[0].get('name', name), listeners)
     return media_libraries.row(check_name, 'pass')
@@ -1478,10 +1510,11 @@ def navidrome_api(username, password, base=NAVIDROME, opener=None):
         signed = navidrome_send(opener, base + '/auth/login', 'POST', login, {})
     except (RuntimeError, LookupError):
         raise media_libraries.SetupRequired(
-            'Navidrome did not accept its administrator login; run setup again once the saved login works'
+            "Navidrome did not accept its saved administrator login, so setup could not add your music folder. Run setup "
+            'again: its accounts step checks the login and says what to change.'
         ) from None
     if not isinstance(signed, dict) or not signed.get('token') or signed.get('isAdmin') is not True:
-        raise media_libraries.SetupRequired('Navidrome\'s saved login is not an administrator\'s; a library needs one')
+        raise media_libraries.SetupRequired(NOT_ADMIN)
     token = {'X-ND-Authorization': 'Bearer ' + str(signed['token'])}
     return lambda method, endpoint, payload=None: navidrome_send(opener, base + endpoint, method, payload, token)
 
@@ -1495,7 +1528,7 @@ def music_libraries(config, apply=False, api=navidrome_api, **how):
     saved = account_store.get(config, 'navidrome', verified=True)
     try:
         if not saved:
-            raise media_libraries.SetupRequired('Navidrome\'s administrator login is not set up yet')
+            raise media_libraries.SetupRequired(NO_ADMIN_YET)
         call = api(saved['username'], saved['password'])
     except media_libraries.SetupRequired as exc:
         return [media_libraries.row('navidrome:existing:music', 'needs_setup', str(exc))]
@@ -1534,20 +1567,25 @@ def copy_preview(config, category, folder, *, find=findmnt, kind=None, fstab=Non
     found = where(real, find, kind or source_import.share_type, text, WHAT[category])
     root = files_root(config, row)
     target = source_import.import_target(Path(real), root, category)
-    conflicts = []
-    entries = source_import.planned_copies(Path(real), target, False, conflicts)
-    needed = sum(stat.st_size for _, _, stat in entries)
-    free = usage(root).free
     remote = found['fstype'] in NETWORK
     entry = {'type': 'remote' if remote else 'local', 'category': category, 'copy_to_library': True}
     entry['mounted_path' if remote else 'path'] = real
+    # Files an earlier copy of this folder brought in are not counted: they are not copied again.
+    known = source_import.copied_files(Path(config['data_mount']) / source_import.RECORD)
+    conflicts = []
+    entries = source_import.planned_copies(
+        Path(real), target, False, conflicts, known=set(known.get(source_import.source_key(entry)) or ())
+    )
+    needed = sum(stat.st_size for _, _, stat in entries)
+    room = usage(root)
+    free = room.free
     return {
         'source': real,
         'destination': str(target),
         'files': len(entries),
         'bytes': needed,
         'free': free,
-        'fits': needed <= free,
+        'fits': needed + room_to_keep(room) <= free,
         'conflicts': conflicts,
         'source_kept': True,
         'entry': entry,
@@ -1555,7 +1593,8 @@ def copy_preview(config, category, folder, *, find=findmnt, kind=None, fstab=Non
 
 
 NO_ROOM = (
-    'Copying {source} needs {need} and {destination} has {free} free, so nothing was copied. Free some room, '
+    'Copying {source} needs {need} and {destination} has {free} free, of which 5 GB or 5% of the drive stays '
+    'free for the apps, so nothing was copied. Free some room, '
     'choose fewer folders, or use the files where they are.'
 )
 
@@ -1571,7 +1610,7 @@ def sources_file(config):
     root = os.path.realpath(config['data_mount'])
     path = os.path.realpath(os.path.join(root, 'config', 'media-sources.json'))
     if not path.startswith(root + os.sep):
-        raise RuntimeError('The source list would be outside the app SSD')
+        raise RuntimeError('The source list would be outside the apps drive')
     return Path(path)
 
 

@@ -1,10 +1,11 @@
 [Unit]
 Description=NekoServer daily look at the system updates waiting
-RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
-After=docker.service
-Requires=docker.service
+RequiresMountsFor=/srv/nekoserver
+After=network-online.target
+Wants=network-online.target
 [Service]
 Type=oneshot
-UMask=0077
+UMask=0022
 TimeoutStartSec=30min
-ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v1.2.10/system_updates.py check --config /srv/nekoserver/installer/releases/v1.2.10/config.json
+Environment=ZYPP_LOCK_TIMEOUT=300
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0/nekoserver-runtime system-check --config /etc/nekoserver-backups/maintenance.json

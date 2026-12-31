@@ -1,9 +1,10 @@
-"""0.50.0, the wizard (P05): the backups page asks, with the times, how many nightly
+"""The setup window's backups page asks, with the times, how many nightly
 backups are kept: a number from 1 to 7 for each kind (3 on a new server). The numbers,
 their limits and the upgrade of an earlier count are backup_plan's
 (tests/test_backup_plan.py); this is the page's side: what it shows, and that a number
 is written only when one is chosen."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import unittest
@@ -16,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 import backup_plan  # noqa: E402
 import guided_setup  # noqa: E402
+import installer  # noqa: E402
 import setup_progress  # noqa: E402
 
 
@@ -62,7 +64,9 @@ class BackupsPageTests(unittest.TestCase):
             (backup_plan.count(ctx.config, 'app_backup')[0], backup_plan.count(ctx.config, 'host_backup')[0]), (5, 3)
         )
         self.assertEqual(len(ctx.saved), 1)
-        self.assertIn('The newest 5 nightly app backups are kept from now on. ' + backup_plan.rule('app_backup'), said)
+        self.assertIn(
+            'From now on, NekoServer keeps the newest 5 nightly app backups. ' + backup_plan.rule('app_backup'), said
+        )
 
     def test_an_earlier_count_stays_until_a_number_is_chosen(self):
         config = {**self.template, 'app_backup': {'keep_snapshots': 14}}
@@ -77,7 +81,12 @@ class BackupsPageTests(unittest.TestCase):
             chosen = guided_setup.ask_backup_counts([field], lambda question='': '', said.append)
         self.assertIn(field['review'], said)
         guided_setup.keep_counts(ctx, chosen, said.append)
-        self.assertEqual((backup_plan.count(config, 'app_backup'), ctx.saved), ((14, True), []))
+        self.assertEqual(backup_plan.count(config, 'app_backup'), (14, True))
+        # Kept after its review on this page: the run after the approval does not ask again.
+        self.assertIs(config[backup_plan.REVIEWED], True)
+        asked = []
+        installer.review_backup_counts(config, ask=asked.append)
+        self.assertEqual(asked, [])
         # Chosen: written, and no longer an earlier count.
         guided_setup.keep_counts(ctx, {'app_backup': '3'}, said.append)
         self.assertEqual(backup_plan.count(config, 'app_backup'), (3, False))

@@ -1,10 +1,11 @@
-"""1.0.1 storage from the dashboard: the one erase (plans/1.0.1-contract.md §5), with the disk
+"""Storage from the dashboard: the one erase, with the disk
 tools faked and the disks plain files under a by-id folder of their own: no test opens a disk.
 
 Before each write the disk is found again by its by-id name, its serial and size are read
 again and the refusals asked again; a disk that changed meanwhile stops the erase before
 anything is written. The journal is told each step's new ids before the step writes."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys
@@ -160,7 +161,7 @@ class DataLayoutTests(Erase):
 
     def test_the_smallest_size_is_the_releases_unless_one_is_given(self):
         self.disk = self.loop('loop7', size=8 * GB)
-        self.assertEqual(self.refused(size=8 * GB), ('small', 'It is too small: at least 16 GB is needed.'))
+        self.assertEqual(self.refused(size=8 * GB), ('small', 'It is too small. It needs at least 16.0 GB.'))
         self.erase(size=8 * GB, minimum_bytes=0)
         self.assertTrue(self.writes())
 
@@ -186,10 +187,10 @@ class CheckAgainTests(Erase):
 
     def test_a_disk_that_is_not_there_when_looked_at_again(self):
         self.disk = self.loop('loop8')
-        self.assertEqual(self.refused(), ('unknown', 'The disk could not be found again.'))
+        self.assertEqual(self.refused(), ('unknown', 'NekoServer could not find the disk again.'))
 
     def test_another_disk_where_this_one_was(self):
-        words = 'Another disk is plugged in where this one was: nothing was erased.'
+        words = 'Another disk is plugged in where this one was. Nothing was erased.'
         self.assertEqual(self.refused(serial='S-BBBB'), ('unknown', words))
         self.assertEqual(self.refused(size=SIZE + 1), ('unknown', words))
         # A second name of the same device: the disk is told by the name it is shown by.
@@ -198,7 +199,7 @@ class CheckAgainTests(Erase):
 
     def test_the_refusals_are_asked_again(self):
         self.disk = self.loop('loop7', children=[part('loop7p1', mountpoints=['/media/x'])])
-        self.assertEqual(self.refused(), ('mounted', 'It is in use: something on it is mounted.'))
+        self.assertEqual(self.refused(), ('mounted', 'It is in use: your server has something on it open.'))
 
     def test_a_disk_linux_holds_is_never_written(self):
         flags = []
@@ -208,8 +209,35 @@ class CheckAgainTests(Erase):
             raise OSError(16, 'Device or resource busy')
 
         with mock.patch.object(storage_jobs.os, 'open', held):
-            self.assertEqual(self.refused(), ('busy', 'Linux is using the disk right now: nothing was erased.'))
+            self.assertEqual(self.refused(), ('busy', 'Linux is using the disk right now. Nothing was erased.'))
         self.assertEqual(flags, [(self.device, os.O_RDONLY | os.O_EXCL)])
+
+    def test_a_refusal_before_any_write_promises_nothing_was_erased_by_its_code(self):
+        with self.assertRaises(storage_jobs.Refused) as raised:
+            self.erase(serial='S-BBBB')
+        self.assertEqual(raised.exception.promise, 'nothing_erased')
+        self.assertFalse(raised.exception.begun)
+
+    def test_a_refusal_after_the_erase_began_never_promises_nothing_was_erased(self):
+        """The disk is checked again before each write: a check that refuses it after a write has
+        been made must not say that nothing was erased (data layout and a mirror's alike)."""
+        for layout, named in (('data', {}), ('mirror_member', {'like': '/dev/sdb'})):
+            with self.subTest(layout=layout):
+                self.events.clear()
+                self.shown = {'path': '/dev/sdb', 'type': 'part', 'pkname': 'sdb', 'partn': 2}
+
+                def held_after_a_write(config):
+                    if any(argv[0] == 'wipefs' for argv, _ in self.writes()):
+                        return world(self.loop('loop7', children=[part('loop7p1', mountpoints=['/media/x'])]))
+                    return self.look(config)
+
+                with self.assertRaises(storage_jobs.Refused) as raised:
+                    self.erase(layout=layout, look=held_after_a_write, **named)
+                self.assertTrue(self.writes(), 'the erase had begun')
+                self.assertTrue(raised.exception.begun)
+                self.assertIsNone(raised.exception.promise)
+                self.assertNotIn('Nothing was erased', str(raised.exception))
+                self.assertIn('already begun to erase it', str(raised.exception))
 
     def test_the_disk_found_again_is_returned(self):
         row = storage_jobs.recheck(BY_ID, SERIAL, SIZE, 0, {}, self.by_id, self.look)
@@ -261,7 +289,7 @@ class MirrorLayoutTests(Erase):
         )
 
     def test_a_running_members_array_shown_first_is_not_taken_for_the_member(self):
-        """util-linux 2.42 (job D's loop test): asked of an md member, lsblk lists the array
+        """util-linux 2.42: asked of an md member, lsblk lists the array
         it holds first, then the member. The layout is the member's, never the array's."""
         part2 = self.plug('loop7p2', f'{BY_ID}-part2')
         self.shown = [
@@ -272,12 +300,13 @@ class MirrorLayoutTests(Erase):
         self.assertIn((('sfdisk', '--dump', '/dev/sdb'), None), self.events)
 
     def test_a_member_lsblk_shows_no_row_of_is_refused_before_anything_is_written(self):
-        """T5 on 6bf4df7: a `like` spelled otherwise than lsblk's PATH, with only the array's
+        """A `like` spelled otherwise than lsblk's PATH, with only the array's
         row to read, would lay the new disk out whole again: refused, nothing written."""
         self.shown = [{'path': '/dev/md127', 'type': 'raid1', 'pkname': 'sdb2', 'partn': None}]
         with self.assertRaises(storage_jobs.Refused) as refused:
             self.erase(layout='mirror_member', like='/dev/sdb2', journal=self.tell)
-        self.assertIn('nothing was erased', str(refused.exception))
+        self.assertIn('Nothing was erased', str(refused.exception))
+        self.assertEqual(refused.exception.promise, 'nothing_erased', 'by its code too')
         tools = [event[0][0] for event in self.events if isinstance(event[0], tuple)]
         self.assertEqual(tools, ['lsblk'])  # read only: no wipefs, no sfdisk
 
@@ -350,7 +379,7 @@ class DescribeTests(unittest.TestCase):
         sdc = disk('sdc', children=[named])
         self.assertEqual(storage_jobs.describe(world(sdc, holders={'sdc1': ['md0']}))[0]['holders'], ['md0'])
 
-    def test_sizes_in_the_words_a_box_uses(self):
+    def test_the_sizes_typed_to_confirm_an_erase_keep_their_form(self):
         for size, words in (
             (10**12, '1 TB'),
             (10 * 10**9, '10 GB'),
@@ -360,7 +389,7 @@ class DescribeTests(unittest.TestCase):
             (None, '0 bytes'),
         ):
             with self.subTest(size=size):
-                self.assertEqual(storage_jobs.size_words(size), words)
+                self.assertEqual(' '.join(storage_jobs.box_size(size)), words)
 
 
 if __name__ == '__main__':

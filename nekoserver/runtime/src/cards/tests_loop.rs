@@ -168,7 +168,7 @@ fn a_real_card_is_enrolled_from_the_page_and_filled_by_the_job() {
     let shown = status::save(&place, &store, &seen).unwrap();
     assert_eq!(
         job::left_out(&written, &skipped, &shown),
-        ["Card 1 is full: put in a new card (it becomes card 2)"]
+        ["Card 1 is full. Plug in a new card. It becomes card 2"]
     );
     // The card stands on its own: its tool lists and checks it, no server needed.
     let info = tool(&card, &["info"]);

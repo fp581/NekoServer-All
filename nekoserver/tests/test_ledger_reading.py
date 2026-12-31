@@ -1,8 +1,8 @@
-"""Deep check 302: the recovery menu read the whole checksum ledger as one JSON tree
-(neko_common.read_ledger): 829 MB and 6.8 s at a million entries. It is read row by
-row now, a piece of the file at a time, as the runtime does (ledger.rs). Its write path
-(record_ledger) copies it row by row too (D10)."""
+"""The checksum ledger is read row by row, a piece of the file at a time, as the runtime does
+(ledger.rs), never as one JSON tree (829 MB and 6.8 s at a million entries). Its write path
+(record_ledger) copies it row by row too."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -59,16 +59,19 @@ class LedgerReadingTests(unittest.TestCase):
             '{"entries":[],"format":"neko-ledger-v1"}',
             good + 'x',
         ):
-            with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, 'is unreadable'):
+            with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, 'cannot read the list of checksums'):
                 self.ledger(text)
         for text in (good.replace('a.jpg', '../a.jpg'), good.replace(SHA, 'zz')):
-            with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, 'has an invalid entry'):
+            with (
+                self.subTest(text=text),
+                self.assertRaisesRegex(RuntimeError, 'is damaged, so NekoServer does not use it'),
+            ):
                 self.ledger(text)
 
 
 class LedgerWritingTests(unittest.TestCase):
-    """D10: record_ledger (the recovery menu's write path) still read the whole ledger
-    (json.loads of the file) and wrote it whole; it is copied row by row."""
+    """record_ledger (the recovery menu's write path) copies the ledger row by row, never reading
+    the whole file (json.loads) or writing it whole."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -150,16 +153,16 @@ class LedgerWritingTests(unittest.TestCase):
     def test_an_untrusted_ledger_is_not_extended_and_stays_as_it_is(self):
         good = '{"entries":{"a.jpg":{"sha256":"' + SHA + '"}},"format":"neko-ledger-v1"}'
         for text, why in (
-            (good[:-5], 'is unreadable'),
-            (good.replace('a.jpg', '../a.jpg'), 'has an invalid entry'),
-            (good.replace('neko-ledger-v1', 'other'), 'is unreadable'),
+            (good[:-5], 'cannot read the list of checksums'),
+            (good.replace('a.jpg', '../a.jpg'), 'is damaged, so NekoServer does not use it'),
+            (good.replace('neko-ledger-v1', 'other'), 'cannot read the list of checksums'),
         ):
             self.path.write_text(text)
             with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, why):
                 neko_common.record_ledger(self.root, {'b.jpg': SHA}, 'copied')
             self.assertEqual(self.path.read_text(), text)
             self.assertEqual(self.leftovers(), [])
-        with self.assertRaisesRegex(RuntimeError, 'Refusing an invalid checksum ledger entry'):
+        with self.assertRaisesRegex(RuntimeError, 'did not note a checksum'):
             neko_common.record_ledger(self.root, {'../b.jpg': SHA}, 'copied')
 
 

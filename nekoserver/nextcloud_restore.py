@@ -1,16 +1,15 @@
-"""Setup brings this server's own Nextcloud back from its backup on the HDD (the user's
-design for blocker T1-R5 of the 1.0 round).
+"""Setup brings this server's own Nextcloud back from its backup on the HDD.
 
 The case: only the SSD broke and was replaced. Nextcloud's settings, its program folder
 and its database were on the SSD and are gone; its files are still on the HDD, and so is
 its backup: the monthly snapshots (backups/monthly: appdata/nextcloud and
 compose/nextcloud, the password files sealed for the backup key) and the weekly copies of
-its database (backups/nextcloud-database), and since row C-01 of the 1.0 round the
-nightly backup (backups/nextcloud-nightly: its program folder, settings and database, from
-the first night on). The newest of them is used. Setup refused ("already holds files") and no
-path was left for a first-time user.
+its database (backups/nextcloud-database), and the nightly backup
+(backups/nextcloud-nightly: its program folder, settings and database, from the first
+night on). The newest of them is used. Without this, setup would refuse ("already holds
+files") and leave a first-time user with no way forward.
 
-Now setup, at the terminal or in the setup window only (never unattended: a dashboard
+Setup, at the terminal or in the setup window only (never unattended: a dashboard
 upgrade, a timer), says what it found and asks one yes/no question. The backup must be
 this server's: the files folder keeps Nextcloud's own folder appdata_<instance id>, and
 the backup must name that id (in its config.php, and in its database). Everything is put
@@ -32,11 +31,22 @@ import subprocess
 import tarfile
 import time
 
+import backup_origin
 import guided_setup
-from neko_common import checked_run, cloud_files, compose_up, safe_path
+from neko_common import (
+    checked_run,
+    cloud_files,
+    compose_services,
+    compose_up,
+    json_object,
+    pull_images,
+    safe_path,
+    services_to_pull,
+)
+from translatable import filled, listed, technical
 
 MONTHLY_DIR = 'backups/monthly'  # on the HDD (recovery_wizard.MONTHLY_DIR)
-# The nightly backup of Nextcloud (row C-01, made by the nightly app backup, app_snapshot.rs):
+# The nightly backup of Nextcloud (made by the nightly app backup, app_snapshot.rs):
 # snapshot-<time>-<number> folders (named as the nightly app snapshots), with its program folder and settings in
 # data.tar (never the database's folder), its database as nextcloud.sql, and the password
 # files sealed in secrets.tar.cms as a monthly snapshot's.
@@ -62,26 +72,57 @@ INSTANCE_ID = re.compile(rb"'instanceid'\s*=>\s*'([a-z0-9]{2,40})'")
 DB_USER = re.compile(rb"'dbuser'\s*=>\s*'(\w{1,63})'")  # bytes: \w is [A-Za-z0-9_] only
 DB_PASSWORD = re.compile(rb"'dbpassword'\s*=>\s*'((?:[^'\\]|\\.)*)'")  # PHP: \' and \\ inside
 VERSION = re.compile(rb"\$OC_VersionString\s*=\s*'(\d+)\.\d+\.\d+'")
+# When a Nextcloud was installed: it writes the time into its database once, so the time tells one
+# Nextcloud's database from another's, also after a database copy was loaded by hand.
+INSTALLED_AT = ('core', 'installedat')
+INSTALLED_AT_ROW = re.compile('\t'.join(INSTALLED_AT).encode() + rb'\t([^\t\n]+)')  # its row in a database copy
 DUMP = re.compile(r'nextcloud-\d{8}T\d{6}Z\.sql', re.ASCII)  # ASCII: \d is [0-9] only
 CHUNK = 1 << 20
 LOOKED_AT = 3  # the newest monthly snapshots looked at; older ones are older than these anyway
 READY_WAIT = 1800
+DATABASE_WAIT = 600  # a slow drive takes minutes to make a new database
+DATABASE_ASKED_EVERY = 2
+# Nextcloud's own command for a server whose files or database are older than what synced
+# computers hold: at their next sync they upload what the server lacks and keep both copies of
+# what differs, instead of deleting and replacing their own files.
+OLDER_THAN_COMPUTERS = ('occ', 'maintenance:data-fingerprint')
 STOP_ON_ERROR = 'ON_ERROR_STOP=1'  # psql -v: stop at the first error (and exit non-zero)
 
 NONE_YET = (
     'No backup of Nextcloud\'s settings exists yet, so this server\'s Nextcloud cannot be brought back: the '
-    'nightly backup saves them first in the first night after setup, and the HDD holds none. Your files stay '
+    'nightly backup saves them first in the first night after setup, and the media drive holds none. Your files stay '
     'as they are in {files}: start a new, empty Nextcloud as said above, make its accounts again and copy your '
     'files into Nextcloud'
 )
 FOREIGN = (
-    'The Nextcloud backup on the HDD ({date}) is not this server\'s: it does not name the folder '
-    'appdata_{ids} that Nextcloud keeps in {files}, so it was not brought back'
+    'The Nextcloud backup on the media drive ({date}) is not this server\'s: it does not name the folder '
+    '{folders} that Nextcloud keeps in {files}, so it was not brought back'
+)
+COMPUTERS_NOT_TOLD = (
+    'Nextcloud could not be told to protect the files on your synced computers ({why}), so setup stopped before it '
+    'refreshed the file list. Run  sudo bash install.sh  again.'
+)
+RESTORE_FAILED = (
+    'Setup could not bring Nextcloud back from the backup of {date}. The apps drive was put back as it was, and your files '
+    'and the backup are still there. Try again first: choose "Retry this step", or run  sudo bash install.sh  again. What '
+    'went wrong: {why}.'
+)
+EARLIER_LEFT = (
+    'Nextcloud: the media drive also holds a backup of your earlier Nextcloud, from {date}. Setup did not bring it back, '
+    'because a new Nextcloud is already set up on this server. The accounts, calendars, contacts and shares from before are '
+    'missing in the new one. Files that a restore brought back are in {files}. To bring the rest back, follow "Nextcloud\'s '
+    'database" in RECOVERY.md, with this copy: {copy} . If you do not need it, press "Delete old backups" on the '
+    "dashboard's Backups page."
 )
 DAMAGED = (
-    'The Nextcloud backup on the HDD (of {dates}) is damaged: a file of it does not match its checksum, so it '
+    'The Nextcloud backup on the media drive (of {dates}) is damaged: a file of it does not match its checksum, so it '
     'was not brought back'
 )
+
+
+class TryAgain(str):
+    """What `offered` says when bringing Nextcloud back failed: the next try may work, so the
+    refusal opens with it and names an empty Nextcloud last (modules/nextcloud.py)."""
 
 
 class Backup:
@@ -176,11 +217,8 @@ class Hashing:
 def snapshot_manifest(path):
     """A monthly snapshot's or a nightly backup's manifest when it keeps Nextcloud whole,
     else None."""
-    try:
-        manifest = json.loads((path / 'manifest.json').read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(manifest, dict) or manifest.get('format') != 'neko-maintenance-v1':
+    manifest = json_object(path / 'manifest.json')
+    if manifest.get('format') != 'neko-maintenance-v1':
         return None
     sums = manifest.get('sha256') if isinstance(manifest.get('sha256'), dict) else {}
     if not isinstance(sums.get('data'), str) or not isinstance(manifest.get('created_at'), (int, float)):
@@ -347,7 +385,7 @@ def found_backup(config, ids, log):
     files = cloud_files(config)
     if not nightly and not monthly:
         return None, NONE_YET.format(files=files)
-    log('Nextcloud: looking at its backup on the HDD (this can take a few minutes)')
+    log('Nextcloud: looking at its backup on the media drive. This can take a few minutes.')
     damaged = []
     newest = own_backup(media, nightly, ids, log, damaged)
     if newest is None or could_be_newer(media, monthly, newest.made):
@@ -357,15 +395,17 @@ def found_backup(config, ids, log):
     if newest:
         return newest, None
     if len(damaged) == len(nightly) + len(monthly):
-        return None, DAMAGED.format(dates=', '.join(damaged))
+        return None, DAMAGED.format(dates=listed(damaged))
     latest = max(m['created_at'] for _, m in nightly + monthly)
-    return None, FOREIGN.format(date=shown(latest), ids=' or appdata_'.join(sorted(ids)), files=files)
+    return None, FOREIGN.format(
+        date=shown(latest), folders=listed(['appdata_' + i for i in sorted(ids)], 'or'), files=files
+    )
 
 
 def question(files, backup):
     lines = [
-        f'Nextcloud is not set up on this SSD yet, but {files} holds this server\'s Nextcloud files, and the HDD '
-        'holds this server\'s own Nextcloud backup:',
+        f'Nextcloud is not set up on this apps drive yet, but {files} holds this server\'s Nextcloud files, and the backup '
+        'drive holds this server\'s own Nextcloud backup:',
         f'  settings and program: the {"nightly backup" if backup.nightly else "monthly snapshot"} of '
         f'{shown(backup.manifest["created_at"])}',
     ]
@@ -403,21 +443,21 @@ def offered(ctx, app, ask=None, interactive=None, run=None):
         return False, said
     if not (guided_setup.interactive(ctx) if interactive is None else interactive):
         return False, (
-            f'This server\'s Nextcloud backup of {backup.date} is on the HDD; setup brings it back only when you '
-            'run it yourself (sudo bash install.sh), never unattended'
+            f'This server\'s Nextcloud backup of {backup.date} is on the media drive. Setup brings it back only when you '
+            'run it yourself in a terminal:  sudo bash install.sh'
         )
     lines, asked = question(files, backup)
     for line in lines:
         ctx.log(line)
     if not (ask or guided_setup.yes_no)(asked):
-        return False, f'This server\'s Nextcloud backup of {backup.date} is on the HDD; you chose not to bring it back'
+        return (
+            False,
+            f'This server\'s Nextcloud backup of {backup.date} is on the media drive. You chose not to bring it back.',
+        )
     try:
         restore(ctx, backup, ids, app, run or subprocess.run)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        return False, (
-            f'Bringing Nextcloud back from the backup of {backup.date} did not work ({exc}); the SSD was put back '
-            'as it was'
-        )
+        return False, TryAgain(RESTORE_FAILED.format(date=backup.date, why=str(exc).rstrip('.')))
     return True, None
 
 
@@ -491,7 +531,7 @@ def unpacked(backup, stage):
             with tarfile.open(fileobj=counted, mode='r|') as tar:
                 root = os.path.realpath(hidden)
                 members = (by_hand(m, root) for m in tar if ours(m))
-                tar.extractall(hidden, members=members, numeric_owner=True, **filtered)
+                tar.extractall(hidden, members=members, numeric_owner=True, **filtered)  # nosec B202  # every member passes by_hand (paths and links stay inside the folder), and the tar filter where Python has it
         except tarfile.TarError as exc:
             raise RuntimeError(f'its data.tar holds something setup never unpacks ({exc})') from None
         read_rest(counted)
@@ -553,8 +593,8 @@ def prepared(backup, ids, stage, app):
     problem, admin = app.settings_problem(owned)
     if problem:
         raise RuntimeError(f'its settings differ from my-config.json ({problem})')
-    # Nextcloud (www-data) writes its own config.php: root-owned, it said "Cannot write
-    # into config directory". The .env holds passwords: root's alone.
+    # Nextcloud (www-data) writes its own config.php: root-owned, it fails with "Cannot
+    # write into config directory". The .env holds passwords: root's alone.
     os.chown(stage / CONFIG_PHP, WWW_DATA, WWW_DATA, follow_symlinks=False)
     os.chmod(stage / CONFIG_PHP, 0o640)
     os.chown(stage / ENV, 0, 0, follow_symlinks=False)
@@ -579,7 +619,7 @@ def role_sql(stage, user, config_php):
     if '$neko$' in password:
         raise RuntimeError('its database password cannot be given to psql as it is')
     text = (
-        f"DO $neko$BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{user}') THEN "
+        f"DO $neko$BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{user}') THEN "  # nosec B608  # the user name is \w only and the password's quotes are doubled; the backup is this server's own
         f"CREATE ROLE \"{user}\" LOGIN PASSWORD '{password}'; END IF; END$neko$;\n"
     )
     with open(stage / 'role.sql', 'x', encoding='utf-8', opener=lambda p, f: os.open(p, f, 0o600)) as out:
@@ -633,7 +673,7 @@ def pins_kept(data, base, run, log):
     """The monthly update's pins (maintenance-images.json) kept only when Docker on this PC
     has every image they name. Docker keeps its images on the SSD: on a new SSD they went
     with the old one, and Docker cannot download an image by its ID ("pull access denied
-    for sha256"), so Nextcloud never started (T1-R9). The pins are taken out then: the
+    for sha256"), so Nextcloud would never start. The pins are taken out then: the
     versions compose.yaml names are downloaded, and the monthly update pins them again
     before its next download, as it pins every app that runs unpinned. Returns whether
     the pins are kept."""
@@ -649,10 +689,35 @@ def pins_kept(data, base, run, log):
         return True
     pins.unlink()
     log(
-        'Nextcloud: the app versions its monthly update had pinned are not on this PC (Docker kept them on the old '
-        'SSD); the versions its settings name are downloaded instead, and the monthly update pins them again'
+        'Nextcloud: the app versions its last update had noted are not on this server (Docker kept them on the old '
+        'apps drive). The versions its settings name are downloaded instead, and the next app update notes them again'
     )
     return False
+
+
+def database_started(base, run):
+    """Waits until the database answers over the network. The Postgres image makes a new
+    database with a server that answers only inside its container, on its socket, then stops
+    that one and starts the real one. Its health check asks on the socket, so it can call the
+    first one healthy, and a copy loaded then would lose its server."""
+    asked = base + [
+        'exec',
+        '-T',
+        'database',
+        'pg_isready',
+        '-q',
+        '-h',
+        '127.0.0.1',
+        '-U',
+        'nextcloud',
+        '-d',
+        'postgres',
+    ]
+    deadline = time.monotonic() + DATABASE_WAIT
+    while run(asked, capture_output=True, timeout=DATABASE_WAIT, check=False).returncode:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f'its database did not start within {DATABASE_WAIT // 60} minutes')
+        time.sleep(DATABASE_ASKED_EVERY)
 
 
 def database_loaded(base, user, dump, run):
@@ -724,6 +789,89 @@ def ready(base, status, wait=None):
         sleep(10)
 
 
+def computers_keep_their_files(base, run=subprocess.run, started=True):
+    """Tells synced computers that this Nextcloud was replaced by an older or empty one
+    (OLDER_THAN_COMPUTERS). Always before they can see that a file is gone: before a file scan
+    drops it from the list, and before a Nextcloud with an older database is `started` (then in
+    a container of its own, which no computer reaches). Never on an ordinary setup run: files
+    deleted on the server since a computer's last sync would come back from it."""
+    php = ['exec', '-T', '-u', 'www-data', 'nextcloud', 'php']
+    if not started:
+        php = ['run', '--rm', '-T', '-u', 'www-data', '--entrypoint', 'php', 'nextcloud']
+    try:
+        done = run([*base, *php, *OLDER_THAN_COMPUTERS], capture_output=True, text=True, timeout=600, check=False)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(COMPUTERS_NOT_TOLD.format(why='it did not answer within 10 minutes')) from None
+    if done.returncode:
+        raise RuntimeError(COMPUTERS_NOT_TOLD.format(why=f'error {done.returncode}'))
+
+
+def as_time(text):
+    """The seconds in `text`, or None when it is not a number."""
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def installed_at(base, run):
+    """When the running Nextcloud was installed (seconds), or None when it does not say."""
+    asked = [*base, 'exec', '-T', '-u', 'www-data', 'nextcloud', 'php', 'occ', 'config:app:get', *INSTALLED_AT]
+    try:
+        done = run(asked, capture_output=True, text=True, timeout=120, check=False)
+    except subprocess.TimeoutExpired:
+        return None
+    lines = (done.stdout or '').strip().splitlines()
+    return as_time(lines[-1]) if done.returncode == 0 and lines else None
+
+
+def copy_installed_at(sql):
+    """When the Nextcloud of the database copy `sql` was installed, or None when it does not say."""
+    try:
+        with open(sql, 'rb') as rows:
+            found = next(filter(None, map(INSTALLED_AT_ROW.match, rows)), None)
+    except OSError:
+        return None
+    return as_time(found[1].decode(errors='replace')) if found else None
+
+
+def earlier_left(config, base, log, run=subprocess.run):
+    """Says that the media drive holds the backup of an earlier Nextcloud than the running
+    one, as when a Family Nest answered only after setup had installed a new one: `offered`
+    brings a backup back only where no Nextcloud is. Not for backups the owner let go, nor
+    once that database was loaded by hand (the running Nextcloud then has its install time)."""
+    _, let_go = backup_origin.released(config, 'nextcloud')
+    nights = [
+        (path, manifest)
+        for path, manifest in monthly_snapshots(Path(config['media_mount']) / NIGHTLY_DIR, nightly=True)
+        if manifest.get('origin', backup_origin.EARLIER) not in let_go
+    ]
+    running = installed_at(base, run) if nights else None
+    if running is None:
+        return
+    for path, manifest in nights:
+        copy = path / SQL
+        installed = copy_installed_at(copy)
+        if installed is not None and installed < running:
+            log(
+                filled(
+                    EARLIER_LEFT,
+                    date=shown(manifest['created_at']),
+                    files=technical(str(cloud_files(config))),
+                    copy=technical(str(copy)),
+                )
+            )
+            return
+
+
+def downloaded(base, log):
+    """Nextcloud's images on this PC, downloaded as compose_up does it (cut off, it goes on)."""
+    named = services_to_pull(base, 'Nextcloud', compose_services(base, 'Nextcloud'))
+    if named:
+        log('Nextcloud: downloading the app. This can take a while on a slow connection.')
+        pull_images([*base, 'pull', '--quiet', *named], 'Nextcloud', log)
+
+
 def scanned_all(base, run):
     done = run(
         base + ['exec', '-T', '-u', 'www-data', 'nextcloud', 'php', 'occ', 'files:scan', '--all'],
@@ -738,14 +886,24 @@ def scanned_all(base, run):
 
 def restore(ctx, backup, ids, app, run, ask_password=None):
     """Bring Nextcloud back from `backup`: staged and checked first, switched into place,
-    then started (the newer database copy loaded before Nextcloud itself starts), and its
-    file list refreshed. Any failure (Ctrl+C too) puts the SSD back as it was."""
+    then started (the newer database copy loaded, and synced computers told to keep their
+    files, before Nextcloud itself starts), and its file list refreshed. Any failure (Ctrl+C
+    too) puts the SSD back as it was."""
     import backup_secrets
 
     data = Path(ctx.config['data_mount'])
     stage = safe_path(data / STAGING)
     if stage.exists():
-        shutil.rmtree(stage)  # an earlier try cut off: only ever setup's own copy
+        # An earlier try cut off: its restored copies and the empty folders its switch set
+        # aside go. A file set aside (never expected: the restore is offered only while
+        # Nextcloud's folders hold none) is never deleted.
+        aside = [p for p in (stage / 'before').rglob('*') if not p.is_dir()]
+        if aside:
+            raise RuntimeError(
+                f'an earlier restore was cut off and left files it had set aside in {stage / "before"}; nothing was '
+                'changed. Put them back where they were (or remove them if you do not need them), then try again'
+            )
+        shutil.rmtree(stage)
     stage.mkdir(mode=0o700)
     base = None
     made = [folder for folder in (data / 'appdata', data / 'compose') if not folder.exists()]
@@ -758,13 +916,16 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
         base = app.compose_base(data / 'compose/nextcloud/compose.yaml', data / ENV)
         if not pins_kept(data, base, run, ctx.log):
             base = app.compose_base(data / 'compose/nextcloud/compose.yaml', data / ENV)  # without the pins
-        ctx.log('Nextcloud: its settings, program and database are back on the SSD; starting it')
+        ctx.log('Nextcloud: its settings, program and database are back on the apps drive. Starting it.')
         checked_run(base + ['up', '-d', '--wait', 'database'], 1800, 'Nextcloud\'s database (docker compose up)')
         if dump:
+            database_started(base, run)
             database_loaded(base, user, dump, run)
+        downloaded(base, ctx.log)
+        computers_keep_their_files(base, run, started=False)
         compose_up(base, 'Nextcloud', ctx.log, 1800)
         ready(base, app.status)
-        ctx.log('Nextcloud: finding its files again (occ files:scan --all; this can take a while)')
+        ctx.log('Nextcloud: finding its files again. This can take a while.')
         scanned_all(base, run)
     except BaseException:
         put_back(data, stage, base, run, made)
@@ -772,8 +933,10 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
         raise
     shutil.rmtree(stage, ignore_errors=True)
     app.adopt(admin)
+    # Brought back from it: the Nextcloud backups of its drive (if another) may go now.
+    backup_origin.restored_from(ctx.config, 'nextcloud', backup.snapshot, backup.manifest.get('created_at') or 0)
     ctx.log(
-        f'Nextcloud: brought back from this server\'s backup of {backup.date}. Sign in with the Nextcloud login '
-        'you had before (the list of app passwords has it: sudo bash install.sh --recover, then "The list of app '
-        'passwords"); setup\'s accounts step then asks you to choose c at Nextcloud to take it.'
+        f'Nextcloud: brought back from this server\'s backup of {backup.date}, with the accounts it had then. Sign in '
+        'with the Nextcloud login you had before (the list of app passwords has it: sudo bash install.sh --recover, then '
+        '"The list of app passwords"). Setup asks for that login in a later step.'
     )

@@ -12,15 +12,19 @@ import os
 import subprocess
 import time
 
-# (service, what it is, its job report in reports/jobs/), in the order they run. The
+from neko_common import JOB_NAMES, without_stop
+from translatable import counted, filled, technical
+
+APPS_PAUSE = '{backup} (the apps pause for a few minutes)'
+# (service, its name, its job report in reports/jobs/), in the order they run. The
 # health check comes first so a problem with an app is reported before its backup.
 JOBS = (
     ('nekoserver-media-health', 'App health check', None),
-    ('nekoserver-app-backup', 'App settings and databases (the apps pause for a few minutes)', 'applications'),
-    ('nekoserver-host-backup', 'System and user settings', 'host'),
-    ('nekoserver-music-backup', 'Music library', 'music'),
-    ('nekoserver-immich-db-backup', 'Photos and the Immich database, to the HDD', 'database'),
-    ('nekoserver-photo-backup', 'Photos and files, to the USB drive', 'external'),
+    ('nekoserver-app-backup', filled(APPS_PAUSE, backup=JOB_NAMES['applications']), 'applications'),
+    ('nekoserver-host-backup', JOB_NAMES['host'], 'host'),
+    ('nekoserver-music-backup', JOB_NAMES['music'], 'music'),
+    ('nekoserver-immich-db-backup', JOB_NAMES['database'], 'database'),
+    ('nekoserver-photo-backup', JOB_NAMES['external'], 'external'),
 )
 
 
@@ -70,22 +74,22 @@ STARTING_WAIT = 120
 def inspect(config, sleep=time.sleep, clock=time.monotonic):
     """The acceptance checks that run by themselves: (passed, the names of the others).
     A container the checkup's own backups restarted a moment ago is waited for while its
-    health check runs, so it is not reported as a problem. (Checks still to set up fail
-    with another detail and never hold the wait up; they are reported as before.)"""
+    health check has not passed yet, so it is not reported as a problem. (Checks still to set up fail
+    with another detail and never hold the wait up; they are reported as usual.)"""
     import acceptance
 
     deadline = clock() + STARTING_WAIT
     while True:
         report = acceptance.inspect(config, 'full')
         checks = report.get('automatic', [])
-        starting = [c for c in checks if c.get('status') != 'pass' and c.get('detail') == acceptance.STARTING]
-        if not starting or clock() >= deadline:
+        settling = [c for c in checks if c.get('status') != 'pass' and acceptance.may_settle(c)]
+        if not settling or clock() >= deadline:
             break
         sleep(10)
     acceptance.save(config, report)
     # Anything not passed needs a look, a check still waiting for setup included.
     problems = [
-        c.get('name', c.get('id', '?')) + (STILL if c.get('status') == 'needs_setup' else '')
+        Problem(c.get('name', c.get('id', '?')), waits=c.get('status') == 'needs_setup')
         for c in checks
         if c.get('status') != 'pass'
     ]
@@ -93,6 +97,21 @@ def inspect(config, sleep=time.sleep, clock=time.monotonic):
 
 
 STILL = ' (still to set up)'  # after the name of a check that waits for something to be set up
+
+
+class Problem(str):
+    """A check that did not pass, in words (its name, and STILL when it only waits for something
+    to be set up), with its `name` and whether it `waits` kept apart."""
+
+    def __new__(cls, name, waits=False):
+        problem = super().__new__(cls, name + (STILL if waits else ''))
+        problem.name, problem.waits = name, waits
+        return problem
+
+
+def waits(problem):
+    """Whether a problem (a Problem) only waits for something to be set up."""
+    return getattr(problem, 'waits', False) is True
 
 
 def run_jobs(config, output, run):
@@ -108,36 +127,52 @@ def run_jobs(config, output, run):
             continue
         failed.append(unit)
         if status == 'partial':
-            output(f'    done in part: {why}')
+            output(filled('    finished, but left something out: {why}', why=why))
         else:
-            output(f'    did not finish{": " + why if why else ""}. Its log:  journalctl -u {unit}.service -n 50')
+            output(
+                filled(
+                    NOT_FINISHED_WHY if why else NOT_FINISHED,
+                    why=without_stop(why or ''),
+                    command=technical(f'journalctl -u {unit}.service -n 50'),
+                )
+            )
     return failed
+
+
+NOT_FINISHED = "    didn't finish. Its log:  {command}"
+NOT_FINISHED_WHY = "    didn't finish: {why}. Its log:  {command}"
+CHECKS_PASSED = {'one': '  Checkup: {count} check passed.', 'other': '  Checkup: {count} checks passed.'}
 
 
 def run(config, output=print, run=subprocess.run, checks=inspect):
     """Returns True when every backup ran and no check found something wrong. A check
     that waits for something still to be set up (the first real restart, a USB drive for
     the offline copy, a restore tried by the person) is listed apart and is not a fault:
-    counted as one, it made every new server end "Setup needs attention" (1.1.0, seen in a
-    real run: 80 checks passed, six waited, and nothing was wrong)."""
+    counted as one, every new server would end "Setup needs attention" though nothing is
+    wrong."""
     output('\nFirst checkup and backup')
-    output('Everything is set up, so the first backups run now instead of tonight, and the')
-    output('whole server is checked once. This takes a few minutes to an hour, depending on')
-    output('how much is on the drives. You can stop it with Ctrl+C; the backups then run at')
+    output('Every step is set up, so the first backups run now instead of tonight, and NekoServer')
+    output('checks your whole server once. This takes a few minutes to an hour, depending on')
+    output('how much is on the drives. You can stop it with Ctrl+C. After that, the backups run at')
     output('their usual times.\n')
     failed = run_jobs(config, output, run)
     try:
         passed, problems = checks(config)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        output(f'  Checkup could not finish ({exc}). Run  sudo python3 acceptance.py --save  later.')
+        output(
+            filled(
+                "  The checkup couldn't finish ({why}). Run it again later:  sudo python3 acceptance.py --save",
+                why=str(exc),
+            )
+        )
         return False
-    output(f'  Checkup: {passed} checks passed.')
-    waiting = [name[: -len(STILL)] for name in problems if name.endswith(STILL)]
-    wrong = [name for name in problems if not name.endswith(STILL)]
+    output(counted(passed, CHECKS_PASSED))
+    waiting = [problem.name for problem in problems if waits(problem)]
+    wrong = [problem for problem in problems if not waits(problem)]
     for name in wrong:
-        output(f'    Needs a look: {name}')
+        output(filled('    Needs attention: {check}', check=name))
     if waiting:
-        output('    Nothing is wrong with these; they are checked once they are set up or have happened:')
+        output('    Not checked yet: NekoServer checks these once they are set up or have happened:')
         for name in waiting:
             output(f'      {name}')
     if problems:

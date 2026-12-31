@@ -1,4 +1,4 @@
-//! The set inventory snapshot (archive format 1, section 6): what the catalogue knew
+//! The set inventory snapshot: what the catalogue knew
 //! about the whole set, written new onto the card at each checkpoint (before a swap, at
 //! the end of a run), so that a card can tell which other cards and files exist even
 //! when the server's catalogue is gone.
@@ -11,8 +11,7 @@
 //!
 //! A snapshot is historical knowledge, never proof that another card is healthy now.
 //!
-//! How many there are (0.52.0; archive format 1, section 6, a compatible addition): a
-//! card keeps its newest few snapshots (`checkpoint`'s `keep`; three in NekoServer). An
+//! How many there are (a compatible addition to archive format 1): a card keeps its newest few snapshots (`checkpoint`'s `keep`; three in NekoServer). An
 //! older one is removed through `staging/`, its header first, then its version list,
 //! each renamed into staging under the names an interrupted snapshot has there
 //! (`<id>.inventory.tmp`, `<id>.versions.tmp`), which recovery removes. A removal cut off
@@ -24,7 +23,10 @@ use super::catalogue::{Catalogue, CopyState, VersionRow};
 use super::error::{CardError, Kind, Res};
 use super::format::{self, Fields};
 use super::fsat::Dir;
-use super::store::{self, InventoryMark, SourceRow, Store, VolumeState};
+use super::store::{
+    self, old_damaged_count, InventoryMark, SourceRow, Store, VolumeState, RECHECK_DAMAGED,
+    RECHECK_OK,
+};
 use super::volume::Volume;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -52,7 +54,9 @@ pub struct VolumeEntry {
     pub enrolled_at: String,
     pub last_seen_at: Option<String>,
     pub last_recheck_at: Option<String>,
+    /// RECHECK_OK or RECHECK_DAMAGED, with the number of damaged copies beside it.
     pub last_recheck_result: Option<String>,
+    pub last_recheck_damaged: Option<u64>,
     pub record_count: u64,
     pub payload_bytes: u64,
     pub filesystem_type: String,
@@ -76,7 +80,6 @@ pub struct Header {
     pub sha256: String,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // for the rebuild of a lost catalogue from the cards, not offered yet
 /// A copy as a snapshot lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyEntry {
@@ -86,7 +89,6 @@ pub struct CopyEntry {
     pub last_verified_at: Option<String>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // for the rebuild of a lost catalogue from the cards, not offered yet
 /// One line of the version list. A snapshot carries no dates of the source file: a
 /// version learnt from it has none (0), so a normal run looks at that file again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,6 +211,7 @@ fn volume_entries(store: &Store) -> Res<Vec<Value>> {
             "last_seen_at": v.last_seen_at,
             "last_recheck_at": v.last_recheck_at,
             "last_recheck_result": v.last_recheck_result,
+            "last_recheck_damaged": v.last_recheck_damaged,
             "record_count": held.len(),
             "payload_bytes": payload,
             "filesystem_type": v.filesystem_type,
@@ -271,7 +274,7 @@ pub fn write(vol: &Volume, store: &mut Store, through: &str) -> Res<String> {
     if room.free < needed.saturating_add(room.unit.saturating_mul(2)) {
         return Err(CardError::new(
             Kind::NoRoom,
-            "no room left on the card for the set's inventory",
+            "There is no space left on the card for its list of files",
         ));
     }
     let (epoch, revision) = store.take_revision()?;
@@ -444,20 +447,41 @@ fn source_entry(m: &Map<String, Value>) -> Res<SourceRow> {
     }
     Ok(SourceRow {
         source_id: f.uuid("source_id")?,
-        display_name: f.text("display_name", 64)?,
+        display_name: f.text("display_name", format::NAME_MOST)?,
         kind: kind.to_string(),
         created_at: f.time("created_at")?,
         retired_at: opt_time(&f, "retired_at")?,
     })
 }
 
+/// A volume entry's check result and its count of damaged copies. A count is a number
+/// within the copies a card can hold; a result as releases up to 2.0.0-rc.13 wrote it
+/// ("<count> damaged") is read as damaged with that count.
+fn recheck_entry(m: &Map<String, Value>) -> Res<(Option<String>, Option<u64>)> {
+    let count = match m.get("last_recheck_damaged") {
+        None | Some(Value::Null) => None,
+        Some(n) => Some(
+            n.as_u64()
+                .filter(|n| *n <= MAX_RECORDS)
+                .ok_or_else(|| format::bad("last_recheck_damaged"))?,
+        ),
+    };
+    match m.get("last_recheck_result") {
+        Some(Value::Null) => Ok((None, count)),
+        Some(Value::String(s)) if s == RECHECK_OK || s == RECHECK_DAMAGED => {
+            Ok((Some(s.clone()), count))
+        }
+        Some(Value::String(s)) => match old_damaged_count(s) {
+            Some(old) if old <= MAX_RECORDS => Ok((Some(RECHECK_DAMAGED.to_string()), Some(old))),
+            _ => Err(format::bad("last_recheck_result")),
+        },
+        _ => Err(format::bad("last_recheck_result")),
+    }
+}
+
 fn volume_entry(m: &Map<String, Value>) -> Res<VolumeEntry> {
     let f = Fields(m);
-    let result = match m.get("last_recheck_result") {
-        Some(Value::Null) => None,
-        Some(Value::String(s)) if s == "ok" || s == "damaged" => Some(s.clone()),
-        _ => return Err(format::bad("last_recheck_result")),
-    };
+    let (result, damaged) = recheck_entry(m)?;
     let fs_type = f.str("filesystem_type")?;
     if fs_type != "ext4" && fs_type != "exfat" {
         return Err(format::bad("filesystem_type"));
@@ -471,6 +495,7 @@ fn volume_entry(m: &Map<String, Value>) -> Res<VolumeEntry> {
         last_seen_at: opt_time(&f, "last_seen_at")?,
         last_recheck_at: opt_time(&f, "last_recheck_at")?,
         last_recheck_result: result,
+        last_recheck_damaged: damaged,
         record_count: f.int("record_count", 0, MAX_RECORDS)?,
         payload_bytes: f.bytes("payload_bytes")?,
         filesystem_type: fs_type.to_string(),
@@ -494,7 +519,7 @@ fn parse_header(bytes: &[u8], vol: &Volume, stem: &str) -> Res<Header> {
         revision: f.int("revision", 1, 9_007_199_254_740_991)?,
         exported_at: f.time("exported_at")?,
         backup_set_id: f.uuid("backup_set_id")?,
-        set_display_name: f.text("set_display_name", 64)?,
+        set_display_name: f.text("set_display_name", format::NAME_MOST)?,
         written_to_volume_id: f.uuid("written_to_volume_id")?,
         includes_transactions_through: f.time("includes_transactions_through")?,
         sources: objects(&map, "sources", MAX_SOURCES)?
@@ -512,7 +537,7 @@ fn parse_header(bytes: &[u8], vol: &Volume, stem: &str) -> Res<Header> {
     if header.snapshot_id != stem || vf.str("name")? != format!("{stem}{VERSIONS_SUFFIX}") {
         return Err(CardError::new(
             Kind::Invalid,
-            "its name does not match its snapshot ID",
+            "Its name doesn't match its snapshot ID",
         ));
     }
     if header.written_to_volume_id != vol.identity.volume_id
@@ -520,7 +545,7 @@ fn parse_header(bytes: &[u8], vol: &Volume, stem: &str) -> Res<Header> {
     {
         return Err(CardError::new(
             Kind::Invalid,
-            "it names another card or set than the one it is on",
+            "It names another card or group of cards than the one it is on",
         ));
     }
     Ok(header)
@@ -554,13 +579,12 @@ fn check_versions(inventory: &Dir, header: &Header) -> Res<()> {
     {
         return Err(CardError::new(
             Kind::Invalid,
-            "its version list does not match its header",
+            "Its list of versions doesn't match its header",
         ));
     }
     Ok(())
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // for the rebuild of a lost catalogue from the cards, not offered yet
 fn version_line(bytes: &[u8]) -> Res<VersionLine> {
     let map = format::parse_bounded(bytes, LINE_LIMIT, 3)?;
     let f = Fields(&map);
@@ -629,7 +653,6 @@ pub fn read(vol: &Volume) -> Res<Found> {
     Ok(found)
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // for the rebuild of a lost catalogue from the cards, not offered yet
 /// Each line of a snapshot's version list, handed to `each`. The list was checked
 /// against its header by `read`; a line that does not parse now stops the reading.
 pub fn each_version(
@@ -668,7 +691,7 @@ mod bounds {
 
     #[test]
     fn a_snapshot_past_what_a_reader_takes_is_not_written() {
-        // The review of 0.51.0: the writer checked none of the bounds the reader keeps.
+        // The writer keeps the reader's bounds: a snapshot past them would be refused.
         let card = |records: u64| json!({ "record_count": records });
         assert!(within_reading_bounds(MAX_LINES, &[card(MAX_RECORDS)], MAX_SOURCES).is_ok());
         for (lines, volumes, sources) in [

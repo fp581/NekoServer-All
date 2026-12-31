@@ -1,4 +1,4 @@
-//! "Check this card" (0.52.3): every copy on an attached card read in full and hashed
+//! "Check this card": every copy on an attached card read in full and hashed
 //! against its record. A copy whose bytes changed (an SD card goes bad over the years),
 //! whose payload is gone, or whose record can no longer be read is marked damaged in the
 //! catalogue, so the next run copies that file again (run::decide: a version with no
@@ -89,10 +89,6 @@ pub fn check(store: &mut Store, vol: &Volume, progress: &mut dyn FnMut(u64, u64)
     }
     checked.damaged.sort();
     checked.waiting.sort();
-    let result = match checked.damaged.len() {
-        0 => "ok".to_string(),
-        n => format!("{n} damaged"),
-    };
-    store.rechecked(&volume_id, &now, &result)?;
+    store.rechecked(&volume_id, &now, checked.damaged.len() as u64)?;
     Ok(checked)
 }

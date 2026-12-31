@@ -11,6 +11,7 @@ release bump changes the paths), the expected files are written again on purpose
 tests/golden/README.md says what each file stands for and which path it is written to.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import difflib
 import json
 import os
@@ -23,6 +24,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import bazarr_setup  # noqa: E402
 import gateway_tools  # noqa: E402
 import host  # noqa: E402
 import native_runtime  # noqa: E402
@@ -40,7 +42,14 @@ from modules import (  # noqa: E402
     photo_preservation,
     server_os,
 )
-from neko_common import VERSION, atomic_json, media_apps_wanted, media_services, nextcloud_enabled  # noqa: E402
+from neko_common import (  # noqa: E402
+    SUBTITLE_APP,
+    VERSION,
+    atomic_json,
+    media_apps_wanted,
+    media_services,
+    nextcloud_enabled,
+)
 
 GOLDEN = ROOT / 'tests' / 'golden'
 UPDATE = os.environ.get('NEKO_UPDATE_GOLDEN') == '1'
@@ -89,7 +98,7 @@ def media_drive():
     cfg['dashboard'].update(fan_control=False, rgb=False, port=8790, interval_seconds=120, smart_interval_seconds=3600)
     cfg['host_backup'].update(steam=False, extra_paths=['/srv/nekoserver/notes'], keep_snapshots=14, minimum_free_gb=4)
     cfg['app_backup']['keep_snapshots'] = 0
-    # Both counts are from before 0.50.0 (outside 1 to 7): kept, and marked as the earlier setting.
+    # Both counts are in the older form (outside 1 to 7): kept, and marked as the earlier setting.
     cfg['host_backup']['keep_snapshots_earlier'] = cfg['app_backup']['keep_snapshots_earlier'] = True
     cfg['maintenance'].update(keep_snapshots=0, update_day='Sat', nekoserver_channel='stable', settle_days=3)
     cfg['network_storage'] = {
@@ -103,7 +112,7 @@ def media_drive():
 
 
 def before_0480():
-    """(c) A settings file from before 0.48.0: no backup_times, each job's own time, the
+    """(c) A settings file in the oldest form: no backup_times, each job's own time, the
     old daily photo schedule, the HDD left alone."""
     cfg = base()
     del cfg['backup_times']
@@ -134,8 +143,8 @@ def past_midnight():
 
 
 def no_media():
-    """(e) The media apps left out ("media_apps.wanted": false, 0.50.0): no Jellyfin, Seerr, the apps
-    that find and download, Immich, Navidrome, hardware video, media monitor or TV mode;
+    """(e) The media apps left out ("media_apps.wanted": false): no Jellyfin, Seerr, the apps
+    that find and download, Immich, Navidrome, hardware video or media monitor;
     Nextcloud, the dashboard, the backups and the USB copy of Nextcloud's files stay."""
     cfg = base()
     cfg['media_apps'] = {'wanted': False}
@@ -144,7 +153,7 @@ def no_media():
 
 def nfs_folders():
     """(f) The media drive and the backup drive are folders a NAS shares over NFS
-    (0.50.0, nfs_exports.py): no device to wait for behind either, the NAS check on, the
+    (nfs_exports.py): no device to wait for behind either, the NAS check on, the
     weekly copy told the backup folder's address."""
     import nfs_exports
 
@@ -236,7 +245,6 @@ def photo_jobs(cfg, runtime, tmp):
     units = Path(tmp) / 'photo-units'
     units.mkdir()
     with (
-        mock.patch.object(photo_preservation.os, 'geteuid', return_value=0),
         mock.patch.object(photo_preservation, 'require_mounts'),
         mock.patch.object(photo_preservation, 'forget_last_run'),
         mock.patch.object(photo_preservation, 'SYSTEMD_UNITS', units),
@@ -325,6 +333,9 @@ def rendered(cfg, facts, tmp):
     # The media audit (retired with the media apps left out).
     if media_apps_wanted(cfg):
         out.update(media_audit(cfg, runtime, tmp))
+    # The guard that stops Bazarr when a release that does not know it is put back.
+    if SUBTITLE_APP in media_services(cfg):
+        out[bazarr_setup.GUARD] = bazarr_setup.guard_unit(data)
     # The heartbeat and the phone alerts (their private files hold what you typed: not here).
     out.update(heartbeat.definitions(cfg, lib('heartbeat'), Path(heartbeat.PRIVATE)))
     out.update(notifications.definitions(lib('notifications'), Path(notifications.PRIVATE_CONFIG)))
@@ -334,6 +345,7 @@ def rendered(cfg, facts, tmp):
     for path, text in server_os.files(cfg, journald=Path(tmp) / 'no-journald.conf').items():
         out[dropin_name(path)] = text
     out[server_os.DRIVE_UNIT] = server_os.drive_unit(lib('os'), server_os.drive_devices(cfg, run=escaping_run))
+    out[server_os.NAME_LOOKUP] = server_os.name_lookup_unit(lib('os'))
     out['os-drives.json'] = as_json(tmp, native_runtime.storage_config(cfg))
     if server_os.on_a_nas(cfg):
         out.update(server_os.nas_watch_units(lib('os')))
@@ -441,7 +453,7 @@ class GoldenFileTests(unittest.TestCase):
 
     def test_no_media(self):
         produced = self.check('no-media')
-        # 1.0.0 (C-01): the nightly app backup stays for Nextcloud, with no media app in it.
+        # The nightly app backup stays for Nextcloud, with no media app in it.
         self.assertIn('nekoserver-app-backup.timer', produced)
         guard = json.loads(produced['applications.json'])
         self.assertEqual((guard['media'], guard['nextcloud']), ({'services': []}, True))

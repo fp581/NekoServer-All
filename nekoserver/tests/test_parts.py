@@ -1,8 +1,9 @@
-"""0.50.0, item 13: several confirmations about one thing are one part with one question
-(the phone at the end of setup was up to eight steps, each ending in the same "Have you
-completed this step successfully?"), and every step's own question says what it asks.
+"""Several confirmations about one thing are one part with one question (not up to eight
+steps for the phone, each ending in the same "Have you completed this step
+successfully?"), and every step's own question says what it asks.
 In the setup window a part is one page with a sliding yes for each step."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
 import json
 import sys
@@ -80,26 +81,24 @@ class PartTests(unittest.TestCase):
                 self.assertEqual(len(person.asked), 1)
                 self.assertEqual(
                     person.shown[-1],
-                    'Kept for the next run of setup. Still to do: The first thing; The second thing; The third thing.',
+                    'Left for the next run of setup: The first thing, The second thing and The third thing.',
                 )
 
     def test_ctrl_d_at_show_a_login_keeps_the_part_for_the_next_run(self):
-        # Plan 92: the EOFError of "Show a login now?" escaped the part, so the phone
-        # step failed ("Stopped at a question") instead of waiting for the next run.
+        # Ctrl+D (EOFError) at "Show a login now?" stays inside the part: the phone step waits
+        # for the next run instead of failing ("Stopped at a question").
         person = Person([EOFError])
         login = [{'id': 'jellyfin', 'title': 'Jellyfin', 'username': 'neko_1'}]
         with mock.patch.object(guided_setup, 'saved_logins', return_value=login):
             self.assertEqual(person.part(done=['two']), {'two'})
         self.assertEqual(person.asked, ['Show a login now? Type its number (Enter alone: go on): '])
-        self.assertEqual(
-            person.shown[-1], 'Kept for the next run of setup. Still to do: The first thing; The third thing.'
-        )
+        self.assertEqual(person.shown[-1], 'Left for the next run of setup: The first thing and The third thing.')
 
     def test_show_a_login_is_on_the_parts_own_page_and_continue_answers_both(self):
-        """1.0.1: "Show a login now?" was a page of its own in the window, before the part's
-        page, whose steps have Show login buttons already. It is a field of the one page:
-        the window's Continue answers it (with nothing, as Enter alone does) and sends the
-        part's answer and switches along, so the terminal's yes/no is not asked."""
+        """ "Show a login now?" is a field of the part's one page, whose steps have Show login
+        buttons already, not a page of its own: the window's Continue answers it (with
+        nothing, as Enter alone does) and sends the part's answer and switches along, so the
+        terminal's yes/no is not asked."""
         login = [{'id': 'jellyfin', 'title': 'Jellyfin', 'username': 'neko_1'}]
 
         class Window(Person):
@@ -129,8 +128,8 @@ class PartTests(unittest.TestCase):
         self.assertEqual([page['asking'] for page in person.pages], ['show', 'answer'])
 
     def test_no_other_page_is_opened_beside_the_setup_window(self):
-        """1.0.1: a browser page of QR codes and Tailscale's download page opened beside the
-        setup window, which has every code of the part on its own page."""
+        """No browser page of QR codes or Tailscale's download page opens beside the setup
+        window, which has every code of the part on its own page."""
         targets = [('url', 'https://tailscale.com/download')]
         self.addCleanup(setup_progress.window_shown, False)
         with mock.patch.object(guided_setup, 'open_targets') as opened:
@@ -174,11 +173,17 @@ class PartTests(unittest.TestCase):
             ],
         )
 
+    def test_the_parts_page_has_an_id_that_is_not_its_words(self):
+        # The window keeps what was slid by this id over a reload, whatever the title says.
+        person = Person(['yes'])
+        person.part()
+        self.assertEqual(person.pages[0]['id'], QUESTION)
+
     def test_the_windows_switches_are_kept_when_some_are_still_off(self):
         # Continue with two of three on yes: the window answers no and says which are on.
         person = Person(['no'], window='one three')
         self.assertEqual(person.part(), {'one', 'three'})
-        self.assertEqual(person.shown[-1], 'Kept for the next run of setup. Still to do: The second thing.')
+        self.assertEqual(person.shown[-1], 'Left for the next run of setup: The second thing.')
         # Only ids of this part count, whatever is sent.
         person = Person(['no'], window='two bogus ../x')
         self.assertEqual(person.part(), {'two'})
@@ -237,6 +242,8 @@ class PhoneTests(unittest.TestCase):
             mock.patch.object(gateway_tailnet.gateway_tools, 'selected'),
             mock.patch.object(gateway_tailnet.gateway_tools, 'configure', return_value=True),
             mock.patch.object(gateway_tailnet, 'secure_addresses', return_value=result),
+            # What setup sees of the phone: nothing yet (not this computer's own Tailscale account).
+            mock.patch.object(gateway_tailnet, 'phone_rows', return_value=[]),
             mock.patch.object(gateway_tailnet.phone_guide, 'write_page', return_value=Path(folder) / 'page.html'),
             mock.patch.object(gateway_tailnet.phone_guide, 'instructions', return_value=['Open the app.']),
             mock.patch.object(gateway_tailnet.phone_guide, 'login_of', side_effect=lambda config, app: app),
@@ -269,7 +276,7 @@ class PhoneTests(unittest.TestCase):
         self.assertEqual(outcome['status'], 'configured')
 
     def test_steps_confirmed_before_one_was_left_do_not_come_round_again(self):
-        """The setup review (S5): skipping a later app made the confirmed steps repeat."""
+        """Skipping a later app does not make the steps already confirmed come round again."""
         seen = []
 
         def part(ctx, title, steps, question, done=(), **more):

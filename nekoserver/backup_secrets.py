@@ -6,9 +6,8 @@ an OpenSSL CMS envelope, ``secrets.tar.cms``. The unattended backup encrypts it 
 a public certificate, so it needs no password at night. The matching private key
 is protected by a backup password chosen once during setup and typed twice (on
 setup's accounts page, before anything is installed; PBKDF2-SHA256, 600,000 iterations), and a copy travels with every snapshot, so
-restoring needs only that password. Keys made before 0.28.5 open with the sudo
-password that was current then (setup accepted it after a sudo check, which a
-passwordless sudo rule let through unchecked, so it is no longer used).
+restoring needs only that password. Backups made before release 0.28.5 open with
+the sudo password that was current when they were made.
 
 Usage:
   sudo python3 backup_secrets.py --setup            # choose the backup password (asks once)
@@ -27,8 +26,10 @@ import subprocess
 import sys
 import time
 
-from neko_common import atomic_write, safe_path
+from neko_common import atomic_write, safe_path, verify_storage, without_stop
+import native_runtime
 import snapshot_restore
+from translatable import filled, technical
 
 KEY_DIR = Path('/etc/nekoserver-backups')
 KEY_NAME = 'secrets-key.p8'
@@ -36,17 +37,17 @@ CERT_NAME = 'secrets-recipient.pem'
 ARCHIVE_NAME = 'secrets.tar.cms'
 SUBJECT = '/CN=NekoServer backup secrets'
 MIN_LENGTH = 8
+CONFIRM_BACKUP = 'Confirm backup password'  # the second entry's label, in the terminal and the window
 # Said when the password opens this server's backup key but the backup was sealed with an
-# earlier one (the key made again: a new install, or a new backup password). It said
-# "Wrong password for this backup", and the person tried the right new password again.
+# earlier one (the key made again: a new install, or a new backup password). "Wrong
+# password" would be misleading here: the password is right, just not for this backup.
 EARLIER_KEY = (
     'This backup was made with an earlier backup key, before this server\'s key was made again '
     '(a new install, or a new backup password), so your current backup password does not open it. '
     'Enter the backup password you had when this backup was made; nothing was restored'
 )
-# Said for a password that opens neither the backup nor this server's key: what it is,
-# and what to do when it is forgotten (deep check 243: "Wrong password for this backup"
-# alone left the person typing guesses).
+# Said for a password that opens neither the backup nor this server's key: which password
+# it is, and what to do when it is forgotten, so the person is not left typing guesses.
 WRONG_PASSWORD = (
     'Wrong password for this backup; nothing was restored. It is the backup password of the server that made '
     'this backup, chosen in its setup (on a rebuilt server, the old one; not your login password, unless you '
@@ -129,15 +130,14 @@ def unlocks(password, key_path):
 
 
 KEPT_KEY = (
-    'Backup password: the one chosen on {day}, when the backup key of this PC was made. The key stays on this PC '
-    '({folder}), also when the SSD or the HDD is new, so the backups made from now on are sealed with that password '
-    'too. Forgotten it? Then  sudo python3 backup_secrets.py --new-password  chooses a new one.'
+    'Your backup password is still the one chosen on {day}. It also locks the backups made from now on, even if a '
+    'data drive is new, because its key stays on this server ({folder}). Forgotten it? Then  sudo python3 backup_secrets.py --new-password  chooses a new one.'
 )
 
 
 def kept_key(key_dir=KEY_DIR):
     """Which backup password is in force: the key is kept in /etc, not on the data drives,
-    so after new drives setup goes on with a password chosen long before (T4-alma)."""
+    so after new drives setup goes on with a password chosen long before."""
     import datetime
 
     day = datetime.date.fromtimestamp((key_dir / KEY_NAME).stat().st_mtime).isoformat()
@@ -165,22 +165,22 @@ def setup(ask=getpass.getpass, out=print, key_dir=KEY_DIR, tries=3, intro=True, 
         out(MADE_AHEAD)
         return
     if intro:
-        out('One-time setup: monthly backups store the app password list encrypted.')
         out(
-            'Choose a password to encrypt your saved app logins. Enter it twice (at least 8 characters; your login password is fine too).'
+            'Monthly backups keep a list of your app logins. It is locked with a backup password, which you choose now.'
         )
-        out('You are asked for this only now. Nightly and monthly backups run on their own and never ask.')
+        out('Type it twice (at least 8 characters; your login password is fine too).')
+        out('You are asked for it only now. Nightly and monthly backups run on their own and never ask.')
     out('Write it down somewhere safe: without it the password list in your backups cannot be recovered.')
     import setup_progress
 
     # In the setup window the two entries are one page; the terminal is asked twice.
-    with setup_progress.password_page('Backup password', least=MIN_LENGTH):
+    with setup_progress.password_page('Backup password', again_label=CONFIRM_BACKUP, least=MIN_LENGTH):
         for _ in range(tries):
             password = setup_progress.page_field('password', ask, 'Backup password: ')
             if len(password) < MIN_LENGTH:
                 out(f'Use at least {MIN_LENGTH} characters.')
                 continue
-            if setup_progress.page_field('again', ask, 'Same backup password again: ') != password:
+            if setup_progress.page_field('again', ask, CONFIRM_BACKUP + ': ') != password:
                 out('The two passwords differ. Try again.')
                 continue
             create_key(password, key_dir)
@@ -191,24 +191,49 @@ def setup(ask=getpass.getpass, out=print, key_dir=KEY_DIR, tries=3, intro=True, 
     )
 
 
-def usb_copy_installed():
-    """Whether the weekly USB copy is set up: only its setup step seals a password list on
-    the HDD (photo_backup.seal_passwords); without it the next monthly snapshot is the
-    first list made with a new key."""
-    from modules import photo_backup
-
-    return photo_backup.SERVICE_UNIT.is_file()
-
-
-# Said after a new backup password, by whether setup makes a list with it now.
-NEW_LIST_BY_SETUP = 'Now run  sudo bash install.sh  once: it makes a new password list with the new backup password.'
-NEW_LIST_MONTHLY = (
-    'The next monthly backup makes the first password list with the new backup password. Until then, every '
-    'password list in your backups opens only with the old one.'
+NO_PASSWORD_LIST = (
+    'Setup could not bring the encrypted list of app passwords up to date, so the USB backup drive and Family Nest may '
+    'miss it or get an older one. Run setup again to try once more. The error: {why}'
 )
+SEAL_SECONDS = 300
 
 
-def new_password(ask=getpass.getpass, out=print, key_dir=KEY_DIR, stamp=None, usb_copy=usb_copy_installed):
+def seal_password_list(config, log, guard=None):
+    """The encrypted list of app passwords on the media drive (backup.rs seal_passwords),
+    made again when a password or the backup key changed. The weekly USB copy and Family
+    Nest take it from there, so it is made on every server with a backup password, with or
+    without a USB backup drive. Nothing is made without one (the monthly backups step says
+    so). `guard`: the saved drives file to use as it is; without one it is written from
+    `config`, which must then hold the drives as they are now. A failure is said and stops
+    nothing."""
+    try:
+        if not configured():
+            return
+        # The list is read from the apps drive: never from the empty folder left on the
+        # system drive while that drive is away.
+        verify_storage(config, keys=('data_ssd',))
+        # This release's own verified program, from its folder: its place does not depend on
+        # the settings file.
+        code, said = native_runtime.ask_runtime(
+            Path(__file__).resolve().parent,
+            config,
+            ['seal-passwords', '--config', str(guard or native_runtime.backup_guard(config))],
+            timeout=SEAL_SECONDS,
+        )
+    except (KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        log(filled(NO_PASSWORD_LIST, why=technical(exc)))
+        return
+    if code == 0 and said:
+        log(said.splitlines()[-1])
+    else:
+        log(filled(NO_PASSWORD_LIST, why=technical(native_runtime.reason_of(said, said))))
+
+
+# Said after a new backup password.
+NEW_LIST_BY_SETUP = 'Now run  sudo bash install.sh  once: it makes a new password list with the new backup password.'
+
+
+def new_password(ask=getpass.getpass, out=print, key_dir=KEY_DIR, stamp=None):
     """The backup password was forgotten: a new key, locked with a new password, for the
     backups from now on. The old key is kept beside it, renamed, never deleted: each
     backup carries its own copy of the key it was made with, so an old password that
@@ -221,9 +246,8 @@ def new_password(ask=getpass.getpass, out=print, key_dir=KEY_DIR, stamp=None, us
     out('Choose the new backup password (at least 8 characters; your login password is fine too).')
     stamp = stamp or time.strftime('%Y%m%d-%H%M%S')
     # The new key is made in a folder of its own while the password is asked: the key in
-    # use stays where it is until the new one is whole (review of 0.51.2: it was moved
-    # aside before the question, so a backup running meanwhile found no key and kept the
-    # passwords unencrypted).
+    # use stays where it is until the new one is whole, so a backup running meanwhile
+    # always finds a key and never keeps the passwords unencrypted.
     staging = key_dir / f'.new-key-{stamp}'
     try:
         setup(ask, out, staging, intro=False)
@@ -238,14 +262,14 @@ def new_password(ask=getpass.getpass, out=print, key_dir=KEY_DIR, stamp=None, us
         ) from None
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    # Setup seals a list only for the weekly USB copy: without one it made none, and the
-    # person was told a list with the new password was there (deep check 360).
-    out(NEW_LIST_BY_SETUP if usb_copy() else NEW_LIST_MONTHLY)
+    out(NEW_LIST_BY_SETUP)
 
 
-RESTORE_PROMPT = (
-    'Backup password that protected this backup (for backups made before 0.28.5: your sudo password at the time): '
+# The password a restore asks for, in the setup window's words, and as the terminal asks it.
+RESTORE_ASKED = (
+    'Backup password that protected this backup (for backups made before 0.28.5: your sudo password at the time)'
 )
+RESTORE_PROMPT = RESTORE_ASKED + ': '
 
 
 def absolute(value, what):
@@ -265,10 +289,10 @@ def sha256(path):
 def snapshot_files(snapshot):
     """Check that ``snapshot`` is a monthly snapshot whose encrypted password archive matches
     its recorded checksum, and return its three files and whether its key copy is
-    damaged (its checksum, recorded since 0.28.7, doesn't match)."""
+    damaged (its checksum doesn't match; older snapshots record none)."""
     snapshot = absolute(snapshot, 'Snapshot')
     if not snapshot.is_dir():
-        raise RuntimeError('Snapshot directory not found')
+        raise RuntimeError('That snapshot folder does not exist. Check the path, then try again.')
     try:
         manifest = json.loads((snapshot / 'manifest.json').read_text())
     except (OSError, ValueError):
@@ -282,14 +306,17 @@ def snapshot_files(snapshot):
             raise RuntimeError(
                 'This snapshot holds no encrypted password files'
                 if name == ARCHIVE_NAME
-                else 'Snapshot key copy is missing'
+                else 'The copy of the backup key is missing from this snapshot. Use another monthly snapshot.'
             )
         files.append(path)
     # CMS decryption does not detect damage: a changed byte gives changed passwords.
     # The checksum recorded when the snapshot was made is checked before anything else.
     expected = manifest.get('sha256', {}).get('secrets') if isinstance(manifest.get('sha256'), dict) else None
     if not isinstance(expected, str) or len(expected) != 64:
-        raise RuntimeError('This snapshot has no checksum for its encrypted password files; refusing to restore them')
+        raise RuntimeError(
+            'This snapshot has no checksum for its encrypted password files, so NekoServer cannot tell whether they are '
+            'undamaged and does not restore them. Use another monthly snapshot.'
+        )
     if sha256(files[0]) != expected:
         raise RuntimeError(
             'The encrypted password files in this snapshot are damaged (checksum mismatch); '
@@ -299,8 +326,8 @@ def snapshot_files(snapshot):
 
 
 def key_damaged(sums, key, cert):
-    """Whether the snapshot's key copy fails its checksum (recorded since 0.28.7). A
-    damaged certificate stops the restore: no other copy can stand in for it."""
+    """Whether the snapshot's key copy fails its checksum (older snapshots record none, and
+    pass). A damaged certificate stops the restore: no other copy can stand in for it."""
     if sums.get('secrets_cert') and sha256(cert) != sums['secrets_cert']:
         raise RuntimeError(
             'The backup certificate in this snapshot is damaged (checksum mismatch); '
@@ -333,19 +360,26 @@ def opening_key(key, cert, password, damaged, key_dir=KEY_DIR, out=print):
     raise RuntimeError(WRONG_PASSWORD)
 
 
+def restore_password():
+    """The backup password typed for a restore, hidden (in the setup window too)."""
+    import setup_progress
+
+    with setup_progress.asked_as('secret', RESTORE_ASKED):
+        return getpass.getpass(RESTORE_PROMPT)
+
+
 def asked_restore(snapshot, destination, out=print):
-    """restore, with the backup password asked through getpass (in the setup window too
-    while it watches the prompts: the recovery menu calls this, not a program of its own,
-    whose question only the terminal saw)."""
+    """restore, with the backup password asked through getpass, so the setup window asks
+    it too while it watches the prompts (the recovery menu calls this in its own process)."""
     try:
-        return restore(snapshot, destination, getpass.getpass(RESTORE_PROMPT), out=out)
+        return restore(snapshot, destination, restore_password(), out=out)
     except OSError as exc:
-        # A folder on a read-only or full drive ended in a traceback (seen through the
-        # recovery menu); said as one plain line, with what to do.
-        raise RuntimeError(NOT_WRITTEN.format(reason=snapshot_restore.failure_reason(exc))) from None
+        # A folder on a read-only or full drive: said as one plain line, with what to do,
+        # not as a traceback.
+        raise RuntimeError(NOT_WRITTEN.format(reason=without_stop(snapshot_restore.failure_reason(exc)))) from None
 
 
-NEW_FOLDER = 'Choose a new directory, inside an existing folder, for the restored password files'
+NEW_FOLDER = 'Choose a new folder, inside an existing folder, for the restored password files'
 
 
 def restore(snapshot, destination, password, key_dir=KEY_DIR, out=print):
@@ -416,8 +450,8 @@ APP_ARCHIVE_KEY = 'archive-key.cms'
 # How the archive's password makes its key: the same as the weekly copy (usb_app_settings.rs ENC_ARGS).
 APP_ENC_ARGS = ['-aes-256-ctr', '-pbkdf2', '-iter', '100000', '-salt']
 APP_COPY_DAMAGED = (
-    'The copy of the app settings on the USB drive is damaged ({what} does not match its checksum); '
-    'nothing was restored. Use a nightly backup on the HDD, or the next weekly copy'
+    'The copy of the app settings on the USB backup drive is damaged ({what} does not match its checksum); '
+    'nothing was restored. Use a nightly backup on the media drive, or the next weekly USB copy'
 )
 
 
@@ -525,9 +559,9 @@ def asked_open_app_settings(copy, into, out=print):
     """open_app_settings, with the backup password asked as asked_restore asks it (the
     recovery menu's "App settings, from a nightly backup", for the USB drive's copy)."""
     try:
-        return open_app_settings(copy, into, getpass.getpass(RESTORE_PROMPT), out=out)
+        return open_app_settings(copy, into, restore_password(), out=out)
     except OSError as exc:
-        raise RuntimeError(NOT_WRITTEN.format(reason=snapshot_restore.failure_reason(exc))) from None
+        raise RuntimeError(NOT_WRITTEN.format(reason=without_stop(snapshot_restore.failure_reason(exc)))) from None
 
 
 def main():

@@ -1,8 +1,7 @@
-"""`account-setup.py show`: one app's login on the PC's screen (D16).
+"""`account-setup.py show`: one app's login on the PC's screen, so nobody has to read a
+32-letter password out of  sudo cat .../APP-CREDENTIALS.txt  for every app."""
 
-The phone guide used to send you to  sudo cat .../APP-CREDENTIALS.txt  for every app,
-to read a 32-letter password and type it on the phone, about five times."""
-
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import json
 import subprocess
@@ -19,6 +18,8 @@ spec = importlib.util.spec_from_file_location('account_setup_show', ROOT / 'acco
 setup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(setup)
 
+import guided_setup  # noqa: E402  (setup.terminal_qr is its own)
+
 LOGINS = {
     'jellyfin': {'username': 'neko_ab12cd', 'password': 'Pw-Jelly-0123456789abcdefghijk', 'state': 'verified'},
     'navidrome_listener': {'username': 'neko_listen', 'password': 'Pw-Music-0123456789abcdefghijk', 'state': 'planned'},
@@ -34,8 +35,8 @@ class Screen:
 
 
 class WhereTheLoginsAreTests(unittest.TestCase):
-    """The setup review (S4): the account step run by hand ended with "Private credential
-    inventory: <a file only root can read>" and no word on how to see a password."""
+    """The account step run by hand ends by saying how to see a password, not with a file
+    only root can read ("Private credential inventory: ...")."""
 
     def test_every_ending_of_the_account_step_says_how_to_show_a_login(self):
         from modules import accounts
@@ -44,9 +45,9 @@ class WhereTheLoginsAreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             config = {'data_mount': folder}
             where, how = accounts.where_saved(config)
-        self.assertIn('a file only the administrator can read', where)
+        self.assertIn('a file only the administrator (root) can read', where)
         self.assertNotIn('/', where)  # no path to a file a beginner cannot open
-        self.assertIn(f'sudo python3 {folder}/installer/releases/v{VERSION}/account-setup.py show  (it lists', how)
+        self.assertIn(f'sudo python3 {folder}/installer/releases/v{VERSION}/account-setup.py show  . It lists', how)
         self.assertIn('QR code', how)
         # Both endings use it: the step in setup and account-setup.py run by hand; neither
         # names the file alone any more, nor tells anyone to read it with cat.
@@ -105,10 +106,10 @@ class ShowLoginTests(unittest.TestCase):
         self.assertIn('has not confirmed this login yet', text)
 
     def test_navidromes_two_logins_say_which_one_is_yours(self):
-        # 0.50.0, item 11. A server set up before: the listener is the phones' login.
+        # A server whose settings do not say: the listener is the phones' login.
         self.assertIn('not an administrator', setup.SHOW_HINT['navidrome_listener'])
         self.assertIn('The administrator, for managing Navidrome', setup.SHOW_HINT['navidrome'])
-        # One whose Navidrome logins were made by 0.50.0 or later: the administrator is.
+        # One whose settings say so (music.your_login): the administrator is.
         with tempfile.TemporaryDirectory() as folder:
             settings = Path(folder) / 'my-config.json'
             settings.write_text(json.dumps({'music': {'your_login': 'administrator'}}))
@@ -158,7 +159,7 @@ class ShowLoginTests(unittest.TestCase):
         """Every account can read another program's command line (/proc/PID/cmdline)."""
         result = subprocess.CompletedProcess([], 0, stdout='QR-DRAWING')
         with (
-            mock.patch.object(setup.shutil, 'which', return_value='/usr/bin/qrencode'),
+            mock.patch.object(guided_setup.shutil, 'which', return_value='/usr/bin/qrencode'),
             mock.patch.object(setup.subprocess, 'run', return_value=result) as run,
         ):
             self.assertEqual(setup.terminal_qr('Pw-Jelly'), 'QR-DRAWING')
@@ -176,7 +177,7 @@ class ShowLoginTests(unittest.TestCase):
             said = []
             code = setup.show('/c.json', 'jellyfin', output=said.append, screen=Screen())
         self.assertEqual(code, 2)
-        self.assertIn('Check that the SSD is connected', said[0])
+        self.assertIn('Check that the apps drive is connected', said[0])
 
 
 if __name__ == '__main__':

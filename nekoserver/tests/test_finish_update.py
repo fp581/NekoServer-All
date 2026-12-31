@@ -1,5 +1,6 @@
 """An unfinished monthly update: finished by a later release, and tried again every hour."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -102,7 +103,7 @@ class FinishUpdateTests(unittest.TestCase):
         self.journal.write_text('{}')
         with self.assertRaisesRegex(RuntimeError, 'journalctl -u nekoserver-maintenance-resume'):
             self.run_finish(removes_journal=False, code=1)
-        with self.assertRaisesRegex(RuntimeError, 'running right now'):
+        with self.assertRaisesRegex(RuntimeError, 'running now'):
             self.run_finish(running=True)
 
     def test_installer_runs_only_the_finish(self):

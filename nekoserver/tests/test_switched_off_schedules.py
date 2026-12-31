@@ -1,8 +1,8 @@
-"""1.2.3, a real server upgraded from 1.1.0 with the music backup switched off: the
-schedule was stopped but its files still named 1.1.0's folders, the upgrade's last check
-("every NekoServer service runs the new release") failed on them, and the old release was
-put back. A switched-off schedule keeps its files, now naming this release."""
+"""A switched-off schedule (the music backup turned off, say) keeps its files, naming this release:
+files still naming an older release's folders fail the upgrade's last check ("every NekoServer
+service runs the new release"), and the old release is put back."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest
@@ -55,16 +55,31 @@ class SwitchedOffTests(unittest.TestCase):
         self.assertEqual(self.ran[-1], ['systemctl', 'daemon-reload'])
 
     def test_a_beta_s_folder_moves_to_this_release_too(self):
-        # 1.2.5: an upgrade to the 2.0.0 beta that fails is put back to this release, and the
-        # beta's setup had already pointed switched-off schedules at /v2.0.0-beta.2/. Not
-        # read as a release folder (1.2.4's rule), they stayed there and the put-back ended
-        # as "needs you" ("these services do not run 1.2.4").
+        # A release's folder may be a numbered beta's (/v2.0.0-beta.2/); a schedule switched off
+        # under one moves on as from any other release.
         unit = self.units / 'nekoserver-music-backup.service'
         unit.write_text(SERVICE.replace('/v1.1.0/', '/v2.0.0-beta.2/'))
         with mock.patch.object(upgrade, 'UNITS', self.units):
             self.retire()
             self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
         self.assertIn(f'/installer/runtime/v{VERSION}/nekoserver-runtime music-backup', unit.read_text())
+
+    def test_the_hdd_unit_switched_off_is_deleted_and_passes_the_upgrades_check(self):
+        from modules import server_os
+
+        unit = self.units / server_os.HDD_UNIT
+        unit.write_text(
+            '[Unit]\nDescription=NekoServer verified media HDD standby policy\n[Service]\n'
+            'ExecStart=/usr/local/lib/nekoserver-os/v1.1.0/nekoserver-runtime hdd-policy\n'
+        )
+        with (
+            mock.patch.object(server_os, 'SYSTEMD_UNITS', self.units),
+            mock.patch('subprocess.run', lambda argv, **how: self.ran.append(argv)),
+        ):
+            server_os.hdd_policy_off(mock.Mock())
+        self.assertFalse(unit.exists())
+        self.assertNotIn(server_os.HDD_UNIT, upgrade.services_behind(VERSION, self.units))
+        self.assertEqual(self.ran[-1], ['systemctl', 'daemon-reload'])
 
     def test_a_schedule_that_is_not_there_is_left_alone(self):
         (self.units / 'nekoserver-music-backup.service').unlink()

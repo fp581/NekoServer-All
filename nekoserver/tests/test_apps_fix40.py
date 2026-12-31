@@ -1,7 +1,8 @@
-"""The 0.40.1 apps fixes: a decode-only chip is an answer, Nextcloud with two-factor
-sign-in, odd file names, smb3 and automount shares, FAT and exFAT drives whose inode
-numbers change, existing logins with dots or spaces, and Seerr without Sonarr and Radarr."""
+"""App edge cases: a decode-only chip is an answer, Nextcloud with two-factor sign-in,
+odd file names, smb3 and automount shares, FAT and exFAT drives whose inode numbers
+change, existing logins with dots or spaces, and Seerr without Sonarr and Radarr."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys
@@ -26,8 +27,8 @@ class DecodeOnlyChipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             report = Path(d) / 'r.json'
             done = {
-                'jellyfin': 'on (vaapi), decoding only: the chip has no working video encoder',
-                'immich': hv.NO_ENCODER,
+                'jellyfin': hv.State(hv.Code.DECODING_ONLY, 'vaapi'),
+                'immich': hv.State(hv.Code.NO_ENCODER),
             }
             self.assertIsNone(hv.outcome(mock.Mock(), report, [('amd', '/dev/dri/renderD128', 'vaapi', 'vaapi')], done))
             self.assertEqual(json.loads(report.read_text())['status'], 'hardware')
@@ -112,16 +113,16 @@ class NextcloudTwoFactorTests(unittest.TestCase):
     def test_two_factor_on_is_a_checked_account(self):
         import account_setup
 
-        self.assertEqual(self.check(occ(True)), account_setup.NEXTCLOUD_TWO_FACTOR)
+        self.assertEqual(self.check(occ(True)), account_setup.NOT_TRIED_TWO_FACTOR)
         self.assertIn('app password', account_setup.NEXTCLOUD_TWO_FACTOR)
 
     def test_two_factor_required_for_everyone_counts_too(self):
         import account_setup
 
-        self.assertEqual(self.check(occ(False, enforced=True)), account_setup.NEXTCLOUD_TWO_FACTOR)
+        self.assertEqual(self.check(occ(False, enforced=True)), account_setup.NOT_TRIED_TWO_FACTOR)
 
     def test_two_factor_required_only_of_others_does_not_excuse_a_wrong_password(self):
-        """QA-07: required for some groups only, or for everyone but the administrator's group:
+        """Required for some groups only, or for everyone but the administrator's group:
         Nextcloud takes a plain password from the administrator, so a 401 means a wrong one."""
         import account_setup
 
@@ -139,7 +140,7 @@ class NextcloudTwoFactorTests(unittest.TestCase):
 
         for docker in (occ(False, named=['family', 'admin']), occ(False, excluded=['kids'])):
             with self.subTest(docker=docker):
-                self.assertEqual(self.check(docker), account_setup.NEXTCLOUD_TWO_FACTOR)
+                self.assertEqual(self.check(docker), account_setup.NOT_TRIED_TWO_FACTOR)
 
     def test_the_rule_is_nextclouds_own(self):
         import account_setup
@@ -198,7 +199,7 @@ class NextcloudTwoFactorTests(unittest.TestCase):
                 self.CONFIG, ['nextcloud'], output=logged.append, client_factory=lambda app: FakeNextcloud()
             )
         self.assertEqual(pending, [])
-        self.assertIn('two-factor sign-in is on', logged[-1])
+        self.assertIn('Two-factor sign-in is on', logged[-1])
 
 
 def make_tree(base, names):
@@ -248,19 +249,21 @@ class OddFileNameTests(unittest.TestCase):
             json.dumps(row)  # the report can be saved
 
     def test_files_left_out_are_counted_in_words_that_fit_the_count(self):
-        """Deep check 485: "1 files were not copied", and a list cut at ten said nothing of
-        the rest (484)."""
+        """The count of files not copied reads right for one file, and a list cut at ten
+        says how many more there are."""
         import source_import as si
 
         one = si.with_skipped({}, ['Album/bad.flac'])['reason']
-        self.assertTrue(one.startswith('1 file was not copied because its name could not be used (rename it,'), one)
+        self.assertTrue(
+            one.startswith('1 file was not copied, because its name cannot be used in the library. Rename it,'), one
+        )
         many = si.with_conflicts({}, [f'Show/e{n}.mkv' for n in range(12)])['reason']
         self.assertTrue(many.startswith('12 files were left out'), many)
         self.assertTrue(many.endswith('Show/e9.mkv and 2 more'), many)
         busy = si.with_downloading({}, ['Film.mkv'])['reason']
         self.assertTrue(
             busy.startswith(
-                '1 file was still being downloaded (or written) and was not copied: Film.mkv. '
+                '1 file was not copied, because it was still being downloaded or written: Film.mkv. '
                 'When it has finished, copy it with'
             ),
             busy,
@@ -304,7 +307,7 @@ class NetworkShareTypeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(si, 'findmnt', return_value='autofs'):
             row = si.import_one(self.source(d), Path(d), True, (None, None), None, {}, again=True)
             self.assertEqual(row['status'], 'needs_setup')
-            self.assertIn('not mounted yet', row['reason'])
+            self.assertIn('The shared folder did not connect', row['reason'])
             finished = {si.source_key(self.source(d)): 'movies'}
             row = si.import_one(self.source(d), Path(d), True, (None, None), None, finished, again=True)
             self.assertEqual(row['status'], 'imported_earlier')

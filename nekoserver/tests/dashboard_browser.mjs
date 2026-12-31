@@ -35,6 +35,13 @@ async function open(browser, route, width = 1280, missing = [], look = null) {
   return page;
 }
 
+/* The first button under `where` with this key (data-focus), or else with this name. */
+async function pressKeyOrName(where, wanted) {
+  const keyed = where.locator('[data-focus="' + wanted + '"]');
+  const named = where.getByRole('button', { name: wanted, exact: true });
+  await ((await keyed.count()) ? keyed : named).first().click();
+}
+
 /* Waits until `test` (run in the page) is true, 5 seconds at most. Not waitForFunction: a
    test that is not true at once is run again through eval there, which the page's own
    Content Security Policy refuses. */
@@ -105,7 +112,7 @@ const CHECKS = {
     return { picked, steps };
   },
   /* The Drives page in `look` at `width`: each kind card's badge and words, then the
-     music moved onto the backups' drive: the move window's tick before "Move here", and
+     music moved onto the backups' drive: the move window's tick before its Move button, and
      whether the page and the window fit. */
   async drivesBeside(browser, { width, look }) {
     const page = await open(browser, 'drives', width, [], look);
@@ -128,33 +135,38 @@ const CHECKS = {
       }))
     );
     const pageWide = await fits();
-    await page.click('[aria-label="Move music to another drive"]');
-    await page.click('[aria-label="Move to Media and backups drive"]');
-    await page.waitForSelector('#drive-beside-ack');
-    const go = '#dialog button:text-is("Move here")';
+    await page.click('[aria-label="Move Music to another drive"]');
+    await page.click('[data-focus="move-to:media"]');
+    await page.waitForSelector('#drive-ack');
+    const go = '#dialog [data-focus="dialog-go"]';
     const before = await page.evaluate(() => ({
       words: document.querySelector('#dialog p').textContent,
-      tick: document.querySelector('#drive-beside-ack').closest('label').textContent.trim(),
-      off: [...document.querySelectorAll('#dialog button')].find(b => b.textContent === 'Move here').disabled
+      tick: document.querySelector('#drive-ack').closest('label').textContent.trim(),
+      off: document.querySelector('#dialog [data-focus="dialog-go"]').disabled
     }));
     const dialogWide = await fits();
-    await page.check('#drive-beside-ack');
-    const on = await page.evaluate(
-      () => ![...document.querySelectorAll('#dialog button')].find(b => b.textContent === 'Move here').disabled
-    );
+    await page.check('#drive-ack');
+    const on = await page.evaluate(() => !document.querySelector('#dialog [data-focus="dialog-go"]').disabled);
     await page.click(go);
     await page.waitForTimeout(500);
     return { cards, before, on, wide: [...pageWide, ...dialogWide], errors: page.errorsSeen };
   },
   /* The Drives page with a job a journal waits with: what it says, which buttons are
-     offered and on, then "Give it up" with the PIN; whether the page fits. */
-  async drivesStuck(browser, { width, look }) {
+     offered and on, then "Finish without that drive" with the PIN; whether the page fits. */
+  async drivesStuck(browser, { width, look, runOut = false }) {
     const page = await open(browser, 'drives', width, [], look);
+    if (runOut) {
+      // This device's unlock ran out on the service (12 hours, or it restarted).
+      await page.route('**/api/control/data-give-up', route =>
+        route.fulfill({ json: { ok: false, error: 'E43', message: 'Enter your PIN to change this' } })
+      );
+    }
     await page.waitForSelector('.drive-needs');
     const shown = await page.evaluate(() => ({
       title: document.querySelector('.media-outcome .badge').textContent.trim(),
       needs: [...document.querySelectorAll('.drive-needs li')].map(li => li.textContent),
       buttons: [...document.querySelectorAll('.media-outcome button')].map(b => [b.textContent, b.disabled]),
+      keys: [...document.querySelectorAll('.media-outcome button')].map(b => [b.dataset.focus, b.disabled]),
       wide: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
       out: [...document.querySelectorAll('body *')]
         .filter(
@@ -163,10 +175,12 @@ const CHECKS = {
         .map(n => n.tagName.toLowerCase() + '.' + String(n.className).replaceAll(' ', '.'))
         .slice(-6)
     }));
-    // Pressed and read in one go: the PIN field holds the focus as the dialog opens, not a
-    // frame later (GitHub CI found the close button focused).
+    // Pressed and read in one go: the PIN field must hold the focus as the dialog opens, not
+    // a frame later, when the close button may have taken it.
     const dialog = await page.evaluate(() => {
-      [...document.querySelectorAll('.media-outcome button')].find(b => b.textContent === 'Give it up').click();
+      [...document.querySelectorAll('.media-outcome button')]
+        .find(b => b.textContent === 'Finish without that drive')
+        .click();
       return {
         typed: document.getElementById('drive-confirm') !== null,
         focused: document.activeElement.id,
@@ -176,13 +190,14 @@ const CHECKS = {
     await page.fill('#drive-pin', '2468');
     await page.click('#dialog button[type=submit]');
     await page.waitForTimeout(500);
-    return { shown, dialog, errors: page.errorsSeen };
+    const after = await page.evaluate(() => document.getElementById('dialog-title').textContent);
+    return { shown, dialog, after, errors: page.errorsSeen };
   },
-  /* Every button of the Drives page pressed in turn (1.1.0: none of them was pressed by a
-     test in a browser): Use this drive, Erase and prepare (its typed words and PIN), Stop
-     using this drive, Move back, Delete the old copy, and an Extra drive's "Use for films,
-     shows or music", which must land on the Media folders form for that drive. What each
-     dialog said and whether its button waited for the words. */
+  /* Every button of the Drives page pressed in turn in a real browser: Use this drive,
+     Erase and prepare (its typed words and PIN), Stop using this drive, Switch back, Delete
+     old copy, and an Extra drive's "Use for films, shows or music", which must land on
+     the Media folders form for that drive. What each dialog said and whether its button
+     waited for the words. */
   async drivesButtons(browser, { width, look }) {
     const page = await open(browser, 'drives', width, [], look);
     await page.waitForSelector('.drive-disk button');
@@ -231,11 +246,11 @@ const CHECKS = {
     await page.waitForTimeout(400);
     await press('Stop using this drive');
     seen.release = await said();
-    await confirm('Stop using it');
-    await press('Move back');
+    await confirm('Stop using this drive');
+    await press('Switch Music back to Media drive');
     seen.back = await said();
-    await confirm('Move back');
-    await press('Delete the old copy');
+    await confirm('Switch Music back to Media drive');
+    await press('Delete old copy');
     seen.remove = await said();
     await page.fill('#drive-confirm', 'delete music');
     await page.fill('#drive-pin', '2468');
@@ -257,7 +272,7 @@ const CHECKS = {
     }));
     return { ...seen, errors: page.errorsSeen };
   },
-  /* "Use for films, shows or music" on an Extra drive (the Drives page's button, part C):
+  /* "Use for films, shows or music" on an Extra drive (the Drives page's button):
      the Media folders form with "A new folder on an Extra drive" chosen for that drive, new
      downloads ticked and the form sent. What the form showed, and focus left on the drive. */
   async mediaMake(browser, { width }) {
@@ -273,7 +288,7 @@ const CHECKS = {
       note: document.querySelector('.media-how .hint').textContent,
       button: document.querySelector('.media-form button[type=submit]').textContent
     }));
-    // The three ways to use the drive (1.1.0), each with its (i): pressed, it says what the
+    // The three ways to use the drive, each with its (i): pressed, it says what the
     // choice means and leaves the choice as it was.
     const ways = await page.evaluate(() => {
       const rows = [...document.querySelectorAll('#media-ways .media-way')];
@@ -317,6 +332,53 @@ const CHECKS = {
         title.bottom > actions.top + 1 &&
         title.top + 1 < actions.bottom;
       return [document.documentElement.scrollWidth, document.documentElement.clientWidth, overlap];
+    });
+  },
+  /* The labels on page `route` at `width`: `out`, the badges and tile values that stick out
+     of the tile, card or row they are in; `lines`, how many lines each badge of the top
+     tiles takes; `wide`, whether the page scrolls sideways. */
+  async labelsInside(browser, { route, width }) {
+    const page = await open(browser, route, width);
+    return page.evaluate(() => {
+      const shown = [...document.querySelectorAll('main .badge, .summary strong, .summary small')].filter(
+        label => label.getClientRects().length
+      );
+      const sticksOut = label => {
+        const words = document.createRange();
+        words.selectNodeContents(label);
+        const right = Math.max(label.getBoundingClientRect().right, words.getBoundingClientRect().right);
+        const box = label.closest('.protection-item, .summary, .card, .row, .hero, .panel, main');
+        return right > box.getBoundingClientRect().right + 1;
+      };
+      const linesOf = badge => {
+        const words = document.createRange();
+        words.selectNodeContents(badge);
+        return new Set([...words.getClientRects()].map(line => Math.round(line.top))).size;
+      };
+      return {
+        out: shown.filter(sticksOut).map(label => label.textContent),
+        lines: [...document.querySelectorAll('.protection-item > .badge')]
+          .filter(badge => badge.getClientRects().length)
+          .map(linesOf),
+        wide: document.documentElement.scrollWidth > document.documentElement.clientWidth
+      };
+    });
+  },
+  /* The side menu with every entry in it, in a window of `width` by `height`: the entries that
+     are in sight and not covered, by route. */
+  async menuInSight(browser, { width, height }) {
+    const page = await open(browser, 'home', width);
+    await page.setViewportSize({ width, height });
+    return page.evaluate(() => {
+      const entries = [...document.querySelectorAll('.nav[data-route]')];
+      for (const entry of entries) entry.hidden = false;
+      return entries
+        .filter(entry => {
+          const box = entry.getBoundingClientRect();
+          const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return box.bottom <= innerHeight && entry.contains(top);
+        })
+        .map(entry => entry.dataset.route);
     });
   },
   /* Ask Neko in a browser without the built-ins `missing`: two questions typed and sent
@@ -385,6 +447,11 @@ const CHECKS = {
     const page = await open(browser, route);
     return page.evaluate(n => document.getElementById(n).innerText, id);
   },
+  /* The keys of the controls in the element `id` on page `route`. */
+  async pageKeys(browser, { route, id }) {
+    const page = await open(browser, route);
+    return page.evaluate(n => [...document.querySelectorAll('#' + n + ' [data-focus]')].map(c => c.dataset.focus), id);
+  },
   /* The Backup cards page against a stand-in control service: whether it is in the menu,
      what it says of the set, the drives it finds when asked, and an enrolment through its
      dialog (the privacy tick, then the button): the dialog's title and the message after. */
@@ -392,22 +459,25 @@ const CHECKS = {
     const page = await open(browser, 'cards', width);
     const nav = await page.evaluate(() => !document.getElementById('nav-cards').hidden);
     const set = await page.evaluate(() => document.getElementById('cards-set').innerText);
-    await page.getByRole('button', { name: 'Look for cards' }).click();
+    const setKeys = await page.evaluate(() =>
+      [...document.querySelectorAll('#cards-set [data-focus]')].map(b => b.dataset.focus)
+    );
+    await page.locator('[data-focus="cards-look"]').click();
     await page.waitForSelector('#cards-drives article');
     const drives = await page.evaluate(() =>
       [...document.querySelectorAll('#cards-drives article')].map(a => a.innerText.replace(/\s+/g, ' ').trim())
     );
-    await page.getByRole('button', { name: 'Use this as card 2 of the set' }).click();
+    await page.locator('[data-focus="cards-enrol:2"]').click();
     const dialog = await page.evaluate(() => document.getElementById('dialog-title').textContent);
     await page.locator('#cards-ack').check();
-    await page.getByRole('button', { name: 'Use this as card 2', exact: true }).click();
+    await page.locator('#dialog [data-focus="dialog-go"]').click();
     await until(page, () => !document.getElementById('toast').hidden);
     const toast = await page.evaluate(() => document.getElementById('toast').textContent);
     const widths = await page.evaluate(() => [
       document.documentElement.scrollWidth,
       document.documentElement.clientWidth
     ]);
-    return { nav, set, drives, dialog, toast, widths };
+    return { nav, set, setKeys, drives, dialog, toast, widths };
   },
   /* A check or a take-back on the Backup cards page, in theme `look` at `width`: the
      page looks for cards, then `start` (a button's name) is pressed, then the dialog's
@@ -419,18 +489,21 @@ const CHECKS = {
   async cardsTask(browser, { look, width, start, go }) {
     const page = await open(browser, 'cards', width, [], look);
     await page.waitForResponse(r => r.url().endsWith('/api/control'), { timeout: 5000 }).catch(() => undefined);
-    await page.getByRole('button', { name: 'Look for cards' }).click();
+    await page.locator('[data-focus="cards-look"]').click();
     await until(page, () => document.querySelectorAll('#cards-drives article').length > 0);
-    const offered = await page.evaluate(() =>
+    const buttons = await page.evaluate(() =>
       [...document.querySelectorAll('#cards-drives button, #cards-set button')].map(b => {
         const box = b.getBoundingClientRect();
-        return [b.textContent, !b.disabled && box.width > 0 && box.height > 0];
+        return [b.textContent, !b.disabled && box.width > 0 && box.height > 0, b.dataset.focus ?? null];
       })
     );
+    // The buttons by their names, and the same by their keys (the ones that have one).
+    const offered = buttons.map(([name, on]) => [name, on]);
+    const keys = buttons.filter(([, , key]) => key).map(([, on, key]) => [key, on]);
     if (!start) {
-      return { offered, errors: page.errorsSeen };
+      return { offered, keys, errors: page.errorsSeen };
     }
-    await page.getByRole('button', { name: start }).first().click();
+    await pressKeyOrName(page.locator('body'), start);
     await page.waitForTimeout(200);
     const dialog = await page.evaluate(() => {
       const d = document.getElementById('dialog');
@@ -447,13 +520,13 @@ const CHECKS = {
     let toast = '',
       asked = [];
     if (dialog.length) {
-      await page.getByRole('button', { name: go, exact: true }).click();
+      await pressKeyOrName(page.locator('#dialog'), go);
       // A message, or the PIN asked for (the dialog open again).
       await until(
         page,
         () =>
           !document.getElementById('toast').hidden ||
-          document.getElementById('dialog-title').textContent === 'Unlock changes'
+          document.getElementById('dialog-title').textContent === 'Enter your dashboard PIN'
       );
       toast = await page.evaluate(() =>
         document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent
@@ -493,7 +566,10 @@ const CHECKS = {
     const after = await page.evaluate(() =>
       [...document.querySelectorAll('#cards-drives article')].map(a => a.textContent)
     );
-    return { offered, dialog, toast, asked, lines, after, errors: page.errorsSeen, widths };
+    const afterKeys = await page.evaluate(() =>
+      [...document.querySelectorAll('#cards-drives article [data-focus]')].map(b => b.dataset.focus)
+    );
+    return { offered, keys, dialog, toast, asked, lines, after, afterKeys, errors: page.errorsSeen, widths };
   }
 };
 

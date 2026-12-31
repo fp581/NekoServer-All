@@ -28,8 +28,8 @@ pub struct Scratch {
 impl Scratch {
     pub fn new(name: &str) -> Scratch {
         let n = COUNT.fetch_add(1, Ordering::SeqCst);
-        let path =
-            std::env::temp_dir().join(format!("neko-cards-{}-{n}-{name}", std::process::id()));
+        let path = crate::testkit::temp_dir()
+            .join(format!("neko-cards-{}-{n}-{name}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Scratch { path }
     }

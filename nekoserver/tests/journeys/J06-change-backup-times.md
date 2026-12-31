@@ -45,15 +45,15 @@ Rerun with Enter:
 
 - The `Last time, the optional questions were answered this way` list shows 23:00, Mon
   01:00, 03:30, the times the settings hold (`test_the_list_of_last_answers_shows_the_times_the_settings_hold`,
-  tests/test_backup_times.py:539); Enter keeps them and the log says `Backup times kept as
-  they were` (guided_setup.py:479; `test_enter_keeps_the_times_shown_and_the_answer_is_kept`,
+  tests/test_backup_times.py:539); Enter keeps them and the log says `Backup times kept:
+  ...` (guided_setup.py:479; `test_enter_keeps_the_times_shown_and_the_answer_is_kept`,
   tests/test_backup_times.py:221). The timers are unchanged.
 - When the settings and the remembered answer differ, setup says so and asks again
   (guided_setup.py:461; `test_a_remembered_answer_that_is_not_what_the_settings_hold_is_asked_again`,
   tests/test_backup_times.py:507).
 
-Partial run (`--module host_backup --apply`): setup asks nothing and says `Backup times
-are changed only by a full setup run (sudo bash install.sh); this run keeps ...`
+Partial run (`--module host_backup --apply`): setup asks nothing and says `Only a full
+setup run (sudo bash install.sh) changes the backup times. This run keeps ...`
 (guided_setup.py:453; `test_a_run_that_does_not_write_every_timer_again_keeps_the_times_and_asks_nothing`,
 tests/test_backup_times.py:609; `test_the_drives_step_asks_only_when_the_run_writes_a_timer`,
 tests/test_backup_times.py:654). `nekoserver-host-backup.timer` still reads 00:00.

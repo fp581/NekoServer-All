@@ -1,6 +1,7 @@
 """The setup driver's own parts: the settings groups it checks, where it keeps its state,
 which steps run, what an inspection run writes, and what a step that waits says."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import functools
 import json
@@ -138,11 +139,14 @@ class InstallerRunPartsTests(unittest.TestCase):
             with mock.patch.object(installer, 'retry_now', return_value=False):
                 installer._execute(self.args(module=None, profile='both'), self.root)
         log = (self.state / installer.INSTALL_LOG).read_text()
-        self.assertRegex(log, r'(?m)\] BLOCKED after_breaker: Waits for \S.* to finish first$')
+        self.assertRegex(
+            log,
+            r'(?m)\] BLOCKED after_breaker: Waiting for \S.* to finish first\. Once it does, this step runs automatically\.$',
+        )
         self.assertNotIn('the waiting step ran', log)
         said = {call.args[0]: call.args[1:] for call in window.call_args_list if call.args[1] != 'running'}
         self.assertEqual(said['after_breaker'][0], 'blocked')
-        self.assertTrue(said['after_breaker'][1].startswith('Waits for '), said)
+        self.assertTrue(said['after_breaker'][1].startswith('Waiting for '), said)
         self.assertEqual(said['breaker'][0], 'failed')
         self.assertIn('the image could not be pulled', said['breaker'][1])
 

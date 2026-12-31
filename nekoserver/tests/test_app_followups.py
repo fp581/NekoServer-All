@@ -1,7 +1,9 @@
-"""The apps follow-ups (0.39.6): imports that a container can't redirect with a symlink,
+"""Imports that a container can't redirect with a symlink,
 connections to a removed app taken away, a changed qBittorrent password passed on to the
 download apps, and qBittorrent's automatic mode switched on only for Lidarr."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
 import importlib.util
 import json
 import errno
@@ -28,7 +30,7 @@ def load(name, file):
 
 
 def roomy(path):
-    return SimpleNamespace(free=1 << 40)
+    return SimpleNamespace(free=1 << 40, total=1 << 41)
 
 
 class SymlinkSafeImportTests(unittest.TestCase):
@@ -147,9 +149,8 @@ class SymlinkSafeImportTests(unittest.TestCase):
         self.assertEqual(source_import.copy_source(self.entry, self.media, apply=True)['copied'], 0)
 
     def test_a_file_still_being_downloaded_is_named_with_how_to_copy_it_later(self):
-        # Deep check plan 341: qBittorrent's .!qB (and .part) files were left out without
-        # a word, and the source was then recorded as imported, so the finished download
-        # was never copied and nothing said so.
+        # qBittorrent's .!qB (and .part) files are downloads not finished yet: the source is
+        # not recorded as imported, or the finished download would never be copied.
         (self.source / 'Album/track2.flac.!qB').write_bytes(b'half')
         (self.source / 'Other.part').write_bytes(b'half')
         result = source_import.copy_source(self.entry, self.media, apply=True)
@@ -161,14 +162,14 @@ class SymlinkSafeImportTests(unittest.TestCase):
         self.assertFalse((self.media / 'library/music/Album/track2.flac.!qB').exists())
 
     def test_a_file_with_two_names_is_counted_once_and_kept_as_a_link(self):
-        # D13: a hard-linked file (a download that Sonarr or Radarr linked into another
-        # folder) was counted twice for room and copied twice.
+        # A hard-linked file (a download that Sonarr or Radarr linked into another folder) is
+        # counted once for room and copied once.
         (self.source / 'Seeding').mkdir()
         os.link(self.source / 'Album/track.flac', self.source / 'Seeding/track.flac')
         with mock.patch.object(source_import, 'stable_inodes', return_value=True):
             preview = source_import.copy_source(self.entry, self.media, apply=False)
             self.assertEqual((preview['new_files'], preview['bytes'], preview['hard_links']), (2, 5, 1))
-            self.assertIn('takes no room of its own', preview['reason'])
+            self.assertIn('takes up space only once', preview['reason'])
             result = source_import.copy_source(self.entry, self.media, apply=True)
         self.assertEqual((result['copied'], result['bytes'], result['hard_links']), (2, 5, 1))
         first, second = (self.media / 'library/music' / name for name in ('Album/track.flac', 'Seeding/track.flac'))
@@ -209,9 +210,9 @@ class SymlinkSafeImportTests(unittest.TestCase):
         self.assertEqual(plain['bytes'], 5)
 
     def test_a_second_name_the_drive_cannot_link_is_counted_for_room(self):
-        """Review of 0.51.3: on a library drive without hard links each second name is
-        copied as a file of its own, but the room was counted for one copy and the report
-        said the second name "takes no room of its own"."""
+        """On a library drive without hard links each second name is copied as a file of its
+        own, so the room is counted for both copies, and the report never says the second
+        name "takes up space only once"."""
         (self.source / 'Seeding').mkdir()
         os.link(self.source / 'Album/track.flac', self.source / 'Seeding/track.flac')
         refused = OSError(errno.EPERM, 'Operation not permitted')
@@ -223,21 +224,21 @@ class SymlinkSafeImportTests(unittest.TestCase):
         ):
             preview = source_import.copy_source(self.entry, self.media, apply=False)
             self.assertEqual(preview['bytes'], 10)  # both copies of the 5-byte file
-            self.assertNotIn('takes no room of its own', preview['reason'])
-            self.assertIn('Copied again: 1 file', preview['reason'])
+            self.assertNotIn('takes up space only once', preview['reason'])
+            self.assertIn('so it was copied twice', preview['reason'])
             # Room for one copy only: nothing is copied, and the report says how much is missing.
             room = shutil._ntuple_diskusage(total=100, used=93, free=7)
             with mock.patch.object(source_import.shutil, 'disk_usage', return_value=room):
-                with self.assertRaisesRegex(source_import.Said, 'Nothing was copied'):
+                with self.assertRaisesRegex(source_import.NotCopied, 'Nothing was copied'):
                     source_import.copy_source(self.entry, self.media, apply=True)
             self.assertEqual(self.copied(), [])
             result = source_import.copy_source(self.entry, self.media, apply=True)
         self.assertEqual((result['copied'], result['bytes'], result['copied_twice']), (2, 10, 1))
-        self.assertIn('Copied again', result['reason'])
+        self.assertIn('copied twice', result['reason'])
 
     def test_a_download_programs_own_leftover_is_not_imported_as_media(self):
-        # D7: qBittorrent keeps the pieces of files you did not choose in a hidden
-        # ".<torrent>.parts" file beside the download. It was copied into the library.
+        # qBittorrent keeps the pieces of files you did not choose in a hidden
+        # ".<torrent>.parts" file beside the download: it is never copied into the library.
         leftover = 'Album/.0123456789abcdef0123456789abcdef01234567.parts'
         (self.source / leftover).write_bytes(b'pieces')
         for apply in (False, True):
@@ -375,7 +376,7 @@ class RemovedAppConnectionTests(unittest.TestCase):
         self.assertIn(mock.call('/settings/sonarr/0', 'DELETE'), seerr.call.call_args_list)
         self.assertNotIn(mock.call('/settings/sonarr/1', 'DELETE'), seerr.call.call_args_list)
         self.assertEqual(rows[0]['status'], 'pass')
-        self.assertIn('1 other Sonarr provider', rows[0]['reason'])
+        self.assertIn('1 connection to Sonarr that NekoServer did not make', rows[0]['reason'])
         self.assertEqual(sp.remove_stale('/srv', ('seerr', 'sonarr', 'radarr'), True, factory=lambda app: seerr), [])
 
     def test_setup_takes_them_away_only_for_an_app_it_had_set_up(self):
@@ -393,9 +394,22 @@ class RemovedAppConnectionTests(unittest.TestCase):
                 onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
                 run.assert_not_called()
 
+    def test_seerr_taken_out_names_what_jellyfin_still_points_at(self):
+        from modules import onboarding
+
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'compose/seerr').mkdir(parents=True)
+            (Path(d) / 'compose/seerr/compose.yaml').write_text('services: {}\n')
+            ctx = mock.Mock(config={'data_mount': d, 'media': {'services': ['jellyfin']}}, log=mock.Mock())
+            onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
+        said = ' '.join(str(call.args[0]) for call in ctx.log.call_args_list)
+        self.assertIn('Seerr is no longer one of your apps', said)
+        self.assertIn('Streamyfin plugin', said)
+
     def test_an_app_whose_group_was_switched_off_counts_as_taken_out(self):
-        """Deep check 750: Music switched off at a later setup run. Lidarr was stopped but
-        stayed in media.services, so Prowlarr kept its link to it and warned for good."""
+        """Music switched off at a later setup run: Lidarr is stopped but stays in
+        media.services. It counts as taken out, so Prowlarr's link to it goes, or Prowlarr
+        warns for good."""
         from modules import onboarding
 
         every = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
@@ -407,7 +421,7 @@ class RemovedAppConnectionTests(unittest.TestCase):
             with mock.patch.object(onboarding.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
                 onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
             self.assertIn('--remove-stale', run.call_args.args[0])
-            ctx.log.assert_any_call('Taking away the connections setup made to apps no longer set up: lidarr')
+            ctx.log.assert_any_call('Removing the connections setup made to apps you no longer have: Lidarr.')
         # media-connect itself (what that command runs) leaves Lidarr out of the apps set up.
         with (
             tempfile.NamedTemporaryFile('w', suffix='.json') as settings,
@@ -483,10 +497,24 @@ class QbittorrentLoginPassedOnTests(unittest.TestCase):
         setup = load('account_setup_cli', 'account-setup.py')
         config = {'media': {'services': ['sonarr', 'qbittorrent']}}
         before = {'username': 'admin2', 'password': 'old-secret'}
-        run = mock.Mock(return_value=mock.Mock(returncode=0))
-        with mock.patch.object(setup.account_store, 'get', return_value=self.stored), mock.patch('builtins.print'):
+        held = []
+
+        @contextlib.contextmanager
+        def lock(config):
+            held.append(True)
+            yield
+            held.pop()
+
+        # It runs inside the lock that backups, app updates and drive jobs hold.
+        run = mock.Mock(side_effect=lambda *a, **k: mock.Mock(returncode=0 if held else 9))
+        with (
+            mock.patch.object(setup.account_store, 'get', return_value=self.stored),
+            mock.patch.object(setup, 'lock', lock),
+            mock.patch('builtins.print'),
+        ):
             self.assertTrue(setup.pass_on_qbittorrent('/c.json', config, ['qbittorrent'], before, run=run))
             self.assertIn('--pass-on-login', run.call_args.args[0])
+            run.side_effect = None
             run.reset_mock()
             same = {'username': 'admin2', 'password': 'new-secret'}
             self.assertTrue(setup.pass_on_qbittorrent('/c.json', config, ['qbittorrent'], same, run=run))
@@ -532,10 +560,25 @@ class QbitAutomaticModeOnlyForLidarrTests(unittest.TestCase):
 
 class CopyModeTests(unittest.TestCase):
     def test_a_copy_is_never_more_open_than_its_original(self):
-        # Sonar: no copy may give other accounts more than read, and only when the original did.
+        # No copy may give other accounts more than read, and only when the original did.
         for original, copied in ((0o644, 0o664), (0o640, 0o660), (0o600, 0o660), (0o777, 0o664), (0o606, 0o664)):
             with self.subTest(oct(original)):
                 self.assertEqual(source_import.copy_mode(SimpleNamespace(st_mode=0o100000 | original)), copied)
+
+
+class QuotedReasonTests(unittest.TestCase):
+    def test_a_reason_quoted_inside_a_sentence_gives_one_full_stop(self):
+        from neko_common import without_stop
+
+        for reason, quoted in (
+            ('Run setup again.', 'Run setup again'),
+            ('no answer', 'no answer'),
+            ('waiting...', 'waiting...'),
+            (RuntimeError('It failed.'), 'It failed'),
+            ('', ''),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(without_stop(reason), quoted)
 
 
 if __name__ == '__main__':

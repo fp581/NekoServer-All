@@ -1,10 +1,11 @@
-"""Job D of the Drives page (mirror_add.py, 1.0.1 contract §7): a replacement drive added
+"""Job D of the Drives page (mirror_add.py): a replacement drive added
 to a mirror that lost one, mdadm and Btrfs, and the boot job after a power cut.
 
 On stand-in /sys and /dev folders and a stand-in runner that notes every command: no disk,
 no mdadm, no btrfs is touched. The drive is checked and erased by storage_jobs' one entry
 point, here a stand-in that notes what it was asked."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import os
 import sys
 import tempfile
@@ -148,7 +149,7 @@ class Md(unittest.TestCase):
         self.assertTrue(array['degraded'])
         self.assertEqual(array['like'], '/dev/sdb1')
         # A partition member: the same partition, where it is, and the table's room.
-        self.assertEqual(array['min_bytes'], (2048 + 8 * GIB // 512 + 4096) * 512 + (1 << 20))
+        self.assertEqual(array['min_bytes'], (2048 + 8 * GIB // 512 + 4096 + 33) * 512)
         whole = mirror_add.md_array(md_sys(self.root / 'w', partition=False), 'md0')
         self.assertEqual(whole['like'], '/dev/sdb')
         self.assertEqual(whole['min_bytes'], 264192 * 512 + 8 * GIB, "the array's used size, not the old disk's")
@@ -175,14 +176,16 @@ class Md(unittest.TestCase):
         self.assertEqual(stand.cleared, 1)
 
     def test_a_mirror_whose_drive_is_away_is_refused_before_anything_is_erased(self):
-        """T1-18: every drive a job uses is checked to be there, and the same one, before it
+        """Every drive a job uses is checked to be there, and the same one, before it
         starts: the mirror's own (where it is mounted), with the same words as every job."""
         mounted = {'findmnt -n -o TARGET --source /dev/md0': (0, '/mnt/nekoserver-media\n')}
         for said in ('missing', 'other'):
             stand = Stand(md_sys(self.root / said), self.dev, answers=mounted, away=[said])
             result = mirror_add.run_job(REQUEST, stand.ctx)
             self.assertEqual(result['state'], 'failed', result)
-            self.assertIn('Plug it in (the same drive)', result['message'])
+            plug = {'missing': 'Plug it in (the same drive)', 'other': 'Plug in the drive that was set up'}[said]
+            self.assertIn(plug, result['message'])
+            self.assertEqual(result['promise'], 'nothing_erased', 'nothing was erased, by its code')
             self.assertIn('/mnt/nekoserver-media', result['message'])
             self.assertEqual((stand.erased, stand.journals), ([], []))
             self.assertEqual(stand.looked, ['/mnt/nekoserver-media'])
@@ -192,7 +195,7 @@ class Md(unittest.TestCase):
         stand = Stand(md_sys(self.root / 'sys'), self.dev, answers=mounted, away=[None, 'missing'])
         result = mirror_add.run_job(REQUEST, stand.ctx)
         self.assertEqual(result['state'], 'failed', result)
-        self.assertIn('nothing was changed in the mirror', result['message'])
+        self.assertIn('the mirror itself was not changed', result['message'])
         self.assertIn('Plug it in (the same drive)', result['message'])
         self.assertEqual(len(stand.erased), 1)
         self.assertFalse([a for a in stand.asked if '--add' in a])
@@ -236,7 +239,7 @@ class Md(unittest.TestCase):
         )
         result = mirror_add.run_job(REQUEST, stand.ctx)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('nothing was changed in it', result['message'])
+        self.assertIn('itself was not changed', result['message'])
         self.assertIn('add new device failed', result['advice'])
         self.assertEqual(stand.cleared, 1)
 
@@ -256,7 +259,7 @@ class Md(unittest.TestCase):
             self.assertEqual(array['rebuilding'], at_work, action)
 
     def test_names_and_counts_are_read_in_one_pass(self):
-        """Sonar S8786: no backtracking pattern on what /sys or Btrfs says."""
+        """No backtracking pattern on what /sys or Btrfs says: a long line must not take ages."""
         for kname, disk in (
             ('sdb1', 'sdb'),
             ('sdb', 'sdb'),
@@ -291,7 +294,7 @@ class Md(unittest.TestCase):
         stand = Stand(md_sys(self.root / 'sys'), self.dev)
         result = mirror_add.run_job(REQUEST, stand.ctx)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('nothing was changed in it', result['message'])
+        self.assertIn('itself was not changed', result['message'])
         self.assertFalse(any(a.startswith('mdadm /dev/md0 --add') for a in stand.asked))
         self.assertEqual(stand.phases, [('erase', False)])
         self.assertEqual(stand.cleared, 1)
@@ -322,7 +325,7 @@ class Md(unittest.TestCase):
         before = mirror_add.resume({'phase': 'erase', 'request': REQUEST, 'undo': {'disk': REQUEST['disk']}}, stand.ctx)
         self.assertEqual(before['state'], 'undone')
         self.assertTrue(before['power_cut'])
-        self.assertIn('nothing was changed in the mirror', before['message'])
+        self.assertIn('the mirror itself was not changed', before['message'])
         cut = {'phase': 'add', 'request': REQUEST, 'undo': {'member': 'ata-NEW_S9-part1'}}
         self.assertEqual(mirror_add.resume(cut, stand.ctx)['state'], 'undone')
         self.assertIn('was erased', mirror_add.resume(cut, stand.ctx)['message'])
@@ -381,19 +384,26 @@ class Btrfs(unittest.TestCase):
         self.assertEqual([a['id'] for a in mirror_add.degraded(stand.run, '/nonexistent')], [f'btrfs-{UUID}'])
 
     def test_a_pool_open_degraded_names_no_size_for_its_missing_device(self):
-        """Job D's loop test (btrfs-progs v7.1): mounted degraded, as a replace needs it, the
-        missing device is "size 0 used 0 path  MISSING". The room the new drive needs is
-        then the largest device left (a raid1 member's), never 0 ("no drive left")."""
+        """Mounted degraded, as a replace needs it, btrfs-progs lists the missing device as
+        "size 0 used 0 path  MISSING". The room the new drive needs is the lost drive's own
+        size, from the pool's record of its devices, never the size of a drive left."""
         opened = (
             "Label: none  uuid: 1b2c3d4e-0000-4000-8000-000000000001\n"
             '\tTotal devices 2 FS bytes used 163840\n'
             '\tdevid    1 size 332398592 used 109051904 path /dev/loop0p2\n'
             '\tdevid    2 size 0 used 0 path  MISSING\n'
         )
-        said = {f'btrfs filesystem show --raw {UUID}': (0, opened), 'btrfs filesystem show --raw': (0, opened)}
+        tree = (
+            '\t\tdevid 1 total_bytes 332398592 bytes_used 109051904\n\t\tdevid 2 total_bytes 664797184 bytes_used 0\n'
+        )
+        said = {
+            f'btrfs filesystem show --raw {UUID}': (0, opened),
+            'btrfs filesystem show --raw': (0, opened),
+            'btrfs inspect-internal dump-tree -t chunk /dev/loop0p2': (0, tree),
+        }
         stand = Stand('/nonexistent', self.dev, answers=self.answers(**said))
         pool = mirror_add.btrfs_pool(stand.run, UUID)
-        self.assertEqual((pool['devid'], pool['min_bytes'], pool['like']), (2, 332398592, '/dev/loop0p2'))
+        self.assertEqual((pool['devid'], pool['min_bytes'], pool['like']), (2, 664797184, '/dev/loop0p2'))
         self.assertIsNone(mirror_add.why_not(pool))
 
     def test_a_pool_with_a_replace_at_work_is_refused(self):
@@ -432,8 +442,24 @@ class Btrfs(unittest.TestCase):
         self.assertEqual(stand.phases, [('erase', False), ('add', False), ('rebuild', True)])
         self.assertEqual(stand.journals[2][2]['member'], 'ata-NEW_S9')
 
-    def test_a_replace_that_cannot_be_followed_keeps_the_journal(self):
-        """Btrfs may still be copying: no other job may be taken, so the journal stays."""
+    def test_a_replacement_lets_go_of_the_operation_lock_once_committed_before_its_hours_of_copying(self):
+        stand = Stand(
+            '/nonexistent',
+            self.dev,
+            answers=self.answers(**shows(HEALED), **{'btrfs replace status': [(0, 'Never started\n'), FINISHED]}),
+        )
+        stand.ctx.let_go = lambda: stand.asked.append(f'let go after {stand.phases[-1]}')
+        self.assertEqual(mirror_add.run_job(POOL, stand.ctx)['state'], 'done')
+        asked = stand.asked
+        start = asked.index('btrfs replace start 2 /dev/sdc /mnt/nekoserver-media')
+        let_go = asked.index("let go after ('rebuild', True)")
+        waited = [n for n, a in enumerate(asked) if a.startswith('btrfs replace status')]
+        self.assertLess(start, let_go)
+        self.assertLess(let_go, waited[-1])
+
+    def test_a_replace_that_cannot_be_followed_lets_go_and_names_the_balance(self):
+        """Btrfs goes on copying by itself with the apps running: no journal holds them,
+        and the words say what to run once it is done."""
         stand = Stand(
             '/nonexistent',
             self.dev,
@@ -441,16 +467,14 @@ class Btrfs(unittest.TestCase):
         )
         result = mirror_add.run_job(POOL, stand.ctx)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('restart the server', result['message'])
-        self.assertEqual(stand.cleared, 0)
-        # If it never comes back, the person is told how to look themselves.
-        self.assertIn('btrfs replace status /mnt/nekoserver-media', result['advice'])
-        self.assertIn('RECOVERY.md', result['advice'])
+        self.assertIn('shows the pool rebuilding', result['message'])
+        self.assertIn('run the balance RECOVERY.md names', result['message'])
+        self.assertEqual(stand.cleared, 1)
         self.assertIn('timed out', result['advice'])
 
     def test_a_replace_that_never_starts_is_a_failure_not_a_copy(self):
         """`replace start` without -B returns before the kernel began or refused it: a
-        replace still "Never started" after the wait copied nothing (T6-101-1)."""
+        replace still "Never started" after the wait copied nothing."""
         stand = Stand('/nonexistent', self.dev, answers=self.answers())
         result = mirror_add.run_job(POOL, stand.ctx)
         self.assertEqual(result['state'], 'failed', result)
@@ -462,7 +486,7 @@ class Btrfs(unittest.TestCase):
         self.assertEqual(stand.cleared, 1, 'nothing is copying: no journal holds the page')
 
     def test_every_replace_status_is_one_state(self):
-        """btrfs-progs cmds/replace.c prints one line per kernel state (T6-101-4)."""
+        """btrfs-progs cmds/replace.c prints one line per kernel state."""
         at = 'Started on 24.Nov 10:00:00, {} on 24.Nov 10:30:00{}, 0 write errs, 0 uncorr. read errs\n'
         for rc, said, state, at_work in (
             (0, 'Never started\n', 'never', False),
@@ -478,14 +502,13 @@ class Btrfs(unittest.TestCase):
             self.assertEqual(mirror_add.btrfs_pool(stand.run, UUID)['rebuilding'], at_work, said)
 
     def test_every_end_of_a_replace_lets_go_of_the_page(self):
-        """Over with the pool not whole: failed with its own words, journal cleared, no balance.
-        Only an answer that can't be read keeps the journal (Btrfs may be copying)."""
+        """Over, paused or not whole: failed with its own words, journal cleared, no balance."""
         at = 'Started on 24.Nov 10:00:00, {} on 24.Nov 10:30:00 at 41.0%, 0 write errs, 0 uncorr. read errs\n'
-        for said, words, waits in (
-            ((0, at.format('canceled')), 'Add the new drive again', 0),
-            ((0, at.format('suspended')), 'Restart the server', mirror_add.NEVER_LOOKS),
-            ((0, 'Never started\n'), 'did not start copying', mirror_add.NEVER_LOOKS),
-            (FINISHED, 'still misses a drive', 0),
+        for said, words, waits, cleared in (
+            ((0, at.format('canceled')), 'Add the new drive again', 0, 1),
+            ((0, at.format('suspended')), 'Restart the server', mirror_add.NEVER_LOOKS, 1),
+            ((0, 'Never started\n'), 'did not start copying', mirror_add.NEVER_LOOKS, 1),
+            (FINISHED, 'still misses a drive', 0, 1),
         ):
             stand = Stand(
                 '/nonexistent',
@@ -495,27 +518,38 @@ class Btrfs(unittest.TestCase):
             result = mirror_add.run_job(POOL, stand.ctx)
             self.assertEqual(result['state'], 'failed', said)
             self.assertIn(words, result['message'], said)
-            self.assertEqual(stand.cleared, 1, said)
+            self.assertEqual(stand.cleared, cleared, said)
             self.assertFalse(any(a.startswith('btrfs balance') for a in stand.asked), said)
             self.assertEqual(stand.slept, waits, said)
 
-    def test_a_rebuild_that_cannot_be_followed_holds_the_page_three_starts_at_most(self):
+    def test_a_rebuild_whose_pool_is_not_open_holds_the_page_three_starts_at_most(self):
         stand = Stand('/nonexistent', self.dev, answers=self.answers(findmnt=(1, '')))
         cut = {'phase': 'rebuild', 'request': POOL, 'undo': {'array': f'btrfs-{UUID}', 'member': 'ata-NEW_S9'}}
         for runs in range(1, mirror_add.HOLD_RUNS + 1):
             result = mirror_add.finish(cut, stand.ctx)
-            self.assertIn('Restart the server once more', result['message'])
+            self.assertIn('Press Retry on the Drives page', result['message'])
             self.assertEqual(stand.cleared, 0)
             self.assertEqual(stand.journals[-1], ('rebuild', True, {**cut['undo'], 'runs': runs}))
             cut = {**cut, 'undo': stand.journals[-1][2]}
         last = mirror_add.finish(cut, stand.ctx)
         self.assertEqual(last['state'], 'failed')
-        self.assertIn('lets go of it', last['message'])
+        self.assertIn('lets go of the copy', last['message'])
         self.assertEqual(stand.cleared, 1)
         self.assertFalse(any(a.startswith('btrfs replace start') for a in stand.asked))
 
+    def test_a_rebuild_waits_for_its_pool_to_open_at_the_start(self):
+        """The drive-return service opens a pool that misses a drive only after its ordinary
+        mount has failed, often after the finish has started: the finish waits for it, then
+        balances."""
+        opens = [(1, ''), (1, ''), (0, '/mnt/nekoserver-media\n')]
+        stand = Stand('/nonexistent', self.dev, answers=self.answers(**shows(HEALED), findmnt=opens))
+        cut = {'phase': 'rebuild', 'request': POOL, 'undo': {'array': f'btrfs-{UUID}', 'member': 'ata-NEW_S9'}}
+        result = mirror_add.finish(cut, stand.ctx)
+        self.assertEqual(result['state'], 'done', result)
+        self.assertTrue(any(a.startswith('btrfs balance start') for a in stand.asked))
+
     def test_a_rebuild_whose_pool_lost_its_drive_waits_and_is_not_counted(self):
-        """T5 on 57eb40c: the pool's drive unplugged, Btrfs lists no such pool at all: that
+        """The pool's drive unplugged, Btrfs lists no such pool at all: that
         start waits for the drive (journal kept, not one of HOLD_RUNS), as one finding the
         drive away does; a pool that is listed but not open still counts."""
         gone = {f'btrfs filesystem show --raw {UUID}': (1, 'ERROR: not a valid btrfs filesystem')}
@@ -550,8 +584,22 @@ class Btrfs(unittest.TestCase):
             self.assertIn('still misses a drive', result['message'])
             self.assertFalse(any(a.startswith('btrfs balance') for a in stand.asked))
 
+    def test_the_balance_keeps_the_pools_own_layout(self):
+        """A RAID1C3 pool with RAID1C4 metadata is never turned into plain RAID1."""
+        df = 'Data, single: total=1.00GiB\nData, RAID1C3: total=9.00GiB\nMetadata, RAID1C4: total=1.00GiB\n'
+        stand = Stand(
+            '/nonexistent',
+            self.dev,
+            answers=self.answers(**shows(HEALED), **{'btrfs replace status': [(0, 'Never started\n'), FINISHED]}),
+        )
+        stand.answers['btrfs filesystem df'] = (0, df)
+        self.assertEqual(mirror_add.run_job(POOL, stand.ctx)['state'], 'done')
+        self.assertIn(
+            'btrfs balance start -dconvert=raid1c3,soft -mconvert=raid1c4,soft /mnt/nekoserver-media', stand.asked
+        )
+
     def test_a_replace_with_read_errors_does_not_say_all_is_copied(self):
-        """A finished replace still reports what it could not read (T6-101-2)."""
+        """A finished replace still reports what it could not read."""
         errs = (0, 'Started on 1.Dec, finished on 1.Dec, 0 write errs, 3 uncorr. read errs\n')
         stand = Stand(
             '/nonexistent',
@@ -559,7 +607,7 @@ class Btrfs(unittest.TestCase):
             answers=self.answers(**shows(HEALED), **{'btrfs replace status': [(0, 'Never started\n'), errs]}),
         )
         result = mirror_add.run_job(POOL, stand.ctx)
-        self.assertEqual(result['state'], 'done', result)
+        self.assertEqual(result['state'], 'problem', result)
         self.assertNotIn('both drives again', result['message'])
         self.assertIn('3 pieces could not be read', result['message'])
         self.assertIn('btrfs scrub start -B /mnt/nekoserver-media', result['advice'])
@@ -572,7 +620,7 @@ class Btrfs(unittest.TestCase):
         self.assertEqual(stand.erased, [])
 
     def test_a_cut_off_rebuild_waits_while_the_pools_drive_is_away(self):
-        """T1-18: at the start, what needs a drive that is away waits for it: the pool's
+        """At the start, what needs a drive that is away waits for it: the pool's
         balance writes to it, so the journal stays, and nothing is run on it."""
         journal = {'request': POOL, 'phase': 'rebuild', 'committed': True, 'undo': {'member': 'ata-NEW_S9'}}
         stand = Stand('/nonexistent', self.dev, answers=self.answers(**shows(HEALED)), away=['missing'])
@@ -599,7 +647,7 @@ class Btrfs(unittest.TestCase):
         self.assertFalse(any(a.startswith('btrfs replace start') for a in stand.asked))
         self.assertTrue(any(a.startswith('btrfs balance start') for a in stand.asked))
         # resume, given a rebuild anyway, finishes it the same way (never {'again': ...},
-        # which storage_jobs does not read: T6-101-3).
+        # which storage_jobs does not read).
         again = mirror_add.resume(cut, stand.ctx)
         self.assertEqual(again['state'], 'done', again)
         self.assertFalse(any(a.startswith('btrfs replace start') for a in stand.asked))

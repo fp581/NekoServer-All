@@ -1,12 +1,14 @@
 [Unit]
 Description=NekoServer fan, light and app control
-After=systemd-modules-load.service docker.service nekoserver-openrgb.service nekoserver-openrgb-proxy.socket
+After=systemd-modules-load.service nekoserver-openrgb.service nekoserver-openrgb-proxy.socket
 Wants=nekoserver-openrgb.service nekoserver-openrgb-proxy.socket
 StartLimitIntervalSec=0
 [Service]
 Type=simple
-ExecStart=/usr/local/lib/nekoserver-dashboard/v1.2.10/nekoserver-runtime control --config /etc/nekoserver-dashboard/config.json
-ExecStopPost=/usr/local/lib/nekoserver-dashboard/v1.2.10/nekoserver-runtime control --restore
+ExecStartPre=/usr/local/lib/nekoserver-dashboard/v2.0.0/nekoserver-runtime control --await-drives --config /etc/nekoserver-dashboard/config.json
+TimeoutStartSec=120
+ExecStart=/usr/local/lib/nekoserver-dashboard/v2.0.0/nekoserver-runtime control --config /etc/nekoserver-dashboard/config.json
+ExecStopPost=/usr/local/lib/nekoserver-dashboard/v2.0.0/nekoserver-runtime control --restore
 TimeoutStopSec=600
 Restart=always
 RestartSec=3
@@ -23,6 +25,13 @@ ReadWritePaths=/etc/nekoserver-control -/srv/nekoserver/installer -/srv/nekoserv
 PrivateTmp=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
 CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_KILL
 RestrictAddressFamilies=AF_UNIX AF_INET
 IPAddressDeny=any

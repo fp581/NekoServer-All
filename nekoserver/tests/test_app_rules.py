@@ -1,8 +1,9 @@
-"""The apps' own rules (deep checks 461-475): account setup against small stand-ins of
+"""The apps' own rules: account setup against small stand-ins of
 the apps on this PC that behave as each app's documentation and source say, reached
 through setup's real HTTP client. Each case is a setting a person may change in the app
 itself, or an app busy after an update."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -11,12 +12,14 @@ import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import account_setup  # noqa: E402
+from modules import accounts  # noqa: E402
 
 
 def stand_in(answer):
@@ -119,9 +122,9 @@ class MediaManagerSignInChoice(unittest.TestCase):
                 self.signs_in(required, password='wrong')
 
     def test_radarr_7s_disabled_for_localhost_still_asks_and_counts(self):
-        """Deep check 535: Radarr 7.0 (on :latest since 14 November 2026) has a third
-        choice, "Disabled for Localhost" (Sonarr 5 has it too). Picked there, setup said on
-        every run that the saved login did not work, and the weekly update lost its check."""
+        """Radarr 7 (and Sonarr 5) has a third choice, "Disabled for Localhost". Picked
+        there, the saved login must still be found working, or setup says on every run that
+        it does not work and the weekly update loses its check."""
         self.signs_in('disabledForLocalhost', app='radarr')
         with self.assertRaises(RuntimeError):
             self.signs_in('disabledForLocalhost', password='wrong', app='radarr')
@@ -168,8 +171,8 @@ class SeerrPasswordSignInOff(unittest.TestCase):
 
     def test_switched_off_is_said_as_not_tried(self):
         note = account_setup.seerr(self.client(False), self.entry, None)
-        self.assertEqual(note, account_setup.SEERR_PASSWORD_OFF)
-        self.assertIn('Enable Local Sign-In', note)
+        self.assertEqual(note, account_setup.NOT_TRIED_PASSWORD_OFF)
+        self.assertIn('Enable Local Sign-In', account_setup.note_words('seerr', note))
 
     def test_the_weekly_check_is_told_it_could_not_be_tried(self):
         client = self.client(False)
@@ -216,7 +219,8 @@ class AppStillStartingAfterAnUpdate(unittest.TestCase):
         self.assertIn('did not answer within 2 seconds', text)
         self.assertIn('once Jellyfin administrator answers', text)
         self.assertNotIn('type the login', text)
-        self.assertEqual(saved.get('state'), 'needs_setup')
+        # It refused nothing: the login it took before stays verified.
+        self.assertEqual(saved.get('state', 'verified'), 'verified')
 
 
 def qbittorrent(let_in, password='pw'):
@@ -267,7 +271,7 @@ class QbittorrentLetsInWithoutAPassword(unittest.TestCase):
         return account_setup.Client('qbittorrent', server.server_address[1])
 
     def test_let_in_is_said_as_not_tried(self):
-        self.assertEqual(account_setup.qbittorrent(self.client(True), self.entry), account_setup.QBITTORRENT_LET_IN)
+        self.assertEqual(account_setup.qbittorrent(self.client(True), self.entry), account_setup.NOT_TRIED_LET_IN)
         with (
             mock.patch.object(account_setup.store, 'get', return_value=self.entry),
             mock.patch.object(account_setup, 'verify_project', return_value=0),
@@ -281,6 +285,64 @@ class QbittorrentLetsInWithoutAPassword(unittest.TestCase):
         client, wrong = self.client(False), dict(self.entry, password='wrong')
         with self.assertRaises(RuntimeError):
             account_setup.qbittorrent(client, wrong)
+
+    def test_a_blocked_pc_keeps_the_saved_login(self):
+        # Too many wrong passwords typed in the browser: qBittorrent answers every login
+        # from this PC with 403 for an hour, the right one too.
+        server = stand_in(lambda *_: (403, {}, b'Forbidden'))
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        said, saved, failures = [], {}, {}
+        config = {'data_mount': '/x', 'accounts': {'wait_seconds': 2}}
+        with (
+            mock.patch.object(account_setup.store, 'get', return_value=self.entry),
+            mock.patch.object(account_setup.store, 'update', side_effect=lambda c, a, **v: saved.update(v)),
+            mock.patch.object(account_setup, 'verify_project', return_value=server.server_address[1]),
+            mock.patch('guided_setup.checkpoint') as checkpoint,
+        ):
+            pending = account_setup.provision(
+                config,
+                ['qbittorrent'],
+                said.append,
+                lambda app, port=None: account_setup.Client(app, server.server_address[1]),
+                failures=failures,
+            )
+            # qBittorrent runs, but no page in the browser can lift the block: no
+            # "Finish qBittorrent" step that says to sign in or re-type the login.
+            left = accounts.finish_pending(SimpleNamespace(config=config, log=said.append), pending, failures)
+        checkpoint.assert_not_called()
+        self.assertEqual((pending, left), (['qbittorrent'], ['qbittorrent']))
+        self.assertEqual(saved.get('state', 'verified'), 'verified')
+        text = ' '.join(said)
+        self.assertIn('Wait an hour', text)
+        self.assertNotIn('choose c', text)
+
+    def test_an_app_that_did_not_answer_gets_no_finish_step(self):
+        # Slow, restarting, stopped part-way or its own server error: the page it would
+        # open cannot load, and its saved login must not be re-typed. A login the app
+        # answered and refused still gets its step.
+        quiet = (
+            account_setup.NotAnswering(0, 180),
+            account_setup.HTTPFailure(0),
+            account_setup.HTTPFailure(503),
+            account_setup.HTTPFailure(500),
+        )
+        ctx = SimpleNamespace(config={'data_mount': '/nonexistent'}, log=lambda line: None)
+        for failure in quiet:
+            with (
+                self.subTest(failure=str(failure)),
+                mock.patch.object(account_setup, 'running', return_value=True),
+                mock.patch('guided_setup.checkpoint') as checkpoint,
+            ):
+                self.assertEqual(accounts.finish_pending(ctx, ['immich'], {'immich': failure}), ['immich'])
+                checkpoint.assert_not_called()
+        with (
+            mock.patch.object(account_setup, 'running', return_value=True),
+            mock.patch('guided_setup.checkpoint', return_value=True) as checkpoint,
+        ):
+            refused = {'immich': account_setup.HTTPFailure(401)}
+            self.assertEqual(accounts.finish_pending(ctx, ['immich'], refused), [])
+        checkpoint.assert_called_once()
 
 
 if __name__ == '__main__':

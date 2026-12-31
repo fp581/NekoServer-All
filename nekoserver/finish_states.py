@@ -1,7 +1,7 @@
-"""How the finished server stands, for setup's last page (P09, "ready / remaining tasks").
+"""How the finished server stands, for setup's last page ("ready", and the tasks that remain).
 
-Four things are kept apart for every app that was chosen, and two for the server, because
-they are different kinds of knowledge:
+For every app that was chosen, "installed" to "tried" are kept apart, and for the server
+"backup" and "restore", because they are different kinds of knowledge:
 
     installed   its setup step finished and its container runs        (a program checked)
     login       NekoServer signed in to it with the saved login       (a program checked)
@@ -23,9 +23,9 @@ or away, reaches them is never known here, and is never said to be.
 
 `summary` judges facts and reads nothing. `collect` reads the facts from the server.
 `record_test` keeps what a person said about a test ("it worked", "it did not", "later").
+"Later" never replaces a real answer: a test that failed stays failed until it works.
 """
 
-import json
 import os
 import time
 from pathlib import Path
@@ -42,6 +42,7 @@ from neko_common import (
     mount_path,
     music_backed_up,
 )
+from install_state import below, read_object, step_states
 
 DONE, FAILED, NOT_TESTED, WAITING = 'done', 'failed', 'not_tested', 'waiting'
 READY, PENDING, ATTENTION = 'ready', 'pending', 'attention'
@@ -58,7 +59,7 @@ APP_TESTS = (
     ('phone_photo', 'immich', False),
     ('cloud_file', 'nextcloud', False),
 )
-# A TV connected to this PC: each seen on its own, never "everything worked".
+# Steam on your TV: each test seen on its own, never "everything worked".
 TV_TESTS = ('tv_picture', 'tv_sound', 'tv_controller', 'tv_steam')
 # A witnessed test of the acceptance checklist that shows the same thing (acceptance.manual_tests).
 SAME_AS = {
@@ -83,13 +84,17 @@ RESTORES = (
     ('independent_restore', 'photo_preservation'),
     ('cloud_restore', 'photo_backup'),
 )
+# A restore test of one app's data, offered only where that app is chosen: the USB copy
+# runs without Nextcloud too, and then holds no Nextcloud files to restore.
+RESTORE_APP = {'cloud_restore': 'nextcloud'}
 TESTS_FILE = ('reports', 'setup', 'person-tests.json')
 # Written by the TV step only when it set the TV up (modules/tv.REPORT).
 TV_REPORT = ('reports', 'tv-setup.json')
 RUNNING_STATES = ('running',)
 STEP_ID = 'step:'  # a setup step's item id: 'step:' + its name
 BROKEN_STEP = ('failed', 'blocked', 'running', 'missing')
-LONGEST_FILE = 2_000_000
+# A backup row's reasons that come from its setup step, not from a run (backup_rows).
+STEP_REASONS = ('step_waits_for_you', 'step_did_not_finish')
 
 
 def row(state, reason=None, **action):
@@ -113,8 +118,11 @@ def installed(facts, app):
         return row(WAITING, 'step_waits_for_you', do='finish_step', step=step)
     if state != 'success':
         return row(FAILED, 'step_did_not_finish', do='retry_step', step=step)
+    if app in facts.get('waits_for_files', ()):
+        # It starts over and over until its files are back: waiting never helps.
+        return row(WAITING, 'waits_for_its_photos', do='restore_photos')
     if facts['containers'] is None:
-        return row(NOT_TESTED, 'docker_did_not_answer')
+        return row(NOT_TESTED, 'docker_did_not_answer', do='check_again')
     container, health = facts['containers'].get(app, ('missing', 'unknown'))
     if container in RUNNING_STATES and health == 'starting':
         return row(WAITING, 'still_starting')
@@ -166,7 +174,7 @@ def answered_here(answer):
     if answer is True:
         return row(DONE, 'answered_here')
     if answer is False:
-        return row(FAILED, 'no_answer_here')
+        return row(FAILED, 'no_answer_here', do='open_again')
     return row(NOT_TESTED, 'not_checked_from_here')
 
 
@@ -191,6 +199,23 @@ def account(facts, app):
     return row(NOT_TESTED, 'no_login_kept')
 
 
+# browser_signin.FIREFOX_OPEN, as the browser sign-in report's reason_codes say it.
+FIREFOX_OPEN = 'firefox_open'
+# What a report written up to 2.0.0-rc.13 says instead, as the app's reason: those
+# reports have no reason_codes. Frozen: never reworded.
+OLD_FIREFOX_OPEN = 'Firefox is open'
+
+
+def signin_reason_code(report, app):
+    """Why the browser sign-in left `app` out, as a code: the report's reason_codes, else
+    (a report from before them) its words, read as the release that wrote them worded them."""
+    codes = report.get('reason_codes')
+    if isinstance(codes, dict):
+        code = codes.get(app)
+        return code if isinstance(code, str) else None
+    return FIREFOX_OPEN if (report.get('reasons') or {}).get(app) == OLD_FIREFOX_OPEN else None
+
+
 def browser(facts, app):
     """This PC's Firefox and the app, from the browser sign-in report: signed in and seen
     so in this run; signed in by an earlier run and not looked at now; or not signed in."""
@@ -201,27 +226,47 @@ def browser(facts, app):
             return row(DONE, 'browser_signed_in_now')
         return row(NOT_TESTED, 'browser_signed_in_earlier')
     if state == 'not_signed_in':
-        if (report.get('reasons') or {}).get(app) == 'Firefox is open':
+        if signin_reason_code(report, app) == FIREFOX_OPEN:
             return row(WAITING, 'browser_waits_for_firefox_closed')
         return row(NOT_TESTED, 'browser_not_signed_in')
     return row(NOT_TESTED, 'browser_not_tried_here')
 
 
-def said(facts, test):
-    """What a person said about a test (seen, not_working, later), or None: their own
-    word first, else a yes to it in the TV step, else the same test passed or failed in
-    the acceptance checklist."""
+def said(facts, test, checklist=None):
+    """What a person said about a test (seen, not_working, later), or None. A result given
+    both on this page and in the acceptance checklist (as `checklist`) is the newer of the
+    two, so a test that worked once and failed since is not shown as fine; a failure counts
+    when it is not known which came first. Without a result of their own on this page: a
+    failure in the checklist, else a yes in the TV step, else a pass in the checklist, else
+    "later" (which is no result)."""
     own = facts['person'].get(test)
-    if own in (SEEN, NOT_WORKING, LATER):
+    recorded = {'pass': SEEN, 'fail': NOT_WORKING}.get(facts['witnessed'].get(checklist))
+    if own in (SEEN, NOT_WORKING) and recorded:
+        return newer_word(facts, own, test, recorded, checklist)
+    if own in (SEEN, NOT_WORKING):
         return own
+    if recorded == NOT_WORKING:
+        return NOT_WORKING
     if test in facts.get('tv_confirmed', ()):
         return SEEN  # said "yes" to it in the TV step
-    return {'pass': SEEN, 'fail': NOT_WORKING}.get(facts['witnessed'].get(SAME_AS.get(test)))
+    return recorded or (LATER if own == LATER else None)
+
+
+def newer_word(facts, own, test, recorded, checklist):
+    """The later of two results for one test: this page's (`own`) and the checklist's."""
+    if own == recorded:
+        return own
+    times = facts.get('said_at') or {}
+    own_at = (times.get('person') or {}).get(test)
+    recorded_at = (times.get('checklist') or {}).get(checklist)
+    if own_at is None or recorded_at is None or own_at == recorded_at:
+        return NOT_WORKING
+    return own if own_at > recorded_at else recorded
 
 
 def tried(facts, test, app=None, needs_library=False, usable=True):
     """A person used it and said it worked. Only their word makes it done or failed."""
-    word = said(facts, test)
+    word = said(facts, test, SAME_AS.get(test))
     if word == SEEN:
         return row(DONE)
     if word == NOT_WORKING:
@@ -240,12 +285,14 @@ def tried(facts, test, app=None, needs_library=False, usable=True):
 
 
 def app_rows(facts):
-    """Every chosen app with its four states, and the test a person can try in it."""
+    """Every chosen app with each of its states, and the test a person can try in it."""
     tests = {app: (test, needs_library) for test, app, needs_library in APP_TESTS}
     found = []
     for app in facts['apps']:
         is_installed = installed(facts, app['id'])
-        ready = is_installed['state'] == DONE
+        # Docker not answering says nothing about the app itself: it is still signed in to
+        # and opened, so one that does not answer is not hidden as "not installed yet".
+        ready = is_installed['state'] == DONE or is_installed['reason'] == 'docker_did_not_answer'
         states = {
             'installed': is_installed,
             'login': login(facts, app['id'], ready),
@@ -274,12 +321,16 @@ def backup_rows(facts):
         elif state != 'success':
             made = row(FAILED, 'step_did_not_finish', do='retry_step', step=step)
         else:
-            made = backup_run(facts['jobs'].get(report), report)
+            made = backup_run(facts['jobs'].get(report), report, facts.get('elsewhere') or {})
         found.append({'id': report, 'step': step, **made})
     return found
 
 
-def backup_run(status, report):
+def backup_run(status, report, elsewhere):
+    if report in elsewhere and status in ('pass', 'partial', None):
+        # Its last run's copy is not on the drive in use now (drive_facts): owed again.
+        made = row(NOT_TESTED, 'not_on_this_drive', do='run_backup', backup=report)
+        return {**made, 'next_run': elsewhere[report]}
     if status == 'pass':
         return row(DONE)
     if status == 'running':
@@ -292,8 +343,10 @@ def backup_run(status, report):
 
 
 def together(rows):
-    """Several rows as one state: failed if any failed; not tested if any was never
-    run; done only when at least one is done and none is failed or untested; else waiting."""
+    """Several backups as one state: failed if any failed; not tested if any was never
+    run; done only when at least one is done and none is failed or untested; else waiting.
+    A backup that waits is an optional one put off (the USB drive not chosen yet) or one
+    running now: it does not stop the others counting as done."""
     states = [r['state'] for r in rows]
     for state in (FAILED, NOT_TESTED):
         if state in states:
@@ -303,14 +356,46 @@ def together(rows):
     return WAITING if states else NOT_TESTED
 
 
+def every_one(rows):
+    """Several tests as one state, done only when every one is done: failed if any failed;
+    else not tested if any was never tried; else waiting (one put off for later). A test
+    put off is not one that worked."""
+    states = {r['state'] for r in rows}
+    for state in (FAILED, NOT_TESTED, WAITING):
+        if state in states:
+            return state
+    return DONE if states else NOT_TESTED
+
+
+def restore_row(restores):
+    """The server's one restore row (every_one): done only when every restore worked. With
+    it, how many worked ('tested' of 'needed'), and the ones that did not work ('failed')
+    or are still to try ('left'), so the page can say how far it is."""
+    if not restores:
+        return row(NOT_TESTED, 'no_backup_to_restore_from')
+    return {
+        **row(every_one(restores)),
+        'tested': sum(r['state'] == DONE for r in restores),
+        'needed': len(restores),
+        'failed': [r['id'] for r in restores if r['state'] == FAILED],
+        'left': [r['id'] for r in restores if r['state'] in (NOT_TESTED, WAITING)],
+    }
+
+
 def restore_rows(facts):
     """Each restore a person can try on this server. A backup that exists says nothing here."""
     found = []
+    chosen = {app['id'] for app in facts['apps']}
     for test, step in RESTORES:
         # A backup step that is switched off finishes too, with nothing to restore from.
         if facts['steps'].get(step) != 'success' or step in facts.get('off', ()):
             continue
-        word = {'pass': SEEN, 'fail': NOT_WORKING}.get(facts['witnessed'].get(test)) or facts['person'].get(test)
+        if test in RESTORE_APP and RESTORE_APP[test] not in chosen:
+            continue
+        # The checklist keeps a restore test under its own name (acceptance.restore_tests).
+        word = said(facts, test, test)
+        if word == SEEN and test in facts.get('untested_here', ()):
+            word = None  # what it opened is not on the drive in use now (drive_facts)
         if word == SEEN:
             tried_it = row(DONE)
         elif word == NOT_WORKING:
@@ -352,10 +437,9 @@ def step_items(facts):
             pending.append(item)
         elif state == 'blocked' and waits_for_the_person_before(facts, step):
             # It waits for a step that waits for the person, and runs by itself once that one
-            # is done: nothing failed here. (One blocked with no such step before it is still
-            # a fault: nothing says what it waits for.) Called failed, a server whose
-            # Tailscale sign-in was left for later read "Setup needs attention" (1.1.0, a
-            # first install in a VM).
+            # is done: nothing failed here, so a Tailscale sign-in left for later does not make
+            # the page say "Setup needs attention". (One blocked with no such step before it is
+            # still a fault: nothing says what it waits for.)
             pending.append({'id': STEP_ID + step, **optional, **row(WAITING, 'step_waits_for_another')})
         elif state in BROKEN_STEP:
             item = {'id': STEP_ID + step, **optional, **row(FAILED, 'step_did_not_finish', do='retry_step', step=step)}
@@ -363,24 +447,47 @@ def step_items(facts):
     return attention, pending
 
 
+# An app's checks that decide the outcome (app_items), and the ones among them whose
+# failure needs attention: the app itself is not there or does not answer on this PC.
+APP_CHECKS = ('installed', 'address', 'login', 'home', 'remote')
+APP_BROKEN = ('installed', 'address')
+
+
 def app_items(apps):
     """(attention, pending) from the apps: one that is not installed or does not answer
-    needs attention; a login NekoServer could not use, or an app still starting, is pending."""
+    needs attention; a login NekoServer could not use, a home or Tailscale address that
+    did not answer when this server opened it, an app still starting, or one whose
+    container could not be checked (Docker did not answer) is pending. An address that is
+    not set up, or was not opened, holds nothing up."""
     attention, pending = [], []
     for app in apps:
-        for name in ('installed', 'address', 'login'):
+        for name in (name for name in APP_CHECKS if name in app['states']):
             state = app['states'][name]
             item = {'id': f"{name}:{app['id']}", **state}
-            if state['state'] == FAILED and name != 'login':
-                attention.append(item)
-            elif state['state'] == FAILED or (state['state'] == WAITING and state['reason'] != 'not_installed_yet'):
+            if state['state'] == FAILED:
+                (attention if name in APP_BROKEN else pending).append(item)
+            elif (state['state'] == WAITING and state['reason'] != 'not_installed_yet') or (
+                name == 'installed' and state['state'] == NOT_TESTED
+            ):
                 pending.append(item)
     return attention, pending
 
 
-def backup_items(backups):
-    attention = [{**b, 'id': 'backup:' + b['id']} for b in backups if b['state'] == FAILED]
-    pending = [{**b, 'id': 'backup:' + b['id']} for b in backups if b['state'] in (WAITING, NOT_TESTED)]
+def portal_items(portal):
+    """(attention, pending) from the at-home app menu: pending when it did not answer
+    when this server opened it, as an app's home address is (app_items)."""
+    failed = portal is not None and portal['state'] == FAILED
+    return [], ([{**portal, 'id': 'portal:home'}] if failed else [])
+
+
+def backup_items(backups, plan):
+    """(attention, pending) from the backups' runs. A backup whose step did not finish is
+    already listed as that step (step_items), marked optional when it is: listed again
+    here, the USB drive's weekly copy, optional until a drive is chosen, would hold a
+    ready server back as "not finished yet"."""
+    ran = [b for b in backups if b['step'] not in plan or b['reason'] not in STEP_REASONS]
+    attention = [{**b, 'id': 'backup:' + b['id']} for b in ran if b['state'] == FAILED]
+    pending = [{**b, 'id': 'backup:' + b['id']} for b in ran if b['state'] in (WAITING, NOT_TESTED)]
     return attention, pending
 
 
@@ -407,7 +514,7 @@ def summary(facts):
      'apps': [{'id', 'name', 'url', 'local_url', 'home_url', 'remote_url', 'test',
                'states': {'installed', 'login', 'address', 'home', 'remote', 'account',
                           'browser', 'tried' (when the app has a test)}}],
-     'server': {'backup': one state for all backups, 'restore': one for all restores},
+     'server': {'backup': one state for all backups, 'restore': one for all restores (restore_row)},
      'backups': [{'id', 'step', state...}], 'restores': [{'id', state...}], 'tv': [{'id', state...}],
      'attention': what failed and is needed, 'pending': what waits or was put off,
      'tests': every test a person can try, with its state,
@@ -418,8 +525,10 @@ def summary(facts):
     """
     apps = app_rows(facts)
     backups, restores, tv = backup_rows(facts), restore_rows(facts), tv_rows(facts)
+    portal = portal_row(facts)
     attention, pending = [], []
-    for found in (step_items(facts), app_items(apps), backup_items(backups)):
+    checked = (step_items(facts), app_items(apps), portal_items(portal), backup_items(backups, facts['plan']))
+    for found in checked:
         attention += [item for item in found[0] if item['id'] not in {a['id'] for a in attention}]
         pending += found[1]
     tests = [{'id': app['test'], 'app': app['id'], **app['states']['tried']} for app in apps if app['test']]
@@ -431,7 +540,7 @@ def summary(facts):
         # The optional extras still left (they never hold the outcome back).
         'optional_left': sum(bool(item.get('optional')) for item in pending),
         # The at-home app menu: its address and whether it answered when opened here.
-        'portal': portal_row(facts),
+        'portal': portal,
         # The updates and every backup of this server set up (the heading's "scheduled").
         'scheduled': facts['steps'].get('maintenance') == 'success'
         and bool(backups)
@@ -439,7 +548,7 @@ def summary(facts):
         'apps': apps,
         'server': {
             'backup': row(together(backups), None if backups else 'no_backup_set_up'),
-            'restore': row(together(restores), None if restores else 'no_backup_to_restore_from'),
+            'restore': restore_row(restores),
         },
         'backups': backups,
         'restores': restores,
@@ -458,22 +567,6 @@ def summary(facts):
 def app_drive(config):
     """The app drive's folder as the settings name it, every link followed."""
     return Path(os.path.realpath(mount_path(config['data_mount'])))
-
-
-def below(data, parts):
-    """`parts` under the app drive, or None when that leaves it (a link on the way)."""
-    inside = os.path.realpath(os.path.join(data, *parts))
-    return Path(inside) if inside.startswith(str(data) + os.sep) else None
-
-
-def read_object(path):
-    try:
-        if path is None or path.stat().st_size > LONGEST_FILE:
-            return {}
-        value = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def chosen_apps(config, links=None, home=None):
@@ -502,6 +595,14 @@ def chosen_apps(config, links=None, home=None):
             }
         )
     return found
+
+
+def tailscale_report(data):
+    """The Tailscale step's report of the apps' addresses; {} while this Linux has not finished
+    joining Tailscale, as after installing Linux again: the report is then the old Linux's."""
+    if step_states(data, None).get('tailscale', 'success') != 'success':
+        return {}
+    return read_object(below(data, 'reports', 'gateway-tailnet.json'))
 
 
 def home_links(config, report):
@@ -537,9 +638,7 @@ def app_backup_off(config):
 
 
 def offline_backup_off(config):
-    """The offline copy has nothing to copy, or no removable drive was chosen for it."""
-    if not immich_wanted(config) and not nextcloud_enabled(config):
-        return True
+    """No removable drive was chosen for the offline copy."""
     photos = config.get('photos', {})
     return photos.get('external_backup_wanted') is False and not photos.get('external_backup_uuid')
 
@@ -557,27 +656,17 @@ def switched_off(config):
 
 
 def tv_set_up(config, data):
-    """The TV step set the TV up: Movies and shows is on, the TV was not turned down, and
-    the step wrote its report."""
-    if not media_group(config, 'movies') or config.get('tv', {}).get('wanted') is False:
+    """The TV step set the TV up: the TV was not turned down, and the step wrote its report."""
+    if config.get('tv', {}).get('wanted') is False:
         return False
-    report = below(data, TV_REPORT)
+    report = below(data, *TV_REPORT)
     return report is not None and report.is_file()
-
-
-def step_statuses(data):
-    states = read_object(below(data, ('installer', 'state', 'state.json')))
-    return {
-        str(name): str(state['status'])
-        for name, state in states.items()
-        if isinstance(state, dict) and isinstance(state.get('status'), str)
-    }
 
 
 def steps_for_later(data):
     """The steps whose own work is done and whose rest is for the person, whenever they
     like (installer.outcome's `later`: the phone, the drive for the offline copy)."""
-    states = read_object(below(data, ('installer', 'state', 'state.json')))
+    states = read_object(below(data, 'installer', 'state', 'state.json'))
     return sorted(str(name) for name, state in states.items() if isinstance(state, dict) and state.get('later') is True)
 
 
@@ -585,22 +674,61 @@ def job_statuses(data):
     """How each backup's last run ended, from its own report (reports/jobs)."""
     found = {}
     for _, report in BACKUPS:
-        status = read_object(below(data, ('reports', 'jobs', report + '.json'))).get('status')
+        status = read_object(below(data, 'reports', 'jobs', report + '.json')).get('status')
         found[report] = status if status in ('pass', 'partial', 'fail', 'running') else None
     return found
 
 
-def witnessed_tests(data):
-    """The acceptance checklist's tests a person recorded as passed or failed."""
-    report = read_object(below(data, ('reports', 'acceptance', 'latest.json')))
-    rows = report.get('manual') if isinstance(report.get('manual'), list) else []
+def drive_facts(config, ask=None):
+    """What the runtime knows of the backups' drive (collect.rs job_states), so this page and
+    the dashboard judge alike: 'elsewhere', the backups whose last copy is not on the drive in
+    use now ({report: when it runs next, or None}), and 'untested_here', the restore tests
+    whose backup is not on it. Both empty when the runtime can't be asked."""
+    import acceptance
+
+    states = (ask or acceptance.job_states)(config)[0] or {}
+    jobs = [job for job in states.get('backups') or [] if isinstance(job.get('earlier'), dict)]
     return {
-        r['id']: r['status']
+        'elsewhere': {job['id']: (job.get('timer') or {}).get('next_run_at') for job in jobs},
+        'untested_here': [test for test in states.get('untested_here') or [] if isinstance(test, str)],
+    }
+
+
+def checklist_rows(data):
+    """The acceptance checklist's tests a person recorded as passed or failed, as saved."""
+    report = read_object(below(data, 'reports', 'acceptance', 'latest.json'))
+    rows = report.get('manual') if isinstance(report.get('manual'), list) else []
+    return [
+        r
         for r in rows
         if isinstance(r, dict)
         and isinstance(r.get('id'), str)
         and r.get('status') in ('pass', 'fail')
         and r.get('evidence') == 'user_reported'
+    ]
+
+
+def witnessed_tests(data):
+    """The acceptance checklist's tests a person recorded as passed or failed."""
+    return {r['id']: r['status'] for r in checklist_rows(data)}
+
+
+def a_time(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def said_times(data):
+    """When each answer was given, in the checklist ('checklist') and on this page
+    ('person'), so the newer of two answers to one test counts (newer_word)."""
+    saved = read_object(below(data, *TESTS_FILE)).get('tests')
+    saved = saved if isinstance(saved, dict) else {}
+    return {
+        'checklist': {r['id']: r['confirmed_at'] for r in checklist_rows(data) if a_time(r.get('confirmed_at'))},
+        'person': {
+            str(test): entry['at']
+            for test, entry in saved.items()
+            if isinstance(entry, dict) and a_time(entry.get('at'))
+        },
     }
 
 
@@ -609,7 +737,7 @@ def tv_confirmed(data):
     report keeps as confirmed, each standing for the tests modules/tv.HANDOFF_TESTS names."""
     from modules.tv import HANDOFF_TESTS
 
-    rows = read_object(below(data, TV_REPORT)).get('checks')
+    rows = read_object(below(data, *TV_REPORT)).get('checks')
     confirmed = {
         row.get('check')
         for row in (rows if isinstance(rows, list) else [])
@@ -622,7 +750,7 @@ def tv_confirmed(data):
 
 def person_tests(data):
     """What a person said on this page about each test (record_test)."""
-    saved = read_object(below(data, TESTS_FILE)).get('tests')
+    saved = read_object(below(data, *TESTS_FILE)).get('tests')
     saved = saved if isinstance(saved, dict) else {}
     return {
         str(test): entry['said']
@@ -656,38 +784,66 @@ def container_states(config):
     return {app['id']: (app['state'], app['health']) for app in found}
 
 
-def answering(apps, opener=None, timeout=5):
-    """Whether each app answers at its address on this PC: any answer from the app
-    itself counts, an error page too (it is there); no connection does not."""
+def waiting_for_files(config, containers):
+    """The apps that can't start until their files are restored: Immich, when its photos are not
+    on the drive in use now (account_setup.immich_waits_for_its_photos, which setup's own
+    account step goes by too)."""
+    state, health = (containers or {}).get('immich', ('missing', 'unknown'))
+    if state == 'missing' or (state in RUNNING_STATES and health == 'healthy'):
+        return []
+    try:
+        import account_setup
+
+        return ['immich'] if account_setup.immich_waits_for_its_photos(config) else []
+    except (RuntimeError, OSError, ValueError, KeyError, ImportError):
+        return []
+
+
+# Opening an address from this server. On a slow PC an app's first page after setup can take
+# many seconds, and it answered all the same. All of them are asked at once, so the
+# finishing screen waits no longer than this altogether.
+REACH_SECONDS = 20
+
+
+def each_at_once(ask, asked):
+    """{key: ask(value)} for each of `asked`'s, all asked at the same time."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not asked:
+        return {}
+    with ThreadPoolExecutor(max_workers=len(asked)) as workers:
+        return dict(zip(asked, workers.map(ask, asked.values())))
+
+
+def page_answers(opener, url, timeout=REACH_SECONDS):
+    """Whether an address answers: an error page of the app counts (it is there), a server
+    error and no connection do not."""
     import urllib.error
 
+    try:
+        with opener.open(url, timeout=timeout):
+            return True
+    except urllib.error.HTTPError as answer:
+        answer.close()
+        return answer.code < 500
+    except (OSError, ValueError):
+        return False
+
+
+def answering(apps, opener=None):
+    """Whether each app answers at its address on this PC."""
     from neko_common import local_opener
 
     opener = opener or local_opener()
-    found = {}
-    for app in apps:
-        try:
-            with opener.open(app['local_url'], timeout=timeout):
-                found[app['id']] = True
-        except urllib.error.HTTPError as answer:
-            answer.close()
-            found[app['id']] = answer.code < 500
-        except (OSError, ValueError):
-            found[app['id']] = False
-    return found
+    return each_at_once(lambda url: page_answers(opener, url), {app['id']: app['local_url'] for app in apps})
 
 
-# Opening an address from this server: a few seconds at most, as the finishing screen waits.
-REACH_SECONDS = 3
-
-
-def home_answers(config, urls, timeout=REACH_SECONDS):
+def home_answers(config, urls):
     """{app: True | False} for each home-network address, opened from this server with the
     home gateway's own certificate trusted (as the acceptance check does); no proxy and no
     redirect is followed, so nothing but this server's own address is opened. {} when the
     certificate cannot be read: then nothing is said to be checked."""
     import ssl
-    import urllib.error
     import urllib.request
 
     from neko_common import local_opener, safe_path
@@ -698,20 +854,10 @@ def home_answers(config, urls, timeout=REACH_SECONDS):
     except (OSError, RuntimeError, ValueError):  # ssl.SSLError is an OSError
         return {}
     opener = local_opener(urllib.request.HTTPSHandler(context=context))
-    found = {}
-    for app, url in urls.items():
-        try:
-            with opener.open(url, timeout=timeout):
-                found[app] = True
-        except urllib.error.HTTPError as answer:
-            answer.close()
-            found[app] = answer.code < 500
-        except (OSError, ValueError):
-            found[app] = False
-    return found
+    return each_at_once(lambda url: page_answers(opener, url), urls)
 
 
-def remote_answers(urls, timeout=REACH_SECONDS):
+def remote_answers(urls):
     """{app: True | False} for each Tailscale address, opened at this server's own Tailscale
     address (never wherever a name points), its certificate checked. {} when this server's
     Tailscale address is not known: then nothing is said to be checked."""
@@ -722,14 +868,15 @@ def remote_answers(urls, timeout=REACH_SECONDS):
     address = gateway_tools.tailscale_address(gateway_tools.tailscale_status())
     if not address:
         return {}
-    found = {}
-    for app, url in urls.items():
+
+    def opened(url):
         part = urlsplit(url)
         try:
-            found[app] = gateway_tools.https_answers(part.hostname, part.port or 443, address, timeout=timeout)
+            return gateway_tools.https_answers(part.hostname, part.port or 443, address, timeout=REACH_SECONDS)
         except (OSError, ValueError, TypeError):
-            found[app] = False
-    return found
+            return False
+
+    return each_at_once(opened, urls)
 
 
 def reaching(config, apps, portal=None):
@@ -752,15 +899,19 @@ def browser_report(data, since=None):
     """The browser sign-in report (modules/desktop.SIGNIN_REPORT) as it bears on this run:
     'checked_now' keeps only the apps it looked at during this run (written at or after
     `since`, when this run's plan was made). No password is in it."""
-    report = read_object(below(data, ('reports', 'browser-signin.json')))
+    report = read_object(below(data, 'reports', 'browser-signin.json'))
     at = report.get('at')
     fresh = since is not None and isinstance(at, (int, float)) and at >= since
     checked = report.get('checked') if isinstance(report.get('checked'), list) else []
-    return {
+    found = {
         'apps': report.get('apps') if isinstance(report.get('apps'), dict) else {},
         'reasons': report.get('reasons') if isinstance(report.get('reasons'), dict) else {},
         'checked_now': [app for app in checked if isinstance(app, str)] if fresh else [],
     }
+    # Missing from a report an earlier release wrote: its reasons' words are read instead.
+    if isinstance(report.get('reason_codes'), dict):
+        found['reason_codes'] = report['reason_codes']
+    return found
 
 
 def collect(config, plan, read=None, since=None):
@@ -771,21 +922,24 @@ def collect(config, plan, read=None, since=None):
     earlier run is not said to be seen now."""
     read = read or {}
     data = app_drive(config)
-    home = home_links(config, read_object(below(data, ('reports', 'gateway-lan.json'))))
-    links = read_object(below(data, ('reports', 'gateway-tailnet.json'))).get('links')
+    home = home_links(config, read_object(below(data, 'reports', 'gateway-lan.json')))
+    links = tailscale_report(data).get('links')
     apps = chosen_apps(config, links, home)
 
     def asked(name, default):
         return read[name](config, apps) if name in read else default()
 
+    containers = asked('containers', lambda: container_states(config))
+
     return {
         'apps': apps,
         'plan': list(plan),
-        'steps': step_statuses(data),
+        'steps': step_states(data, None),
         'later': steps_for_later(data),
         'off': switched_off(config),
         'tv': tv_set_up(config, data),
-        'containers': asked('containers', lambda: container_states(config)),
+        'containers': containers,
+        'waits_for_files': waiting_for_files(config, containers),
         'logins': asked('logins', lambda: login_states(config)),
         'answers': asked('answers', lambda: answering(apps)),
         'portal': home.get('portal'),
@@ -793,28 +947,66 @@ def collect(config, plan, read=None, since=None):
         'browser': browser_report(data, since),
         'library': asked('library', dict),
         'jobs': job_statuses(data),
+        **asked('drive', lambda: drive_facts(config)),
+        **answers(data),
+    }
+
+
+def answers(data):
+    """What people said about the tests: in the acceptance checklist, on the finishing
+    page, and in the TV step, with when (said_times)."""
+    return {
         'witnessed': witnessed_tests(data),
         'person': person_tests(data),
+        'said_at': said_times(data),
         'tv_confirmed': tv_confirmed(data),
     }
+
+
+def answered_since(config, facts):
+    """`facts` (collect) with what people said about the tests read again, so the page
+    shows an answer given after setup looked; the rest is as setup found it."""
+    return {**facts, **answers(app_drive(config))}
 
 
 def known_tests():
     return {test for test, *_ in APP_TESTS} | set(TV_TESTS) | {test for test, _ in RESTORES}
 
 
+def real_answer(entry):
+    """The last real answer (SEEN or NOT_WORKING) a saved entry holds, with its time when
+    that is a time, or {} when it holds none (nothing, or LATER as rc.13 saved it)."""
+    if not isinstance(entry, dict) or entry.get('said') not in (SEEN, NOT_WORKING):
+        return {}
+    return {'said': entry['said'], **({'at': entry['at']} if a_time(entry.get('at')) else {})}
+
+
+def answered(entry, word, at):
+    """A test's entry after a person's answer at `at`. A real answer replaces the last one.
+    LATER keeps the last real answer and notes only when the test was put off ('later_at'),
+    so putting a test off never hides that it failed, or that it worked since. Without a
+    real answer, LATER is kept as rc.13 kept it."""
+    kept = real_answer(entry) if word == LATER else {}
+    if kept:
+        return {**kept, 'later_at': at}
+    return {'said': word, 'at': at}
+
+
 def record_test(config, test, word, now=None):
-    """Keep what a person said about a test: SEEN, NOT_WORKING or LATER. Only a test this
-    page has, and only one of the three words; anything else is refused."""
+    """Keep what a person said about a test: SEEN, NOT_WORKING or LATER (answered). Only a
+    test this page has, and only one of the three words; anything else is refused."""
     if test not in known_tests() or word not in (SEEN, NOT_WORKING, LATER):
-        raise ValueError('Not a test of this page, or not an answer to one')
+        raise ValueError('That is not a test on this page, or not an answer to one, so nothing was saved.')
     data = app_drive(config)
-    path = below(data, TESTS_FILE)
+    path = below(data, *TESTS_FILE)
     if path is None or not data.is_dir():
-        raise RuntimeError('The app drive is not where the settings say, so the answer was not kept')
+        raise RuntimeError(
+            'The apps drive is not where the settings say, so your answer was not saved. Check that the apps drive '
+            'is connected, then answer again.'
+        )
     saved = read_object(path)
     tests = saved.get('tests') if isinstance(saved.get('tests'), dict) else {}
-    tests[test] = {'said': word, 'at': time.time() if now is None else now}
+    tests[test] = answered(tests.get(test), word, time.time() if now is None else now)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     atomic_json(path, {'format': 'neko-person-tests-v1', 'tests': tests})
     return tests[test]

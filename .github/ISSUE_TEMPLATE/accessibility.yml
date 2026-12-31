@@ -25,4 +25,4 @@ body:
     id: version
     attributes:
       label: NekoServer version
-      description: Shown at the bottom of the dashboard.
+      description: On the dashboard's Updates page, on the NekoServer upgrade tab.

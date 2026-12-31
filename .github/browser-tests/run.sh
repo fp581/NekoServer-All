@@ -22,6 +22,7 @@ cd tests || exit 2
 # timed.py: unittest with a time limit on each test (a hang fails in minutes, with its stack).
 python3 -B ../../.github/browser-tests/timed.py test_dashboard_browser test_backup_cards test_setup_window_look 2>&1 < /dev/null | tee "$log"
 status=$?
+# The tests' own skip reasons (tests/test_dashboard_browser.py, tests/test_backup_cards.py): kept as they are.
 if grep -E "skipped '(no browser here|no headless Chrome)" "$log"; then
   echo "::error title=Browser tests::a browser test was skipped: Playwright or its Chromium was not found"
   status=1

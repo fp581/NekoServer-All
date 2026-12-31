@@ -1,16 +1,17 @@
-"""1.0 round T1-R19: a server on one drive that is an mdadm mirror (md0, RAID1 over two
-disks, both roles on it) did not start when one disk of the mirror was missing at power-on:
-emergency mode, root locked, no ssh, though STORAGE.md says the array "runs on its
-remaining drive by itself". Two things went wrong:
+"""A server on one drive that is an mdadm mirror (md0, RAID1 over two disks, both roles on
+it) still starts when one disk of the mirror is missing at power-on, as STORAGE.md promises
+("runs on its remaining drive by itself"), instead of ending in emergency mode with root
+locked and no ssh. Two things stand in the way:
 - the boot's own scripts (Debian's and Ubuntu's initramfs) put the remaining disk in md0
   and leave it waiting ("inactive"); they start a waiting array only while they wait for
   the disk Linux runs from, and mdadm's own 30-second last resort is never asked for: in
   the initramfs there is no systemd to ask, and after it the disk is already taken. So md0
-  never started and its mount timed out after 90 s;
-- the two folders of that drive (the apps', the media's) are bind-mounted from fstab lines
-  without `nofail`, so their failed mount failed local-fs.target, and the boot with it.
+  never starts and its mount times out after 90 s;
+- the two folders of that drive (the apps', the media's) are bind-mounted from fstab; a
+  line without `nofail` fails local-fs.target when its mount fails, and the boot with it.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path
@@ -37,6 +38,33 @@ class BindLinesTests(unittest.TestCase):
         self.assertNotEqual(entry, OLD_LINE)
         self.assertEqual(storage.bind_line_index(lines, '/srv/nekoserver', entry), 1)
         self.assertTrue(storage.own_bind_line(entry.split()))
+
+    def test_the_place_line_rules_as_said_to_the_person(self):
+        """bind_line_index shares its rules with the shared folders' (storage.replaceable_line):
+        no line, a commented one, a disconnected drive's line and someone else's line."""
+        entry = storage.bind_line(APPS, '/srv/nekoserver')
+        self.assertIsNone(storage.bind_line_index([], '/srv/nekoserver', entry))
+        self.assertIsNone(storage.bind_line_index(['# ' + OLD_LINE, ''], '/srv/nekoserver', entry))
+        gone = storage.fstab_line('dead', 'ext4', '/srv/nekoserver', network=False)
+        notes = []
+        index = storage.bind_line_index([gone], '/srv/nekoserver', entry, connected=lambda u: False, notes=notes)
+        self.assertEqual(index, 0)
+        self.assertEqual(
+            notes,
+            [
+                '/srv/nekoserver: the earlier drive (UUID=dead) is not connected. Its line in /etc/fstab is '
+                f'replaced by one for the folder {APPS} on the system drive.'
+            ],
+        )
+        theirs = '/home/me /srv/nekoserver none bind 0 0'
+        with self.assertRaises(RuntimeError) as refused:
+            storage.bind_line_index([theirs], '/srv/nekoserver', entry, connected=lambda u: True)
+        self.assertEqual(
+            str(refused.exception),
+            f'/etc/fstab already has a line for /srv/nekoserver, which NekoServer did not write for the folder '
+            f'{APPS}:\n    {theirs}\nTake that line out of /etc/fstab, close what is open there '
+            '(sudo umount <folder>), and run  sudo bash install.sh  again.',
+        )
 
 
 class MirrorStartTests(unittest.TestCase):
@@ -78,6 +106,16 @@ class MirrorStartTests(unittest.TestCase):
         self.assertIn('DefaultDependencies=no\n', timer)
         self.assertIn('WantedBy=sysinit.target\n', timer)
         self.assertIn(['systemctl', 'reenable', server_os.MIRROR_START_TIMER], calls)
+
+    def test_the_name_lookup_is_repaired_before_each_start_of_tailscale(self):
+        calls, written, _ = self.install(None)
+        service = written[server_os.NAME_LOOKUP]
+        self.assertIn('Before=tailscaled.service\n', service)
+        self.assertIn('WantedBy=tailscaled.service\n', service)
+        self.assertIn('ExecStart=/rt/nekoserver-runtime name-lookup\n', service)
+        # Tailscale starts whatever becomes of it.
+        self.assertNotIn('RequiredBy=', service)
+        self.assertIn(['systemctl', 'reenable', server_os.NAME_LOOKUP], calls)
 
     def test_a_pc_without_mdadm_gets_none_and_loses_one_left_from_before(self):
         calls, written, removed = self.install(None, before={server_os.MIRROR_START, server_os.MIRROR_START_TIMER})

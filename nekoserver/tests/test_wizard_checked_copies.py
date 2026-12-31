@@ -3,6 +3,7 @@ saved copies count as checked, left out or given up on, where a listed file's co
 found again, what the restore's closing summary says, and the NOT-RESTORED.txt list it
 writes into the restore folder."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import gzip
 import hashlib
 import json
@@ -53,19 +54,6 @@ class SmallHelperTests(TempCase):
         self.assertEqual(wizard.run_time(10**12), 10**12)
         self.assertEqual(wizard.run_time(2 * 10**12), 2 * 10**12)
         self.assertEqual(wizard.run_time(5 * 10**12), 5 * 10**12)
-
-    def test_sizes_are_said_as_people_say_them(self):
-        mib, gib, tib = 1 << 20, 1 << 30, 1 << 40
-        self.assertEqual(wizard.size_words(3 * tib + tib // 2), '3.5 TB')
-        self.assertEqual(wizard.size_words(tib), '1.0 TB')
-        self.assertEqual(wizard.size_words(tib - 1), '1024.0 GB')
-        self.assertEqual(wizard.size_words(3 * gib), '3.0 GB')
-        self.assertEqual(wizard.size_words(gib), '1.0 GB')
-        self.assertEqual(wizard.size_words(gib - mib), '1023 MB')
-        self.assertEqual(wizard.size_words(5 * mib), '5 MB')
-        self.assertEqual(wizard.size_words(mib), '1 MB')
-        self.assertEqual(wizard.size_words(mib - 1), 'less than 1 MB')
-        self.assertEqual(wizard.size_words(0), 'less than 1 MB')
 
     def test_a_new_folder_is_on_the_drive_of_the_nearest_folder_that_exists(self):
         self.assertEqual(wizard.standing_folder(self.tmp / 'restore' / 'photos'), self.tmp)
@@ -227,16 +215,17 @@ class AcceptedAndPresentTests(TempCase):
         self.assertEqual(
             checked.kept_off_note(),
             (
-                "4 files (for example p/a.jpg, p/b.jpg, p/c.jpg) are not on this USB drive: its filesystem (exFAT) "
-                "can't store their names. They are safe on the HDD: restore them from the HDD's weekly copy."
+                "4 files (for example p/a.jpg, p/b.jpg and p/c.jpg) are not on this USB backup drive, because its "
+                "filesystem (exFAT) can't store their names. The photo copy on the media drive holds them: restore them "
+                "from there."
             ),
         )
         checked.kept_off = ['p/a.jpg']
         self.assertEqual(
             checked.kept_off_note(),
             (
-                "1 file (for example p/a.jpg) is not on this USB drive: its filesystem (exFAT) can't store their "
-                "names. They are safe on the HDD: restore them from the HDD's weekly copy."
+                "1 file (p/a.jpg) is not on this USB backup drive, because its filesystem (exFAT) can't store its name. "
+                "The photo copy on the media drive holds it: restore it from there."
             ),
         )
 
@@ -261,12 +250,12 @@ class SummaryTests(TempCase):
         self.assertEqual(
             checked.summary(destination),
             (
-                'Checksums matched for 0 files. Not restored (1 file): you accepted them as lost when fixing '
-                'damaged backup copies. NOT restored (2 files), because this backup has them damaged (1) or no '
-                'longer has them (1). Get them from the HDD, if it has them. '
-                f'{wizard.FIX_COPIES} fixes damaged or missing ones from a copy that still matches. The damaged '
-                f'copies are kept as they are in {destination}/damaged-as-is (they may still open in part; '
-                f'nothing checked them). Their names are in {destination}/NOT-RESTORED.txt.'
+                'Checksums matched for 0 files. Not restored (1 file): you accepted it as lost when fixing '
+                'damaged backup copies. NOT restored (2 files): 1 damaged on this backup, 1 no longer on it. Get '
+                f'them from the HDD, if it has them. {wizard.FIX_COPIES} replaces damaged or missing copies with a '
+                f'copy that still matches. NekoServer saved the damaged copies as they are in '
+                f'{destination}/damaged-as-is. Some may still partly open; none of them was checked. Their names '
+                f'are in {destination}/NOT-RESTORED.txt.'
             ),
         )
         self.assertEqual(
@@ -283,9 +272,9 @@ class SummaryTests(TempCase):
         self.assertEqual(
             checked.summary(destination),
             (
-                'Checksums matched for 1 file. NOT restored (1 file), because this backup has them damaged (0) or '
-                f'no longer has them (1). They are now listed for {wizard.FIX_COPIES}, which fixes them from a copy '
-                'that still matches.'
+                'Checksums matched for 1 file. NOT restored (1 file): 0 damaged on this backup, 1 no longer on it. '
+                f'They are now listed for {wizard.FIX_COPIES}, which replaces them with a copy that still '
+                'matches.'
             ),
         )
         self.assertFalse(destination.exists())
@@ -299,8 +288,9 @@ class SummaryTests(TempCase):
         self.assertEqual(
             checked.summary(),
             (
-                "Checksums matched for 0 files. This backup's checksum list could not be used (The checksum ledger "
-                f'{usb}/.neko-ledger.json is unreadable), so no file was checked. Left out (1 file): '
+                "Checksums matched for 0 files. This backup's checksum list could not be used, so no file was checked. "
+                f'NekoServer cannot read the list of checksums, {usb}/.neko-ledger.json, so it cannot tell which copy is '
+                f'good. Left out (1 file): '
                 f'{wizard.UNCERTAIN_WHY}'
             ),
         )
@@ -457,7 +447,7 @@ class NewestVersionTests(TempCase):
         self.assertEqual(
             said,
             [
-                '1 file had more than one version; you get its newest one:',
+                '1 file had more than one version. You get its newest one:',
                 '  p/b.jpg: version from Oct 20 (3 versions on the backup)',
             ],
         )
@@ -473,21 +463,21 @@ class FilesReviewTests(unittest.TestCase):
         self.assertEqual(
             self.files(['p/a.jpg', 'p/b.jpg'], 'the HDD').missing(),
             (
-                '2 files backed up and checked before are not on this backup any more (for example p/a.jpg, '
-                'p/b.jpg), and cannot come back from it. The HDD may still have them.'
+                '2 files that were backed up and checked before are not on this backup any more (for example '
+                'p/a.jpg and p/b.jpg), so they cannot come back from it. They may still be on the HDD.'
             ),
         )
         self.assertEqual(
             self.files(['p/a.jpg'], 'the HDD').missing(),
             (
-                '1 file backed up and checked before is not on this backup any more (for example p/a.jpg), and '
-                'cannot come back from it. The HDD may still have it.'
+                '1 file that was backed up and checked before is not on this backup any more (p/a.jpg), so it '
+                'cannot come back from it. It may still be on the HDD.'
             ),
         )
         self.assertEqual(
             self.files(['p/a.jpg'], None).missing(),
             (
-                '1 file backed up and checked before is not on this backup any more (for example p/a.jpg), and '
+                '1 file that was backed up and checked before is not on this backup any more (p/a.jpg), so it '
                 'cannot come back from it.'
             ),
         )
@@ -495,8 +485,20 @@ class FilesReviewTests(unittest.TestCase):
     def test_an_unapproved_restore_says_where_the_missing_files_are(self):
         self.assertEqual(
             self.files(['p/a.jpg'], 'the HDD').not_restored(),
-            f'Nothing was restored. For the missing files: use the HDD instead, or choose {wizard.FIX_COPIES}.',
+            f'Nothing was restored. For the missing files, use the HDD instead, or choose {wizard.FIX_COPIES}.',
         )
+
+
+class NoGoodCopyTests(unittest.TestCase):
+    def test_accepting_a_copy_as_lost_is_offered_by_the_reasons_kind_not_its_words(self):
+        """Only "no copy holds it" offers to accept the saved copy as lost, whatever its words."""
+        asking = (None, None, None)
+        with mock.patch.object(wizard, 'accept_lost', return_value=('accepted', {'k'})) as offered:
+            no_copy = wizard.NoGoodCopy('Keine Kopie stimmt mehr.')
+            self.assertEqual(wizard.undecided('k', no_copy, [], {}, True, asking), ('accepted', {'k'}))
+            said_alike = wizard.NO_GOOD_COPY
+            self.assertEqual(wizard.undecided('k', said_alike, [], {}, True, asking), (said_alike, set()))
+        offered.assert_called_once()
 
 
 if __name__ == '__main__':

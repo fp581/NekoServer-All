@@ -1,8 +1,9 @@
 """Retire only recognized NekoServer units, preserving custom administrator units."""
 
+from translatable import filled, listed, technical
 import subprocess
 
-from neko_common import RELEASE_IN_PATH, SYSTEMD_UNITS, safe_path
+from neko_common import OWN_UNIT_DESCRIPTION, RELEASE_IN_PATH, SYSTEMD_UNITS, not_ours, safe_path
 
 TIMER = '.timer'
 
@@ -16,11 +17,10 @@ def retire(paths, run):
         lines = path.read_text().splitlines()
         owner = path.name.rsplit('.', 1)[0]
         if not any(
-            line.startswith('Description=NekoServer ')
-            or line in ('Description=' + owner, 'Description=' + owner + ' timer')
+            line.startswith(OWN_UNIT_DESCRIPTION) or line in ('Description=' + owner, 'Description=' + owner + ' timer')
             for line in lines
         ):
-            raise RuntimeError('Unmanaged schedule preserved: ' + path.name)
+            raise RuntimeError(not_ours(path))
         existing.append(path)
     # Validate every file before stopping any service or timer.
     for path in sorted(existing, key=lambda p: p.suffix != TIMER):
@@ -39,10 +39,10 @@ def of_this_release(path):
     """A schedule switched off keeps its files (the dashboard shows it as switched off, and
     switching it back on needs no new setup), but they now name this release's folders.
 
-    Left naming the release that wrote them, an upgrade's last check ("every NekoServer
-    service runs the new release") failed on them and put the old release back: seen on a
-    real server upgraded from 1.1.0 to 1.2.3 with the music backup switched off. The old
-    release's folders are also removed later, so the files named a program that was gone.
+    Left naming the release that wrote them, they would fail an upgrade's last check
+    ("every NekoServer service runs the new release"), which then puts the old release
+    back; and the old release's folders are removed later, so they would name a program
+    that is gone.
     Nothing here runs it: the schedule stays switched off until setup writes it again."""
     from neko_common import VERSION
 
@@ -61,7 +61,7 @@ def remove(paths, run, log=print):
         path.unlink()
     if removed:
         run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=60)
-        log('Removed schedules: ' + ', '.join(p.name for p in removed))
+        log(filled('Schedules removed: {units}.', units=listed([technical(p.name) for p in removed])))
     return [p.name for p in removed]
 
 
@@ -81,5 +81,5 @@ def switched_off(config, section, name, log, run=None):
     units = [SYSTEMD_UNITS / (name + TIMER), SYSTEMD_UNITS / (name + '.service')]
     if any(safe_path(u).exists() for u in units):
         retire(units, run or subprocess.run)
-        log(name + ': switched off by choice; its schedule no longer runs')
+        log(filled('{name}: switched off, as you chose. Its schedule no longer runs.', name=technical(name)))
     return True

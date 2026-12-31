@@ -1,8 +1,8 @@
-"""The accounts page and the backups page before the one approval (0.50.0, after gate run A;
-the user: nothing is asked after "Install selected apps" but what needs the running
-server). The dashboard PIN and the shared folders' password are on the accounts page,
+"""The accounts page and the backups page come before the one approval: nothing is asked
+after "Install selected apps" but what needs the running server. The dashboard PIN and the shared folders' password are on the accounts page,
 made for you or typed, and the steps after the approval take them without asking."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -37,8 +37,7 @@ def settings(folder, **more):
 def setUpModule():
     """These tests are about the logins, the PIN and the shared folders' password. Whether
     the backup password is asked too depends on a key file of the machine they run on (a
-    set-up server has one, a build machine has none: they passed here and failed there);
-    it has its own tests (test_asked_before_approval)."""
+    set-up server has one, a build machine has none), so it has its own tests (test_asked_before_approval)."""
     patch = mock.patch.object(account_store, 'backup_wanted', return_value=False)
     patch.start()
     unittest.addModuleCleanup(patch.stop)
@@ -71,13 +70,23 @@ class AheadTests(unittest.TestCase):
         self.assertFalse(any(pin in line for line in self.said))  # never said
 
     def test_enter_alone_takes_the_recommended_passwords_made_for_you(self):
-        # Gate run B1: "Type 1 or 2." answered Enter alone, the one question that did.
+        # Enter alone takes the recommended answer here, as at every other question.
         typed = iter([''])
         account_store.ask_ahead(
             settings(self.folder), lambda q='': next(typed), mock.Mock(side_effect=AssertionError), self.said.append
         )
         self.assertEqual(account_store.AHEAD['mode'], 'generate')
         self.assertNotIn('Type 1 or 2.', self.said)
+
+    def test_the_music_listener_may_not_take_the_administrator_typed_just_before(self):
+        config = {**settings(self.folder), 'media': {'services': ['navidrome']}}
+        config['media_apps'] = {'photos': False, 'movies': False, 'music': True}
+        answers = iter(['2', 'mary', 'mary', 'listener'])
+        secrets_typed = iter(['p' * 12] * 6 + ['', '', 's' * 14, 's' * 14])
+        account_store.ask_ahead(config, lambda q='': next(answers), lambda q='': next(secrets_typed), self.said.append)
+        self.assertEqual(account_store.AHEAD['apps']['navidrome']['username'], 'mary')
+        self.assertEqual(account_store.AHEAD['apps']['navidrome_listener']['username'], 'listener')
+        self.assertIn('The music listener needs a different username from the Navidrome administrator.', self.said)
 
     def test_typed_ones_are_checked_and_a_pin_may_be_left_out(self):
         config = settings(self.folder)
@@ -88,19 +97,31 @@ class AheadTests(unittest.TestCase):
         self.assertEqual(account_store.AHEAD['others'], {'dashboard_pin': '', 'shared_folders': 's' * 14})
         with self.assertRaisesRegex(ValueError, '6 to 8 digits'):
             account_store.validate_other('dashboard_pin', '12ab')
-        with self.assertRaisesRegex(ValueError, '12-128'):
+        with self.assertRaisesRegex(ValueError, '12 to 128'):
             account_store.validate_other('shared_folders', 'short')
+
+    def test_a_pin_anyone_tries_first_is_refused_when_chosen(self):
+        for easy in ('123456', '98765432', '000000', '121212', '12341234', '1212121'):
+            self.assertTrue(account_store.easy_pin(easy), easy)
+        for fine in ('583920', '246813', '12345670', '135790'):
+            self.assertFalse(account_store.easy_pin(fine), fine)
+        typed = iter(['123456', '123456', '583920', '583920'])
+        got = account_store.asked_other('dashboard_pin', 'custom', lambda q='': next(typed), self.said.append)
+        self.assertEqual(got, '583920')
+        self.assertIn(account_store.EASY_PIN, self.said)
+        # One already saved still reads as a valid store entry.
+        account_store.validate_other('dashboard_pin', '123456')
 
     def test_three_wrong_tries_are_said_and_left_for_later(self):
         typed = iter(['1234', '1234'] * 3)
         got = account_store.asked_other('dashboard_pin', 'custom', lambda q='': next(typed), self.said.append)
         self.assertEqual(got, '')
-        self.assertIn('  Dashboard PIN: left without a PIN for now. Run setup again to choose one.', self.said)
+        self.assertIn('  Dashboard PIN: not set for now. Run setup again to choose one.', self.said)
 
     def test_a_login_the_app_has_already_is_told_its_own_limits(self):
-        with self.assertRaisesRegex(ValueError, 'Password must contain 1-128 characters'):
+        with self.assertRaisesRegex(ValueError, 'A password has 1 to 128 characters'):
             account_store.validate_login('jellyfin', 'mary', '', existing=True)
-        with self.assertRaisesRegex(ValueError, 'Password must contain 12-128 characters'):
+        with self.assertRaisesRegex(ValueError, 'A password has 12 to 128 characters'):
             account_store.validate_login('jellyfin', 'mary', 'short', existing=False)
 
     def test_a_samba_tool_that_hangs_still_lets_the_page_ask(self):
@@ -123,9 +144,8 @@ class AheadTests(unittest.TestCase):
         return config
 
     def test_no_shared_folders_password_is_asked_where_nothing_is_shared(self):
-        """Deep check 792: the page read a "samba" section the settings never have, so a
-        server with nothing to share (only Nextcloud chosen) was asked for a shared folders
-        password at every run, which the shared folders step then never used."""
+        """A server with nothing to share (only Nextcloud chosen) is not asked for a shared
+        folders password, which no step would use."""
         no_pdbedit = mock.patch('shutil.which', return_value=None)
         pin_set = mock.patch.object(account_store.Path, 'exists', return_value=True)
         with no_pdbedit, pin_set:
@@ -161,10 +181,36 @@ class AheadTests(unittest.TestCase):
             account_store.AHEAD.clear()
             self.assertEqual(account_store.other(config, 'dashboard_pin'), '12345678')
 
+    def test_a_login_the_apps_drive_already_has_is_said_to_stay_in_use(self):
+        """Linux installed again, the apps drive kept: the accounts page made new logins before
+        that drive was open. The saved ones stay, and setup says so."""
+        config = settings(self.folder)
+        entry = {'state': 'verified', 'allow_create': False, 'source': 'generate'}
+        saved = {**entry, 'username': 'neko_old@server.invalid', 'password': 'o' * 32}
+        new = {**entry, 'username': 'neko_new@server.invalid', 'password': 'n' * 32}
+        never = mock.Mock(side_effect=AssertionError('asked'))
+        with mock.patch.object(account_store, 'check_parent'), mock.patch.object(account_store, 'private'):
+            account_store.save(config, {'format': 1, 'mode': 'generate', 'apps': {'immich': saved}})
+            account_store.AHEAD.update(mode='generate', apps={'immich': new}, others={})
+            account_store.collect(config, ['immich'], never, never, self.said.append)
+            self.assertEqual(account_store.load(config)['apps']['immich']['username'], saved['username'])
+            self.assertEqual(len(self.said), 1)
+            self.assertIn('already has a saved login for Immich administrator', self.said[0])
+            # The step run again after it saved this run's own logins: nothing was replaced.
+            account_store.AHEAD['apps'] = {'immich': dict(saved)}
+            account_store.collect(config, ['immich'], never, never, self.said.append)
+        self.assertEqual(len(self.said), 1)
+
+    def test_the_accounts_page_does_not_say_a_login_is_created(self):
+        account_store.ask_ahead(
+            settings(self.folder), prompt=lambda q='': '1', password_prompt=mock.Mock(), output=self.said.append
+        )
+        made = next(line for line in self.said if 'with a strong password' in line)
+        self.assertTrue(made.startswith('  New login: username '))
+
     def test_a_pin_asked_again_and_left_empty_is_no_longer_shown(self):
-        """Deep check 409: the PIN file removed to choose a new PIN (DASHBOARD.md), and
-        the new one left empty: the dashboard has no PIN, and "Show login" still showed
-        the old one."""
+        """With the PIN file removed to choose a new PIN (DASHBOARD.md) and the new one left
+        empty, the dashboard has no PIN, and "Show login" no longer shows the old one."""
         config = settings(self.folder)
         never = mock.Mock(side_effect=AssertionError('asked'))
         with mock.patch.object(account_store, 'check_parent'), mock.patch.object(account_store, 'private'):
@@ -189,10 +235,9 @@ class AheadTests(unittest.TestCase):
 
 
 class SharesOfAnotherAccountTests(unittest.TestCase):
-    """Deep check 400: the shared folders belong to another account than the person who
-    runs setup (a second administrator, or "samba_user" in the settings). Samba was asked
-    about the person at the keyboard, found no password, and every run made a new one:
-    "Show login" then showed a password Samba never got, in place of the real one."""
+    """The shared folders can belong to another account than the person who runs setup
+    (a second administrator, or "samba_user" in the settings). Samba is asked about that
+    account, so no run makes a new password and "Show login" shows the one Samba has."""
 
     def setUp(self):
         self.addCleanup(account_store.AHEAD.clear)

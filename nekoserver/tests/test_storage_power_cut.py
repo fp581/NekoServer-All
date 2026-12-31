@@ -1,13 +1,14 @@
-"""T1-14 (1.0.1 drill 5): a power cut drops the writes Linux still keeps in memory.
+"""A power cut drops the writes Linux still keeps in memory.
 
-A "Move back" of music cut just after its commit point came back "finished at the start"
-with the music folder empty: the copy and its rename on the new drive were never on the
-disk, only the settings (fsynced) were. Here a ledger stands in for the drives: every copy,
-rename and delete on a drive leaves it with writes not on the disk until the job syncs it;
-a commit point or a result reached with such writes is what the power cut would have lost.
-And a resume of a committed move whose new place lost its files undoes it from the old
-place instead of finishing it over an empty folder."""
+A storage job must sync a drive before it reaches a commit point or a result, or a cut can leave
+the settings (fsynced) saying a move happened while the copy and its rename on the new drive
+never reached the disk. Here a ledger stands in for the drives: every copy, rename and delete on
+a drive leaves it with writes not on the disk until the job syncs it; a commit point or a result
+reached with such writes is what the power cut would lose. And a resume of a committed move
+whose new place lost its files undoes it from the old place instead of finishing it over an
+empty folder."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import shutil
@@ -21,6 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
+
+REAL_LOOK = storage_jobs.look
 
 
 class Ledger:
@@ -109,6 +112,7 @@ class DurabilityTests(Jobs):
         self.config['locations'] = {'music': 'd3'}
         self.files(self.root / 'drives/d3/library/music', **{'song.flac': 'now'})
         self.files(self.root / f'media/nekoserver-old-music-{"f" * 16}/library/music', **{'song.flac': 'before'})
+        self.prove_old_copy('media', 'music', 'f' * 16)
         ledger = self.ledger()
         self.assertEqual(self.run_job('back', kind='music', copy='f' * 16), 0)
         self.assertEqual((self.root / 'media/library/music/song.flac').read_text(), 'now')
@@ -121,7 +125,10 @@ class DurabilityTests(Jobs):
         copy = 'nekoserver-old-photos-' + ID
         found = storage_jobs.old_copies(self.config, measure=lambda _paths: 0)
         words = next(c['delete_words'] for c in found if c['path'].endswith(copy))
-        request = dict(self.request('delete_old', kind='photos', copy=ID, confirm=words), id='1' * 16)
+        request = dict(
+            self.request('delete_old', kind='photos', copy=self.copy_id('photos'), confirm=words, saved_ok=True),
+            id='1' * 16,
+        )
         storage_jobs.run_request(request, self.config, self.settings, self.root / 'state', self.root / 'run', out=print)
         self.assertEqual(last_result(self.root)['state'], 'done')
         self.assertFalse((self.root / f'ssd/{copy}').exists())
@@ -180,8 +187,8 @@ class LostSwitchTests(Jobs):
         return after_resume
 
     def test_a_move_back_whose_copy_the_power_cut_lost_stays_where_it_was(self):
-        # T1-14 (6): music d3 -> media ("Move back"); the copy into the old copy and its
-        # rename into place never reached the media drive.
+        # Music d3 -> media ("Move back"); the copy into the old copy and its rename into place
+        # never reached the media drive.
         self.config['locations'] = {'music': 'd3'}
         self.files(self.root / 'drives/d3/library/music', **{'a.flac': 'one', 'b.flac': 'two'})
         old = self.root / f'media/nekoserver-new-music-{ID}/library/music'
@@ -198,10 +205,31 @@ class LostSwitchTests(Jobs):
         )
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('did not survive', result['message'])
-        self.assertIn('It stays on Extra drive d3', result['message'])
+        self.assertIn('lost files', result['message'])
+        self.assertIn('Everything in Music stays on Extra drive d3', result['message'])
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.setups[-1]['locations'], {'music': 'd3'})
+
+    def test_an_old_copy_given_back_with_what_the_apps_wrote_since_says_so(self):
+        # Music d3 -> media ("Move back"); the switch's rename reached the media drive, part of
+        # the copy did not, and Navidrome had already written a file there.
+        self.config['locations'] = {'music': 'd3'}
+        self.files(self.root / 'drives/d3/library/music', **{'a.flac': 'one', 'b.flac': 'two'})
+        self.files(self.root / 'media/library/music', **{'a.flac': 'one', 'new.flac': 'written since'})
+        self.cut('music', 'd3', 'media', copied=[3, 0], action='back', copy='f' * 16)
+        self.resume_and_finish()
+        old = self.root / f'media/nekoserver-old-music-{"f" * 16}'
+        self.assertEqual((old / 'library/music/new.flac').read_text(), 'written since')
+        self.assertEqual(storage_jobs.newer_copies(self.root / 'state'), {str(old)})
+        with mock.patch.object(storage_jobs, 'look', REAL_LOOK):
+            shown = storage_jobs.look(
+                self.config,
+                world={'lsblk': [], 'by_id': {}, 'holders': {}, 'mounted': set(), 'swaps': set()},
+                measure=lambda _: 0,
+                arrays=[],
+                state=self.root / 'state',
+            )
+        self.assertEqual([c['newer_words'] for c in shown['old_copies']], [storage_jobs.NEWER_WORDS['undone']])
 
     def test_a_move_whose_new_folder_has_fewer_files_than_were_copied_is_undone(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'a.jpg': '1', 'b.jpg': '2', 'c.jpg': '3'})

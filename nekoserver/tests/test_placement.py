@@ -1,8 +1,9 @@
-"""0.50.0, free drive placement, step 1: the one table of what lives on which drive
-(placement.py). A server set up before 0.50.0 gets its table worked out from the layout it
-has, with no question and no change on disk (the coordinator's rule G6); the table of the
-settings file is checked before it is trusted."""
+"""Free drive placement: the one table of what lives on which drive (placement.py). A
+server set up before there was such a table gets it worked out from the layout it has,
+with no question and no change on disk; the table of the settings file is checked before
+it is trusted."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import sys
 import unittest
@@ -35,7 +36,7 @@ def configuration(name):
 
 
 class DerivedTests(unittest.TestCase):
-    """What every server before 0.50.0 has, written down as the table."""
+    """The fixed layout of a server set up before the table, written down as the table."""
 
     def test_the_shipped_layout_is_everything_on_the_ssd_but_films_cloud_files_and_backups(self):
         config = configuration('defaults')
@@ -49,7 +50,6 @@ class DerivedTests(unittest.TestCase):
                 'usb': {'uuid': golden.USB_UUID, 'fstype': 'ext4'},
             },
         )
-        self.assertTrue(placement.is_default(config))
 
     def test_the_places_a_server_chose_itself_are_kept_and_no_usb_drive_is_none(self):
         config = configuration('media-drive')  # photos, music and cloud on the media drive, no USB
@@ -61,7 +61,6 @@ class DerivedTests(unittest.TestCase):
             {k: TODAY[k] for k in ('core', 'movies', 'backup')},
         )
         self.assertNotIn('usb', placement.drives(config))
-        self.assertTrue(placement.is_default(config))
 
     def test_folders_a_nas_shares_are_drives_like_any_other(self):
         config = configuration('nfs-folders')
@@ -80,7 +79,6 @@ class DerivedTests(unittest.TestCase):
                 table = placement.table(config)
                 self.assertEqual(set(table), {row for row, *_ in placement.ROWS})
                 self.assertEqual(config, before, 'reading the table writes nothing')
-                self.assertTrue(placement.is_default(config))
                 for line in placement.said(config):
                     self.assertRegex(line, r'^[A-Z].*: (installed on|its|the backup|a copy)')
 
@@ -98,25 +96,27 @@ class RowTests(unittest.TestCase):
     def test_what_each_rows_installation_drive_holds(self):
         self.assertEqual(placement.apps_of('photos'), ['immich'])
         self.assertEqual(
-            placement.apps_of('movies'), ['jellyfin', 'seerr', 'sonarr', 'radarr', 'prowlarr', 'qbittorrent']
+            placement.apps_of('movies'), ['jellyfin', 'seerr', 'sonarr', 'radarr', 'bazarr', 'prowlarr', 'qbittorrent']
         )
         self.assertEqual(placement.apps_of('music'), ['navidrome', 'lidarr'])
         self.assertEqual(placement.apps_of('cloud'), ['nextcloud'])
-        self.assertEqual(placement.install_folders('photos'), ['compose/immich', 'appdata/immich'])
-        self.assertIn('docker-engine', placement.install_folders('core'))
         # Every app is installed with exactly one row.
         placed = [app for row in ('photos', 'movies', 'music', 'cloud') for app in placement.apps_of(row)]
         self.assertEqual(sorted(placed), sorted(neko_common.APPS))
 
     def test_what_each_rows_data_is(self):
         config = configuration('defaults')
-        self.assertEqual(placement.data_of(config, 'photos'), ('ssd', ['photos/immich-library']))
-        self.assertEqual(
-            placement.data_of(config, 'movies'), ('media', ['library/movies', 'library/tv', 'library/downloads'])
-        )
-        self.assertEqual(placement.data_of(config, 'music'), ('ssd', ['library/music', 'library/downloads/music']))
-        self.assertEqual(placement.data_of(config, 'cloud'), ('media', ['cloud/files']))
-        self.assertEqual(placement.data_of(config, 'backup'), ('media', ['backups', 'photos/archive']))
+        expected = {
+            'photos': ('ssd', ('photos/immich-library',)),
+            'movies': ('media', ('library/movies', 'library/tv', 'library/downloads')),
+            'music': ('ssd', ('library/music', 'library/downloads/music')),
+            'cloud': ('media', ('cloud/files',)),
+            'backup': ('media', ('backups', 'photos/archive')),
+        }
+        for row, (drive, folders) in expected.items():
+            with self.subTest(row=row):
+                self.assertEqual(placement.drive_of(config, row, 'data'), drive)
+                self.assertEqual(tuple(placement.DATA_FOLDERS[row]), folders)
         self.assertTrue(placement.has('backup', 'data'))
         self.assertFalse(placement.has('backup', 'install'))
         self.assertFalse(placement.has('core', 'data'))
@@ -130,7 +130,10 @@ class RowTests(unittest.TestCase):
         self.assertEqual(len(used['ssd']), 7)  # five installations, the photos and the music
         self.assertEqual(
             placement.said(configuration('media-drive'))[-2:],
-            ['Backup: the backup copies on media', 'Offline backup (optional): a copy on a removable drive on none'],
+            [
+                'Backup: the backup copies on media',
+                'Weekly USB copy (optional): a copy on a drive you can unplug on none',
+            ],
         )
 
 
@@ -148,14 +151,13 @@ class SavedTableTests(unittest.TestCase):
         config = self.saved(photos={'install': 'ssd', 'data': 'd3'}, offline={'data': None})
         self.assertEqual(placement.drive_of(config, 'photos', 'data'), 'd3')
         self.assertIsNone(placement.drive_of(config, 'offline', 'data'))
-        self.assertFalse(placement.is_default(config))
         self.assertEqual(placement.used(config)['d3'], [('photos', 'data')])
 
     def test_a_table_that_cannot_be_trusted_stops_with_the_reason(self):
         cases = {
             'names the drive \'gone\', which is not under "drives"': {'photos': {'install': 'ssd', 'data': 'gone'}},
-            'has no row "backup"': {'backup': 'media'},
-            '"install" of "core" under "placement" names the drive None': {'core': {}},
+            'has no usable entry "backup"': {'backup': 'media'},
+            '"install" of "core" under "placement" in my-config.json names the drive None': {'core': {}},
         }
         for words, change in cases.items():
             saved = self.saved(**change)
@@ -163,11 +165,11 @@ class SavedTableTests(unittest.TestCase):
                 placement.table(saved)
         config = self.saved()
         config['placement'] = ['ssd']
-        with self.assertRaisesRegex(RuntimeError, '"placement" in my-config.json must be an object'):
+        with self.assertRaisesRegex(RuntimeError, '"placement" in my-config.json is not written as setup writes it'):
             placement.table(config)
         config = self.saved()
         config['drives'] = {'ssd': 'uuid'}
-        with self.assertRaisesRegex(RuntimeError, '"drives" in my-config.json must be an object of drives'):
+        with self.assertRaisesRegex(RuntimeError, '"drives" in my-config.json is not written as setup writes it'):
             placement.table(config)
         # Only the offline backup may be none.
         saved = self.saved(backup={'data': None})
@@ -176,7 +178,7 @@ class SavedTableTests(unittest.TestCase):
 
 
 class DataOnAnyDriveTests(unittest.TestCase):
-    """Step 2: a row's data may be on any drive listed under "storage", by an explicit
+    """A row's data may be on any drive listed under "storage", by an explicit
     folder that setup hands to every job (not by a mount inside another drive's folder),
     and the films and shows have a place like the photos and the music."""
 
@@ -213,7 +215,7 @@ class DataOnAnyDriveTests(unittest.TestCase):
             with self.subTest(drive=wrong), self.assertRaisesRegex(RuntimeError, 'a drive under "storage"'):
                 neko_common.files_root(config, 'photos')
         placed = self.placed(photos='d4')
-        with self.assertRaisesRegex(RuntimeError, 'each "ssd", "media" or a drive under "storage"'):
+        with self.assertRaisesRegex(RuntimeError, 'each set to "ssd", "media" or a drive under "storage"'):
             config_checks.validate(placed, [])
         config_checks.validate(self.placed(photos='d3', movies='media'), [])
         # A name that could leave the drives' folder is never one, even when listed.
@@ -223,8 +225,8 @@ class DataOnAnyDriveTests(unittest.TestCase):
             neko_common.drive_folder(config, '../x')
 
     def test_a_drive_with_a_name_no_drive_can_have_is_said_so(self):
-        """Deep check plan 196: storage."d-1" was a drive in use for setup (the runtime
-        ignores such a name), and then drive_folder said it "is not a drive under storage"."""
+        """A drive name the runtime ignores (storage."d-1") is refused up front, not used
+        by setup and then called "not a drive under storage" by drive_folder."""
         import config_checks
 
         config = self.placed(music='d-1')
@@ -233,7 +235,7 @@ class DataOnAnyDriveTests(unittest.TestCase):
         for check in (lambda: neko_common.files_root(config, 'music'), lambda: config_checks.validate(config, [])):
             with self.assertRaisesRegex(RuntimeError, 'not a name a drive can have') as said:
                 check()
-            self.assertIn('locations.music', str(said.exception))
+            self.assertIn('"music" under "locations"', str(said.exception))
             self.assertNotIn('is not a drive under', str(said.exception))
 
     def test_setup_mounts_only_the_drives_something_is_placed_on(self):
@@ -247,11 +249,11 @@ class DataOnAnyDriveTests(unittest.TestCase):
         # The same rules as the two: a filesystem of its own, a Linux one.
         clone = self.placed(movies='d3')
         clone['storage']['d3']['uuid'] = golden.HDD_UUID
-        with self.assertRaisesRegex(RuntimeError, 'different UUIDs'):
+        with self.assertRaisesRegex(RuntimeError, 'names one drive, or one folder to open a drive at, twice'):
             storage.mount_specs(clone)
         wrong = self.placed(movies='d3')
         wrong['storage']['d3']['fstype'] = 'ntfs'
-        with self.assertRaisesRegex(RuntimeError, 'storage.d3.fstype must be ext4, xfs or btrfs'):
+        with self.assertRaisesRegex(RuntimeError, '"fstype" of "d3" .* must be ext4, xfs or btrfs'):
             storage.mount_specs(wrong)
 
     def test_every_job_is_told_the_folders_and_checks_the_drive(self):

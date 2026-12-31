@@ -11,8 +11,8 @@ body:
     id: version
     attributes:
       label: NekoServer version
-      description: Shown at the bottom of the dashboard.
-      placeholder: 1.2.9
+      description: On the dashboard's Updates page, on the NekoServer upgrade tab.
+      placeholder: 2.0.0
     validations:
       required: true
   - type: input
@@ -32,8 +32,8 @@ body:
   - type: textarea
     id: attention
     attributes:
-      label: Needs attention and logs
-      description: What the dashboard's Needs attention page says (a screenshot helps), and the step's log if setup failed (setup prints where it is).
+      label: Alerts and logs
+      description: What the dashboard's Alerts page says (a screenshot helps), and the step's log if setup failed (setup prints where it is).
   - type: dropdown
     id: area
     attributes:

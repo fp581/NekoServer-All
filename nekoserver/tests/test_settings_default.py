@@ -2,6 +2,7 @@
 config.json in the copy kept on the SSD. The template config.json (no drives in it) is
 refused with a sentence that names --config, instead of a puzzling failure later."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import contextlib
 import io
@@ -64,8 +65,8 @@ class DefaultSettingsTests(unittest.TestCase):
             self.assertNotIn("with_name('config.json')", line, name)
 
     def test_acceptance_says_what_is_wrong_with_the_settings(self):
-        """Seen on a fresh Ubuntu 24.04: a broken, a missing and an unknown profile all came
-        out as "Configuration or selected dependency profile is invalid"."""
+        """A broken, a missing and an unknown profile each get their own message, not one
+        "Configuration or selected dependency profile is invalid" for all."""
         import acceptance
 
         with tempfile.TemporaryDirectory() as tmp:

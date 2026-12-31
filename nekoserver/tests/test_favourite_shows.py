@@ -1,6 +1,7 @@
 """Favourite shows keep coming (favourite_shows.py): a show favourited in Jellyfin that
 Sonarr does not follow is given to Sonarr, watching only episodes still to air."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -175,7 +176,7 @@ class FavouriteShowsTests(unittest.TestCase):
     def test_episodes_are_asked_for_only_once_sonarr_has_finished_adding_the_show(self):
         """Sonarr lists a new show's episodes, scans its folder, and only then sets which
         it watches from the add options ("future": aired ones off). Watched before that,
-        they would be switched off again (seen with the real Sonarr 4.0.20, lab/real_apps.py)."""
+        they would be switched off again (the real Sonarr does this, lab/real_apps.py)."""
         self.apps.favourites['u1'] = [show('Severance', SEVERANCE)]
         self.apps.lookup[SEVERANCE] = 'Severance'
         self.run_job()
@@ -326,6 +327,34 @@ class FavouriteShowsTests(unittest.TestCase):
         kept = json.loads((self.data / favourite_shows.REPORT).read_text())
         self.assertEqual(kept['failed'], 'jellyfin: unavailable or incompatible API response')
 
+    def test_a_run_while_a_job_has_the_apps_stopped_is_skipped_not_failed(self):
+        """A backup or the monthly check holds the jobs' lock and has Jellyfin stopped:
+        skipped quietly, as the streaming sync does, and the last account stays."""
+        import fcntl
+
+        def down(app):
+            raise RuntimeError(f'{app}: unavailable or incompatible API response')
+
+        lock = self.data / 'installer' / 'recovery.lock'
+        lock.parent.mkdir()
+        printed = []
+        with (
+            open(lock, 'a') as held,
+            mock.patch.object(favourite_shows, 'read_settings', return_value=self.config),
+            mock.patch.object(favourite_shows, 'Client', down),
+            mock.patch('builtins.print', printed.append),
+        ):
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(favourite_shows.main(['run', '--config', 'x.json']), 0)
+        self.assertEqual(
+            printed,
+            [
+                'Favourite shows: skipped while a NekoServer job is at work (jellyfin: unavailable or incompatible '
+                'API response); the next hour looks again'
+            ],
+        )
+        self.assertFalse((self.data / favourite_shows.REPORT).exists())
+
 
 if __name__ == '__main__':
     unittest.main()
@@ -363,8 +392,8 @@ class ScheduleTests(unittest.TestCase):
             self.onboarding.follow_favourite_shows(self.ctx, run=lambda cmd, **_: self.ran.append(' '.join(cmd)))
 
     def test_every_setup_run_and_upgrade_writes_this_releases_job_even_when_connecting_fails(self):
-        """An upgrade's setup whose connection check did not pass left the job running the
-        previous release's copy of itself."""
+        """Every setup run writes this release's job, even when the connection check does not
+        pass, so an upgrade never leaves the previous release's copy running."""
         ctx = self.ctx
         ctx.apply = True
         real = self.onboarding.follow_favourite_shows

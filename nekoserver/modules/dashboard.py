@@ -1,14 +1,19 @@
 """Local visual health dashboard with a privileged collector and unprivileged web server."""
 
 import native_runtime
+from translatable import filled, technical
 from acceptance_summary import scope_digest
 import getpass, grp, json, os, platform, re, shutil, socket, subprocess, sys, time
 from pathlib import Path
 import host
+import selinux_policy
 import setup_progress
 from neko_common import (
+    NEEDS_ROOT,
+    OWN_FILE_MARK,
     cards_enabled,
     cards_settings,
+    nest_enabled,
     nextcloud_enabled,
     SHARED,
     immich_wanted,
@@ -17,16 +22,19 @@ from neko_common import (
     FINDING,
     MEDIA_GROUPS,
     media_services,
+    music_backed_up,
+    photo_schedule,
     verify_storage,
     APP_PORTS,
     DASHBOARD_DEFAULT_PORT,
     MANAGED_UNIT,
+    SERVICE_SANDBOX,
     SYSTEMD_UNITS,
     VERSION,
     atomic_json,
+    ensure_directory,
     atomic_write,
     check_units,
-    ensure_directory,
     chosen_timezone,
     host_timezone,
     mount_path,
@@ -35,7 +43,7 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Install the localhost visual dashboard, read-only collector and local alerts'
+DESCRIPTION = 'Install the dashboard: your apps, backups, drives and alerts on one page'
 # The cat's moods (runtime/src/shared.json, which the runtime serves from too): Home's own
 # cat has a big animation for each of its moods; each page's cat a small one and a still.
 CAT_HOME = tuple(SHARED['cats']['home'])
@@ -64,10 +72,16 @@ ASSETS = (
 # Opens the dashboard in its own window from the desktop's app menu.
 LAUNCHER = Path('/usr/local/bin/nekoserver-dashboard')
 DESKTOP_ENTRY = Path('/usr/share/applications/nekoserver-dashboard.desktop')
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 MANAGED = 'X-NekoServer-Managed=true'
 SERVICE = 'nekoserver-dashboard.service'
+# On the apps drive: one folder per release, with that release's setup and the settings it ran with.
+RELEASES = 'installer/releases'
+# A service that runs once for a press on the dashboard and ends when its work ends, never by a time limit.
+ONE_RUN_NO_LIMIT = '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
 # Its port, opened by systemd at the start of the computer and handed to it, so no other
-# program can take the port first (serve.rs listener; the audit of 0.46.2).
+# program can take the port first (serve.rs listener).
 SOCKET = 'nekoserver-dashboard.socket'
 EXEC_START = 'ExecStart='
 SERVICE_UNIT = SYSTEMD_UNITS / SERVICE
@@ -78,6 +92,8 @@ CONTROL = 'nekoserver-control.service'
 # longer than that whenever it stops or restarts the service.
 CONTROL_STOP_SECONDS = 600
 CONTROL_WAIT = CONTROL_STOP_SECONDS + 60
+# Longer than it waits for the drives at the start (startup.rs LONGEST_WAIT, 75 s).
+CONTROL_START_SECONDS = 120
 CONTROL_GROUP = 'nekoserver-control'
 CONTROL_CONFIG = Path('/etc/nekoserver-control')  # wizard.PIN_FILE is its pin.json
 OPENRGB = 'nekoserver-openrgb.service'
@@ -109,15 +125,23 @@ def options(cfg):
         or port == cfg.get('media', {}).get('torrent_port')
     ):
         raise RuntimeError(
-            f'Dashboard port {port} is taken or not allowed: choose a free port from 1024 to 65535 that no app uses (Nextcloud uses 8088, Jellyfin 8096, Immich 2283)'
+            f'"port" under "dashboard" in my-config.json is {port}, which an app uses or which is not allowed. Choose a port from '
+            '1024 to 65535 that no app uses (Nextcloud uses 8088, Jellyfin 8096, Immich 2283). Setup stops until it is fixed.'
         )
     if type(interval) is not int or not 30 <= interval <= 300 or type(smart) is not int or not 300 <= smart <= 86400:
-        raise RuntimeError('Dashboard collection/SMART intervals are out of range')
+        raise RuntimeError(
+            'Under "dashboard" in my-config.json, "interval_seconds" must be from 30 to 300 and "smart_interval_seconds" from '
+            '300 to 86400. Setup stops until they are fixed.'
+        )
     if 'install_smartmontools' in values and type(values['install_smartmontools']) is not bool:
-        raise RuntimeError('SMART package switch must be a boolean')
+        raise RuntimeError(
+            '"install_smartmontools" under "dashboard" in my-config.json must be true or false. Setup stops until it is fixed.'
+        )
     for key in ('fan_control', 'rgb'):
         if key in values and type(values[key]) is not bool:
-            raise RuntimeError(f'dashboard.{key} must be true or false')
+            raise RuntimeError(
+                f'"{key}" under "dashboard" in my-config.json must be true or false. Setup stops until it is fixed.'
+            )
     return port, interval, smart
 
 
@@ -126,7 +150,7 @@ SPARE_PORTS = range(8788, 8800)
 
 def port_free(port):
     """No program listens on the port. Connections closed a moment ago (TIME_WAIT: the
-    page's, when the dashboard was stopped just before) do not make it look taken (T1-10)."""
+    page's, when the dashboard was stopped just before) do not make it look taken."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -160,8 +184,8 @@ def unit_active(unit):
 
 def running_port():
     """The port the dashboard already holds itself: its socket's while the socket is on
-    (systemd keeps the port then even while the service is down, so a repair took it for
-    another program's, the review of 0.46.3), otherwise its running service's."""
+    (systemd keeps the port then even while the service is down, and a repair must not
+    take it for another program's), otherwise its running service's."""
     if unit_active(SOCKET):
         try:
             held = socket_port((SYSTEMD_UNITS / SOCKET).read_text())
@@ -184,10 +208,13 @@ def choose_port(ctx, port, running=None):
     spare = next((p for p in SPARE_PORTS if p not in taken and (p == running or port_free(p))), None)
     if spare is None:
         raise RuntimeError(
-            f'Port {port} is used by another program on this PC, and none of the spare ports {SPARE_PORTS.start}-{SPARE_PORTS.stop - 1} is free either; set "port" under "dashboard" in my-config.json to a free port'
+            f'Another program on this server uses port {port}, and the spare ports {SPARE_PORTS.start} to {SPARE_PORTS.stop - 1} are '
+            'in use too, so the dashboard has no address and this part of setup stops here. Set "port" under "dashboard" in my-config.json '
+            'to a free port, then run setup again.'
         )
     ctx.log(
-        f'Dashboard: port {port} is used by another program on this PC, so the dashboard uses port {spare} instead (kept in the settings, so its address stays the same)'
+        f'Dashboard: another program on this server uses port {port}, so the dashboard uses port {spare}. Setup saved that, so '
+        'the address stays the same from now on.'
     )
     ctx.config.setdefault('dashboard', {})['port'] = spare
     if hasattr(ctx, 'persist_config'):
@@ -263,7 +290,19 @@ INSTALL_MULTI_USER = '[Install]\nWantedBy=multi-user.target\n'
 CONFIG_FLAG = ' --config '
 
 
-def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=None, cards=False, streaming=False):
+def control_units(
+    code,
+    lighting,
+    fans=True,
+    data=None,
+    proxyd=None,
+    settings=None,
+    cards=False,
+    nest=False,
+    vpn=False,
+    streaming=False,
+    lights_missing=None,
+):
     """The root control service (fans, lights, and restarting or closing apps from the
     dashboard) and, with lighting, OpenRGB's server and the link to it. The control
     service runs whenever the dashboard is installed: with fan control switched off it
@@ -276,21 +315,33 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
     only root may open (mode 0600): systemd holds that socket and, on the first
     connection, starts its socket proxy inside OpenRGB's private network
     (JoinsNamespaceOf=, as systemd-socket-proxyd's manual shows), which passes the bytes
-    on to 127.0.0.1:6742 there. The control service no longer shares a namespace with
+    on to 127.0.0.1:6742 there. The control service does not share a namespace with
     OpenRGB, so it shares no /tmp with it either; OpenRGB shares /tmp with the proxy
-    only, which never uses it."""
+    only, which never uses it.
+    `lights_missing`: the program lighting needs that this Linux does not offer, which the
+    page then says."""
     binary = str(code / "nekoserver-runtime")
-    after = 'After=systemd-modules-load.service docker.service' + (
+    # Never after Docker, nor after a drive's mount: Docker waits for its drives, and every
+    # program that asks for Docker starts that wait again, so with the media drive missing
+    # this service would not start at all, just when the Drives page is needed. Docker may
+    # come up later: each request asks it anew.
+    after = 'After=systemd-modules-load.service' + (
         ' ' + OPENRGB + ' ' + PROXY_SOCKET + '\nWants=' + OPENRGB + ' ' + PROXY_SOCKET if lighting else ''
     )
     found = {
         CONTROL: '[Unit]\nDescription=NekoServer fan, light and app control\n'
         + after
         + '\nStartLimitIntervalSec=0\n[Service]\nType=simple\n'
+        # The drives' folders this service may write in are opened as it starts, so an
+        # ordinary start waits for the drives, for a limited time (startup.rs await_drives).
+        # One that comes later has it started again (drive_return.rs refresh_commands).
+        + (f'ExecStartPre={binary} control --await-drives{CONFIG_FLAG}{COLLECTOR_SETTINGS}\n' if data else '')
+        + f'TimeoutStartSec={CONTROL_START_SECONDS}\n'
         # Lighting off: the service never reads, asks or changes any lighting. Fan control
         # off: it never takes a fan over. The settings say which apps may be restarted.
-        f'ExecStart={binary} control'
+        + f'ExecStart={binary} control'
         + ('' if lighting else ' --no-lights')
+        + (f' --lights-missing {lights_missing}' if lights_missing else '')
         + ('' if fans else ' --no-fans')
         + CONFIG_FLAG
         + str(COLLECTOR_SETTINGS)
@@ -306,25 +357,67 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
         'Environment=DOCKER_CONFIG=/run/nekoserver-control/docker\n'
         # The shared lock that backups and monthly updates hold (an app restart waits for none),
         # and the version you choose with "Install at the next update night" (approved.json):
-        # the only folders on the SSD it may write to.
-        'NoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nReadWritePaths='
+        # the only folders on the SSD it may write to. The Family Nest page checks the
+        # folders typed in (often under /home) and a restore's target, so it sees /home.
+        'NoNewPrivileges=yes\nProtectHome='
+        + ('read-only' if nest else 'yes')
+        + '\nProtectSystem=strict\nReadWritePaths='
         + str(CONTROL_CONFIG)
-        + (' -' + str(Path(data) / 'installer') + ' -' + str(Path(data) / UPDATES_FOLDER) if data else '')
-        + (cards_paths(data) if cards and data else '')
-        + (streaming_paths(data) if streaming and data else '')
+        + data_write_paths(data, cards, nest, vpn, streaming)
         + '\nPrivateTmp=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
+        # Not ProtectKernelTunables: the fans are set by writing to /sys.
+        + SERVICE_SANDBOX
         # CAP_KILL: closing an app someone opened on the desktop (their own user's process).
         # The computer's own loopback only: the apps answer there; nothing else is reached.
-        'CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_KILL\nRestrictAddressFamilies=AF_UNIX AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n'
+        + 'CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_KILL\nRestrictAddressFamilies=AF_UNIX AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n'
         + INSTALL_MULTI_USER
     }
     if lighting:
         found.update(lighting_units(proxyd or socket_proxyd() or PROXYD_PLACES[0]))
     if data:
+        found[ADD_UNIT] = add_unit(data, settings)
         found[MEDIA_FOLDERS] = media_folders_unit(data, settings)
         found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
     return found
+
+
+def data_write_paths(data, cards, nest, vpn, streaming):
+    """The control service's writable folders on the app SSD, after its own settings
+    folder: none without `data`, else the installer's and the updates' folders and those
+    of each page switched on."""
+    if not data:
+        return ''
+    return (
+        ' -'
+        + str(Path(data) / 'installer')
+        + ' -'
+        + str(Path(data) / UPDATES_FOLDER)
+        + (cards_paths(data) if cards else '')
+        + (nest_paths(data, cards) if nest else '')
+        + (vpn_paths(data) if vpn else '')
+        + (streaming_paths(data) if streaming else '')
+    )
+
+
+# The dashboard's Add apps page (add_apps.py): an app or an extra added by this one-off
+# service, which the control service starts with the item as its instance (control.rs).
+ADD_UNIT = SHARED['add_apps']['unit'] + '.service'
+
+
+def add_unit(data, settings=None):
+    """The service that adds an app or an extra (%i: the item, add_apps.parse reads it):
+    this release's add_apps.py, kept on the SSD with the settings, given the file setup was
+    run from too, which it switches the item on in and runs setup with. Never cut off by a
+    time limit: it ends when setup ends."""
+    bundle = Path(data) / RELEASES / ('v' + VERSION)
+    also = settings_word(bundle, settings)
+    return (
+        '[Unit]\nDescription=NekoServer add %i (from the dashboard)\n'
+        + f'RequiresMountsFor={data}\nAfter=docker.service\n'
+        + ONE_RUN_NO_LIMIT
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/add_apps.py run %i --config {bundle}/config.json{also}\n'
+    )
 
 
 # The dashboard's Media folders page (media_locations.py): its changes are made as root by
@@ -332,9 +425,37 @@ def control_units(code, lighting, fans=True, data=None, proxyd=None, settings=No
 MEDIA_FOLDERS = SHARED['media_folders']['unit']
 
 
+def setup_file(data, settings, units=SYSTEMD_UNITS):
+    """The settings file setup was run from, which the dashboard's services save into too.
+    A setup run from NekoServer's own folders on the SSD (an upgrade's download, which goes
+    once the upgrade has passed, or a kept release) keeps the file the installed add service
+    names instead, so the person's own file stays the one kept up to date. Before 2.0 there
+    is no add service: the Media folders service, which 1.x also gave the file, names it
+    then. A file under installer/ is never the person's own (a 1.x upgrade's download)."""
+    if not data or not isinstance(settings, (str, Path)) or Path(data) / 'installer' not in Path(settings).parents:
+        return settings
+    for unit in (ADD_UNIT, MEDIA_FOLDERS):
+        try:
+            found = re.search(r' --also "([^"]*)"', (Path(units) / unit).read_text())
+        except OSError:
+            continue
+        if found and Path(data) / 'installer' not in Path(found.group(1)).parents:
+            return found.group(1).replace('%%', '%')
+    return None
+
+
 def unit_word(value):
     """A path as one word of a unit's ExecStart (quoted; systemd's % doubled)."""
     return '"' + str(value).replace('%', '%%') + '"'
+
+
+def settings_word(bundle, settings, flag=' --also '):
+    """`flag` and the settings file setup was run from, as one word of a unit's ExecStart;
+    '' when it is the release's own config.json, or when its name can't be one word of a
+    unit (a quote, a backslash or a control character in it)."""
+    settings = settings if isinstance(settings, (str, Path)) else None
+    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
+    return flag + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
 
 
 def media_folders_command(data, settings=None):
@@ -343,12 +464,8 @@ def media_folders_command(data, settings=None):
     the same choice. `settings`: the settings file setup was run from, saved too, so the
     next setup run has the same folders (left out when its name can't be one word of a
     unit: a quote, a backslash or a control character in it)."""
-    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
-    also = ''
-    settings = settings if isinstance(settings, (str, Path)) else None
-    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
-    if plain and Path(settings) != bundle / 'config.json':
-        also = ' --also ' + unit_word(settings)
+    bundle = Path(data) / RELEASES / ('v' + VERSION)
+    also = settings_word(bundle, settings)
     return f'/usr/bin/python3 -Es {bundle}/media_locations.py', f'--config {bundle}/config.json', also
 
 
@@ -362,7 +479,7 @@ def media_folders_unit(data, settings=None):
         '[Unit]\nDescription=NekoServer change your media folders (from the dashboard)\n'
         + f'RequiresMountsFor={data}\nAfter=docker.service\n'
         # A copy into the library takes as long as the files are big: never cut off.
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+        + ONE_RUN_NO_LIMIT
         + f'ExecStart={program} run {config} --request {request}{also}\n'
     )
 
@@ -372,7 +489,7 @@ MEDIA_OVERFLOW_TIMER = SHARED['media_folders']['overflow_timer']
 
 
 def media_overflow_units(data, settings=None):
-    """Extra room (1.1.0): every ten minutes, a kind whose drive for new downloads is full
+    """Extra room: every ten minutes, a kind whose drive for new downloads is full
     is switched to the folder made as its extra room on another drive
     (media_locations.overflow; nothing is done while no drive is full)."""
     program, config, also = media_folders_command(data, settings)
@@ -387,32 +504,36 @@ def media_overflow_units(data, settings=None):
     }
 
 
-# The dashboard's Drives page (1.0.1, storage_jobs.py): its jobs run as root in this
+# The dashboard's Drives page (storage_jobs.py): its jobs run as root in this
 # one-off service, which the control service starts; a job a power cut stopped is undone
 # or finished by the second as the computer starts, before Docker.
+
+
+RESUME_BEFORE_SHARES = ('smb.service', 'smbd.service', 'nmb.service', 'nmbd.service')
 
 
 def storage_units(data, settings=None):
     """The Drives page's two units: this release's storage_jobs.py, given the settings kept
     with it and the file setup was run from (both written when a job changes them)."""
-    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
+    bundle = Path(data) / RELEASES / ('v' + VERSION)
     facts = SHARED['storage_jobs']
     request = Path(facts['folder']) / facts['request']
-    settings = settings if isinstance(settings, (str, Path)) else None
-    plain = settings and not any(c in str(settings) for c in '"\\') and str(settings).isprintable()
-    configs = f'--config {bundle}/config.json' + (
-        CONFIG_FLAG + unit_word(settings) if plain and Path(settings) != bundle / 'config.json' else ''
-    )
+    configs = f'--config {bundle}/config.json' + settings_word(bundle, settings, CONFIG_FLAG)
     run = f'ExecStart=/usr/bin/python3 -Es {bundle}/storage_jobs.py'
     return {
+        # Not after Docker, which may be waiting for a missing drive: a scan must run then
+        # too. A job that needs Docker waits for it itself (storage_jobs.docker_settled).
         facts['unit']: '[Unit]\nDescription=NekoServer change your drives (from the dashboard)\n'
-        + f'RequiresMountsFor={data}\nAfter=docker.service\n'
+        + f'RequiresMountsFor={data}\n'
         # A copy onto another drive takes as long as the files are big: never cut off.
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+        + ONE_RUN_NO_LIMIT
         + f'{run} run {configs} --request {request}\n',
         facts['resume']: '[Unit]\nDescription=NekoServer finish or undo a drives change a power cut stopped\n'
         + f'RequiresMountsFor={data}\nAfter=local-fs.target nekoserver-mirror-start.service\n'
-        + 'Before=docker.service\nConditionPathExists='
+        # Before every writer NekoServer starts: the apps (Docker) and the shared folders
+        # (Samba, named smb on Arch and Fedora, smbd on Debian and Ubuntu). A save over a share
+        # at the new place before an undo there has run is then never possible.
+        + f'Before=docker.service {" ".join(RESUME_BEFORE_SHARES)}\nConditionPathExists='
         + str(Path(facts['state']) / facts['journal'])
         + '\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
         + f'{run} resume {configs}\n'
@@ -421,12 +542,38 @@ def storage_units(data, settings=None):
 
 
 def cards_paths(data):
-    """With backup cards on (0.52.0), the Backup cards page enrols a card through this
+    """With backup cards on, the Backup cards page enrols a card through this
     service: the set's folder on the SSD, and the folders a card is mounted under (a
     desktop mounts one under /run/media or /media, a person under /mnt), each only if
     it is there. Without the switch the unit stays as it was."""
     folder = Path(data) / SHARED['cards']['folder']
     return ' -' + str(folder) + ' -/media -/run/media -/mnt'
+
+
+def nest_paths(data, cards):
+    """With Family Nest on, the Family Nest page writes its requests and settings
+    in the nest folder on the SSD, and saves the Recovery Kit onto a USB key (mounted
+    where backup cards are, which list those folders already when they are on)."""
+    folder = Path(data) / SHARED['nest']['folder']
+    return ' -' + str(folder) + ('' if cards else ' -/media -/run/media -/mnt')
+
+
+def vpn_paths(data):
+    """With the download apps on, the Apps page keeps the download VPN's file through this
+    service: its own private folder on the SSD, and nothing else of the secrets folder."""
+    return ' -' + str(vpn_folder(data))
+
+
+def vpn_folder(data):
+    """The private folder the download VPN's file is kept in (download_vpn.rs)."""
+    return Path(data) / SHARED['download_vpn']['folder']
+
+
+def downloads_on(cfg):
+    """The download apps are set up with qBittorrent, so the download VPN can be switched on."""
+    import download_vpn
+
+    return download_vpn.can_use(cfg)
 
 
 def streaming_paths(data):
@@ -460,7 +607,14 @@ def lighting_units(proxyd):
             + '\nStartLimitIntervalSec=0\n[Service]\nType=simple\n'
             f'ExecStart={OPENRGB_BINARY} --server --server-port 6742\n'
             'Environment=QT_QPA_PLATFORM=offscreen HOME=/var/lib/nekoserver-openrgb XDG_CONFIG_HOME=/var/lib/nekoserver-openrgb\nStateDirectory=nekoserver-openrgb\n'
-            'Restart=on-failure\nRestartSec=10\nNoNewPrivileges=yes\nProtectHome=yes\n' + private + INSTALL_MULTI_USER
+            'Restart=on-failure\nRestartSec=10\nNoNewPrivileges=yes\nProtectHome=yes\n'
+            # It reads and writes only its own folder, and of the devices only the ones the
+            # lights are on: the SMBus (i2c), USB light controllers (hidraw, usb_device).
+            'ProtectSystem=strict\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
+            'CapabilityBoundingSet=CAP_SYS_RAWIO CAP_DAC_OVERRIDE\nDevicePolicy=closed\n'
+            'DeviceAllow=char-i2c rw\nDeviceAllow=char-hidraw rw\nDeviceAllow=char-usb_device rw\n'
+            + private
+            + INSTALL_MULTI_USER
         ),
         PROXY_SOCKET: (
             '[Unit]\nDescription=NekoServer lighting link (the socket only the control service may use)\n[Socket]\n'
@@ -509,7 +663,14 @@ def units(data, code, config, port, interval, public=None, control=False):
         # AF_NETLINK: `ip` lists this PC's addresses, so a home-network address the router
         # took away is said on the page (collect.rs home_network) instead of "unknown".
         # Without CAP_NET_ADMIN that socket can only read: no link or address is changed.
-        + '\nRestrictAddressFamilies=AF_UNIX AF_NETLINK\nCapabilityBoundingSet=~CAP_NET_ADMIN\n',
+        # AF_INET, to the computer's own loopback only: the VPN card's outside address is
+        # read from gluetun's control server on 127.0.0.1 (download_vpn.rs outside_address).
+        + '\nRestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n'
+        + SERVICE_SANDBOX
+        # Only what its readings need: the drives' SMART health (smartctl: raw commands to
+        # a disk, and NVMe's admin commands), Btrfs's error counts (an admin call), and
+        # the alerts' delivery record, which their own user keeps private.
+        + 'CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN CAP_DAC_READ_SEARCH\n',
         'nekoserver-dashboard-collect.timer': f'[Unit]\nDescription=NekoServer periodic dashboard collection\n[Timer]\nOnBootSec=15s\nOnUnitInactiveSec={interval}s\nUnit=nekoserver-dashboard-collect.service\n[Install]\nWantedBy=timers.target\n',
         SOCKET: '[Unit]\nDescription=NekoServer local dashboard port\n[Socket]\n'
         f'ListenStream=127.0.0.1:{port}\nAccept=no\nNoDelay=yes\n[Install]\nWantedBy=sockets.target\n',
@@ -522,7 +683,7 @@ def units(data, code, config, port, interval, public=None, control=False):
         + serve
         + ' --assets '
         + str(code / 'dashboard')
-        # Each person's theme (1.1.0, the Themes page; preferences.rs): the one folder this
+        # Each person's theme (the Themes page; preferences.rs): the one folder this
         # service may write in, systemd's own for it (under DynamicUser it is in
         # /var/lib/private, and the name in /var/lib is a link to it). Before --port: the
         # line ends with the port and the phone's address, which setup reads back.
@@ -558,12 +719,12 @@ def install_openrgb(log):
     if not OPENRGB_BINARY.exists():
         family = host.current()
         if not family.available('openrgb'):
-            log('Lighting: OpenRGB is not available for this system, so RGB control is skipped')
+            log('Lighting: this Linux does not offer OpenRGB, so the dashboard cannot control RGB lighting.')
             return False
         family.install(['openrgb'])
     if write_managed(
         I2C_MODULES,
-        '# Managed by NekoServer: lets OpenRGB reach memory and motherboard lighting.\ni2c-dev\n',
+        OWN_FILE_MARK + ': lets OpenRGB reach memory and motherboard lighting.\ni2c-dev\n',
         0o644,
         log,
     ):
@@ -573,8 +734,13 @@ def install_openrgb(log):
 
 # Said when the PIN was left empty on the accounts page before the approval.
 NO_PIN_AHEAD = (
-    'Dashboard: no PIN, as chosen on the accounts page, so fans and lights change on the server only and apps '
-    "can't be changed from it. To choose one later, run setup again"
+    'Dashboard: no PIN, as you chose. Fans and lights can be changed only on the server itself, and apps cannot be changed '
+    'from the dashboard. To choose a PIN later, run setup again.'
+)
+NO_PIN_NOW = (
+    'Dashboard: no PIN chosen. Fans and lights can be changed only on the server itself, and nothing about the apps can be '
+    'changed from the dashboard: no restarts, updates, Ask Neko, media folders or backup cards. To choose a PIN, run  sudo '
+    'bash install.sh  in a terminal on the server.'
 )
 
 
@@ -582,7 +748,8 @@ def choose_pin(binary, log, ask=getpass.getpass):
     """Phones and tablets need a PIN to change fans and lights (the server itself
     doesn't), and app changes (restart or close, updates, Ask Neko, media folders, backup
     cards) need it everywhere (control.rs). Asked once; skipped
-    without a keyboard. Only a slow salted hash is kept."""
+    without a keyboard. The control service keeps only a slow salted hash (a PIN from the
+    accounts page is also in the account store)."""
     if (CONTROL_CONFIG / 'pin.json').exists():
         return False
     import account_store
@@ -598,14 +765,14 @@ def choose_pin(binary, log, ask=getpass.getpass):
         log(NO_PIN_AHEAD)
         return False
     if not sys.stdin.isatty():
-        log(
-            'Dashboard: no PIN chosen, so fans and lights change on the server only and apps can\'t be changed from it: no restarts, updates, Ask Neko, media folders or backup cards (run setup in a terminal to choose one)'
-        )
+        log(NO_PIN_NOW)
         return False
     print(
-        '\nChoose a PIN (6 to 8 digits) for the dashboard: it lets you change fans and lights from your phone or tablet,\n'
-        'and change apps: restart or close them, updates, Ask Neko, media folders, drives and backup cards (on every device, the server too).\n'
-        'Press Enter to skip: fans and lights then change on the server itself only, and none of those app changes can be made from the dashboard.'
+        '\nChoose a PIN for the dashboard: 6 to 8 digits, not an easy one like 123456.\n'
+        'With it you can change fans and lights from your phone or tablet, and change apps on any device: restart or close them, '
+        'install their updates, use Ask Neko, delete old backups, and change media folders, drives and backup cards.\n'
+        'Press Enter to go on without a PIN. Fans and lights can then be changed only on the server itself, and none of those '
+        'app changes can be made on the dashboard.'
     )
     # In the setup window the PIN and its second entry are one page (hidden, checked to
     # match before they are sent); the terminal is asked twice.
@@ -615,22 +782,27 @@ def choose_pin(binary, log, ask=getpass.getpass):
 
 def asked_pin(binary, log, ask):
     """The PIN asked for and saved (choose_pin): True once one is saved."""
+    import account_store
+
     for _ in range(3):
         pin = setup_progress.page_field('password', ask, 'PIN: ').strip()
         if not pin:
-            log('Dashboard: no PIN chosen; fans and lights change on the server only, and app controls stay off')
+            log(NO_PIN_NOW)
             return False
         # The digits 0-9 only, as the control service accepts them (without re.ASCII,
         # \d and str.isdigit also take other scripts' digits, which it would refuse).
         if not re.fullmatch(r'\d{6,8}', pin, re.ASCII):
             print('A PIN is 6 to 8 digits (0-9).')
             continue
-        if setup_progress.page_field('again', ask, 'Same PIN again: ').strip() != pin:
-            print('The two PINs differ.')
+        if account_store.easy_pin(pin):
+            print(account_store.EASY_PIN + '.')
+            continue
+        if setup_progress.page_field('again', ask, 'Confirm PIN: ').strip() != pin:
+            print("The two PINs don't match. Try again.")
             continue
         if save_pin(binary, log, pin, said=print):
             return True
-    log('Dashboard: no PIN chosen; fans and lights change on the server only, and app controls stay off')
+    log(NO_PIN_NOW)
     return False
 
 
@@ -647,9 +819,9 @@ def save_pin(binary, log, pin, said=None):
     )
     if saved.returncode:
         why = saved.stderr.strip() or 'no reason given'
-        (said or log)('That PIN was not accepted (' + why + ').' + (' Try another.' if said else ''))
+        (said or log)(filled('That PIN was not accepted, so no PIN is saved. {why}', why=why))
         return False
-    log('Dashboard: PIN saved')
+    log('Dashboard: your PIN is saved.')
     return True
 
 
@@ -659,17 +831,22 @@ def runtime_binary():
 
 
 def launcher(port):
-    """A command that opens the dashboard in its own window, without browser tabs or
-    bars: an installed Chromium-family browser in app mode, otherwise the default
-    browser."""
+    """A command that opens the dashboard: in Firefox when it is installed, because setup
+    signs Firefox in to the apps (browser_signin), so an app opened from the dashboard is
+    signed in; otherwise in its own window, without tabs or bars, in a Chromium-family
+    browser's app mode; otherwise in the default browser."""
+    import browser_signin
+
     url = f'http://127.0.0.1:{port}/'
     return (
-        '#!/bin/sh\n# Managed by NekoServer: opens the dashboard in its own window.\n'
+        f'#!/bin/sh\n{OWN_FILE_MARK}: opens the dashboard.\n'
         f'url={url}\n'
+        f'for browser in {" ".join(browser_signin.FIREFOXES)}; do\n'
+        '  if command -v "$browser" >/dev/null 2>&1; then exec "$browser" --new-window "$url"; fi\n'
+        'done\n'
         'for browser in chromium google-chrome-stable google-chrome brave microsoft-edge-stable vivaldi-stable; do\n'
         '  if command -v "$browser" >/dev/null 2>&1; then exec "$browser" --app="$url" --class=NekoServer; fi\n'
         'done\n'
-        'if command -v firefox >/dev/null 2>&1; then exec firefox --new-window "$url"; fi\n'
         'exec xdg-open "$url"\n'
     )
 
@@ -681,15 +858,20 @@ def desktop_entry(code):
     )
 
 
+# The ownership mark's words found anywhere in a file NekoServer wrote (a launcher's or a module
+# file's comment line, after other lines): a format, as OWN_FILE_MARK.
+OWN_MARK_WORDS = OWN_FILE_MARK.removeprefix('# ')
+
+
 def write_managed(path, text, mode, log):
     """Write a file NekoServer owns; one someone else made at that place is kept."""
     path = safe_path(path)
     if (
         path.exists()
-        and 'Managed by NekoServer' not in path.read_text(errors='replace')
+        and OWN_MARK_WORDS not in path.read_text(errors='replace')
         and MANAGED not in path.read_text(errors='replace')
     ):
-        log(f'Dashboard: kept your own {path}')
+        log(f'Dashboard: {path} is your own file, so setup leaves it as it is.')
         return False
     if not path.exists() or path.read_text() != text:
         atomic_write(path, text, mode)
@@ -700,8 +882,8 @@ COLLECTOR_SETTINGS = Path('/etc/nekoserver-dashboard/config.json')
 
 
 def placed_on_other_drives(cfg):
-    """What the collector is told of a drive beyond the two that something is placed on
-    (0.50.0): which kinds of files and which apps are on it, so the drive has a card of
+    """What the collector is told of a drive beyond the two that something is placed on:
+    which kinds of files and which apps are on it, so the drive has a card of
     its own. Nothing on a server with no such drive, which keeps the file it had."""
     from neko_common import drives_in_use
 
@@ -715,13 +897,38 @@ def placed_on_other_drives(cfg):
     }
 
 
-def collector_settings(cfg, smart, interval=60):
+# What the dashboard's collector and control service read of the settings' "maintenance",
+# with setup's defaults (modules/maintenance.py): the weekly update night's day, which
+# "Install at the next update night" names (control.rs update_night); which system updates
+# the nights install by themselves, said on the Updates page's System tab (system_update.rs
+# wanted); how many days an update waits before the night installs it, which the Updates
+# page counts its "installs from" dates with, and whether the night upgrades NekoServer by
+# itself (updates.rs settle_days, auto_upgrade). A key left out here is read as its
+# default, whatever the owner chose.
+COLLECTOR_MAINTENANCE = {
+    'update_day': 'Wed',
+    'security_updates': True,
+    'system_updates_monthly': True,
+    'settle_days': 7,
+    'nekoserver_auto_upgrade': True,
+}
+
+
+def own_archive_folder(cfg):
+    """{'archive_dir': the photo archive's folder} when the settings name one of their own: the
+    page looks there for the photo copies (runtime backup_here.rs). Else nothing."""
+    folder = cfg.get('photos', {}).get('archive_dir', native_runtime.ARCHIVE_DIR)
+    return {} if folder == native_runtime.ARCHIVE_DIR else {'archive_dir': folder}
+
+
+def collector_settings(cfg, smart, interval=60, not_here=None):
     """What the dashboard collector reads, including the fingerprint of the settings an
-    acceptance report must match."""
+    acceptance report must match. `not_here`: the parts of setup's first page this PC
+    can't have, with why (add_apps.not_here_reasons), for the Add apps page."""
     clean = {k: cfg[k] for k in ('data_mount', 'media_mount', 'external_backup_mount', 'storage')}
     clean.update(placed_on_other_drives(cfg))
     # Where each kind of files is, with two drives too: the Drives page shows it from here
-    # (storage.rs data_kinds; T1-1). A server with no places of its own keeps the file it had.
+    # (storage.rs data_kinds). A server with no places of its own keeps the file it had.
     places = {k: v for k, v in (cfg.get('locations') or {}).items() if isinstance(v, str)}
     if places:
         clean['locations'] = places
@@ -745,18 +952,24 @@ def collector_settings(cfg, smart, interval=60):
     clean['photos'] = {
         'deploy_immich': immich_wanted(cfg),
         'archive_interval_minutes': cfg.get('photos', {}).get('archive_interval_minutes', 60),
-        'backup_schedule': cfg.get('photos', {}).get('backup_schedule', 'legacy'),
+        'backup_schedule': photo_schedule(cfg),
         # The USB drive now: checksum results made on another one are not shown as its own.
         'external_backup_uuid': cfg.get('photos', {}).get('external_backup_uuid', ''),
     }
     if cfg.get('photos', {}).get('external_backup_wanted') is False:
         clean['photos']['external_backup_wanted'] = False  # the weekly copy left out by choice
-    clean['music'] = {'backup_enabled': cfg.get('music', {}).get('backup_enabled', True)}
+    clean['photos'].update(own_archive_folder(cfg))
+    # Whether the nightly music backup runs, by the rule its schedule is made by: the page would
+    # call it off from the switch alone while music on a drive of its own, or a folder of the
+    # person's, is copied each night.
+    clean['music'] = {'backup_enabled': music_backed_up(cfg)}
     clean['monitoring'] = {
         'enabled': cfg.get('monitoring', {}).get('enabled', True),
         'interval_minutes': cfg.get('monitoring', {}).get('interval_minutes', 60),
     }
     clean['dashboard'] = {'smart_interval_seconds': smart, 'interval_seconds': interval}
+    maintenance = cfg.get('maintenance') if isinstance(cfg.get('maintenance'), dict) else {}
+    clean['maintenance'] = {key: maintenance.get(key, default) for key, default in COLLECTOR_MAINTENANCE.items()}
     clean['heartbeat'] = {'interval_seconds': cfg.get('heartbeat', {}).get('interval_seconds', 300)}
     clean['runtime'] = {'backend': cfg.get('runtime', {}).get('backend')}
     clean['gateway'] = {k: cfg.get('gateway', {}).get(k) for k in ('services', 'lan_ip', 'lan_cidr')}
@@ -764,6 +977,8 @@ def collector_settings(cfg, smart, interval=60):
     cards = cards_settings(cfg)
     if cards:
         clean['cards'] = cards  # backup cards switched on: the Backups page shows the set
+    if nest_enabled(cfg):
+        clean['nest'] = {'enabled': True}  # Family Nest switched on: the page is shown
     # The TV step's choice (guided_setup.wanted saves it as tv.wanted): with its report on the
     # SSD, it decides whether the page offers Steam Big Picture.
     clean['tv'] = {'wanted': cfg.get('tv', {}).get('wanted')}
@@ -771,8 +986,12 @@ def collector_settings(cfg, smart, interval=60):
     assistant = cfg.get('assistant', {})
     clean['assistant'] = {'wanted': assistant.get('wanted') is True if isinstance(assistant, dict) else False}
     clean['acceptance_scope'] = scope_digest(cfg)
+    # The Add apps page: setup's first page in its own words, and what each part needs.
+    import add_apps
+
+    clean['add_apps'] = add_apps.catalogue(cfg, not_here)
     # The zone the schedules were written in, and whether it is this PC's own ("auto"): the
-    # page says so when this PC's zone was changed since (deep check 216).
+    # page says so when this PC's zone was changed since.
     clean['timezone'] = {'zone': host_timezone(cfg), 'follows_this_pc': chosen_timezone(cfg) is None}
     # The profiles an acceptance run may name (config.json), for the collector to check.
     clean['acceptance_profiles'] = sorted(
@@ -806,7 +1025,7 @@ def refresh_public_host(cfg, log, unit_path=None):
     atomic_write(unit_path, wanted, 0o644)
     systemctl('daemon-reload', timeout=30)
     systemctl('restart', SERVICE)
-    log('Dashboard: now also answers its Tailscale address')
+    log('Dashboard: its Tailscale address works now too.')
     return True
 
 
@@ -820,7 +1039,9 @@ def refresh(cfg, log, target=None):
         return False
     refresh_public_host(cfg, log)
     _port, interval, smart = options(cfg)
-    wanted = collector_settings(cfg, smart, interval)
+    import add_apps
+
+    wanted = collector_settings(cfg, smart, interval, add_apps.not_here_reasons(cfg))
     try:
         current = json.loads(target.read_text())
     except (OSError, ValueError):
@@ -828,7 +1049,7 @@ def refresh(cfg, log, target=None):
     if current == wanted:
         return False
     atomic_json(target, wanted)
-    log('Dashboard: settings refreshed with the final setup choices')
+    log('Dashboard: brought up to date with your choices.')
     return True
 
 
@@ -854,6 +1075,12 @@ def record_payload(project):
     return (Path(project) / 'runtime/build.json').read_bytes()
 
 
+CLOSED_TO_DASHBOARD = (
+    'The account the dashboard runs as cannot open {path}, so the dashboard cannot start and this part of setup stops here. Open it with  '
+    'sudo chmod o+rx {path} , then run setup again.'
+)
+
+
 def check_payloads(payloads):
     for path, payload in payloads.items():
         safe_path(path)
@@ -861,23 +1088,19 @@ def check_payloads(payloads):
             continue
         if path.read_bytes() != payload and not replaceable(path, payloads):
             raise RuntimeError(
-                f'The installed dashboard file {path} differs from the one in this release (same version). '
-                'If this release is the newer download, move that release folder away '
-                f'(sudo mv {path.parent} {path.parent}.old) and run setup again; files you changed yourself are kept'
+                f'The installed dashboard has another copy of {path} than this release has, though both are the same version. '
+                'Setup does not overwrite it, so this part of setup stops here. If you do not need that copy, move its folder away with  '
+                f'sudo mv {path.parent} {path.parent}.old , then run setup again.'
             )
         if path.name == native_runtime.NAME and path.stat().st_mode & 0o005 != 0o005:
-            raise RuntimeError(
-                'Dashboard native executable must be readable/executable by its unprivileged account; review its permissions'
-            )
+            raise RuntimeError(filled(CLOSED_TO_DASHBOARD, path=technical(str(path))))
 
 
 def check_folders(folders):
     for folder in folders:
         safe_path(folder)
         if folder.exists() and (not folder.is_dir() or folder.stat().st_mode & 0o005 != 0o005):
-            raise RuntimeError(
-                'Existing dashboard asset directory permissions block its unprivileged account; review locally'
-            )
+            raise RuntimeError(filled(CLOSED_TO_DASHBOARD, path=technical(str(folder))))
 
 
 def check_existing(payloads, definitions, folders):
@@ -893,25 +1116,60 @@ def install_smart(cfg):
         return
     family = host.current()
     if not family.available('smartmontools'):
-        raise RuntimeError('smartmontools unavailable; update the system normally and retry')
+        raise RuntimeError(
+            'Your Linux does not offer smartmontools now, which NekoServer needs to watch the health of your drives. Update the '
+            'system as usual, then run setup again.'
+        )
     family.install(['smartmontools'])
 
 
+def lights_need(log):
+    """The program RGB lighting needs that this Linux does not offer, by its name, or None
+    when all it needs is there (OpenRGB is installed for it)."""
+    if not socket_proxyd():
+        log(
+            'Lighting: this Linux lacks systemd-socket-proxyd, which NekoServer needs to keep other programs away from OpenRGB, '
+            'so the dashboard cannot control RGB lighting.'
+        )
+        return 'systemd-socket-proxyd'
+    return None if install_openrgb(log) else 'openrgb'
+
+
 def prepare_control(
-    code, definitions, lighting, log, fans=True, data=None, settings=None, cards=False, streaming=False
+    code,
+    definitions,
+    lighting,
+    log,
+    fans=True,
+    data=None,
+    settings=None,
+    cards=False,
+    nest=False,
+    vpn=False,
+    streaming=False,
 ):
     """The control group and OpenRGB; lighting is left out when OpenRGB, or systemd's
     socket proxy that leads to it, can't be had. Returns whether lighting is on."""
     control_group()
-    if lighting and not socket_proxyd():
-        log(
-            'Lighting: this system has no systemd-socket-proxyd (part of systemd), which keeps OpenRGB out of reach of other programs, so RGB control is skipped'
-        )
-    elif not lighting or install_openrgb(log):
+    missing = lights_need(log) if lighting else None
+    if not missing:
         return lighting
     for unit in LIGHTING_UNITS:
         definitions.pop(unit, None)
-    definitions.update(control_units(code, False, fans, data, settings=settings, cards=cards, streaming=streaming))
+    definitions.update(
+        control_units(
+            code,
+            False,
+            fans,
+            data,
+            settings=settings,
+            cards=cards,
+            nest=nest,
+            vpn=vpn,
+            streaming=streaming,
+            lights_missing=missing,
+        )
+    )
     return False
 
 
@@ -923,6 +1181,7 @@ def write_files(folders, payloads, definitions):
     for path, payload in payloads.items():
         if not path.exists() or (path.read_bytes() != payload and replaceable(path, payloads)):
             atomic_write(path, payload, 0o755 if path.name == native_runtime.NAME else 0o644)
+    selinux_policy.relabel([path for path in payloads if path.name == native_runtime.NAME])
     write_units(definitions)
 
 
@@ -946,19 +1205,26 @@ def stop_control(units):
     )
     if result.returncode:
         raise RuntimeError(
-            'Fan and light control could not be switched off ('
-            + (result.stderr or '').strip()[:200]
-            + '). Check: systemctl status '
-            + ' '.join(units)
+            filled(
+                'Setup could not switch off fan and light control, so this part of setup stops here. To see why, run  {command} , '
+                'then run setup again. systemctl said: {said}',
+                command=technical('systemctl status ' + ' '.join(units)),
+                said=technical((result.stderr or '').strip()[:200]),
+            )
         )
     for unit in units:
         if subprocess.run(['systemctl', 'is-active', '--quiet', unit], timeout=30, check=False).returncode == 0:
-            raise RuntimeError(f'{unit} is still running after being switched off. Check: systemctl status {unit}')
+            raise RuntimeError(
+                f'{unit} is still running after setup switched it off, so this part of setup stops here. To see why, run  '
+                f'systemctl status {unit} , then run setup again.'
+            )
     # Fan records are only left over when the fan service itself stopped: while it runs
     # (lighting switched off on its own) they belong to the fans it still controls.
     if CONTROL in units and any(p.exists() for p in CONTROL_JOURNALS):
         raise RuntimeError(
-            'Fan control stopped, but some fans did not go back to the motherboard. Check the fans, then run: sudo systemctl start nekoserver-control.service (it keeps trying), or restart the computer'
+            'Fan control stopped, but the motherboard did not take back control of some fans. Check that the fans turn, '
+            'then run  sudo systemctl start nekoserver-control.service , which keeps trying to hand them back, or restart '
+            'the server.'
         )
 
 
@@ -1012,17 +1278,50 @@ def check_openrgb_private(log):
     subprocess.run(['systemctl', 'stop', PROXY_SOCKET, PROXY, OPENRGB], capture_output=True, timeout=60, check=False)
     log(
         'Lighting: OpenRGB did not get a private network of its own, so it was stopped and lighting is off for now. '
-        'Restart the computer and run setup again; if this stays, set "rgb": false under "dashboard" in my-config.json'
+        'Restart this server and run setup again; if this stays, set "rgb": false under "dashboard" in my-config.json'
     )
     return False
+
+
+def make_control_folders(data, cards=False, nest=False):
+    """The folders on the SSD the control service writes to, made before it starts: the
+    version chosen with "Install at the next update night", the backup cards' set and the
+    Family Nest page's requests and settings. systemd leaves out of ReadWritePaths a folder
+    that is not there when the service starts, and the service can't write there until it
+    starts again, so each is made first (the daily update check, the Backup cards page and
+    the Family Nest step would make them only later)."""
+    names = ['backups', UPDATES_FOLDER] + [
+        SHARED[part]['folder'] for part, on in (('cards', cards), ('nest', nest)) if on
+    ]
+    for name in names:
+        safe_path(Path(data) / name).mkdir(mode=0o700, exist_ok=True)
+
+
+def restart_control(log):
+    """The control service started again, when it runs, so that what changed after it
+    started counts: a folder made since becomes one it may write to (ReadWritePaths), and
+    a PIN chosen since is read. Returns whether it was; a server whose dashboard is not set
+    up yet has no control service to restart."""
+    if not (SYSTEMD_UNITS / CONTROL).exists():
+        return False
+    result = subprocess.run(
+        ['systemctl', 'try-restart', CONTROL], capture_output=True, text=True, timeout=CONTROL_WAIT, check=False
+    )
+    if result.returncode:
+        log(
+            "Setup could not restart the dashboard's control service, so the dashboard does not know yet what setup changed. "
+            f'Run  sudo systemctl restart {CONTROL} . systemctl said: {(result.stderr or "").strip()[:200]}'
+        )
+        return False
+    return True
 
 
 def start_control(started, log):
     """Stop the control service and lighting together, then start them in order:
     OpenRGB (it creates its private network), the socket that leads to it, then the
-    control service. Restarting them one at a time could leave a namespace an older
-    release set up in use (OpenRGB on the computer's own network, or the control
-    service in OpenRGB's), until the computer restarts. Stopping the control service
+    control service. Restarting them one at a time could leave an old namespace in use
+    (OpenRGB on the computer's own network, or the control service in OpenRGB's) until
+    the computer restarts. Stopping the control service
     waits for an app restart it is in the middle of."""
     systemctl('stop', *[u for u in (CONTROL, *LIGHTING_UNITS) if u in started], timeout=CONTROL_WAIT)
     for unit in (OPENRGB, PROXY_SOCKET, CONTROL):
@@ -1063,8 +1362,8 @@ def start_services(definitions, code, control, log, fans=True):
     # hands them back as it starts, so it gets a moment to do so.
     if CONTROL in started and not fans and not fans_handed_back():
         raise RuntimeError(
-            'Fan control is switched off, but some fans did not go back to the motherboard. Check the fans, '
-            'then run: sudo systemctl restart nekoserver-control.service (it keeps trying), or restart the computer'
+            'Fan control is switched off, but the motherboard did not take back control of some fans. NekoServer keeps trying. '
+            'Check that the fans turn, then run  sudo systemctl restart nekoserver-control.service , or restart the server.'
         )
 
 
@@ -1074,15 +1373,20 @@ def asset_payloads(project, code):
     return {code / 'dashboard' / name: (project / 'dashboard' / name).read_bytes() for name in ASSETS}
 
 
+# Where fan curves (and lighting, when it is on) are set.
+FANS_AND_LIGHTS = 'Fans & lights: set fan curves and RGB lighting on the dashboard\'s "Fans & lights" page.'
+FANS_ONLY = 'Fans & lights: set fan curves on the dashboard\'s "Fans & lights" page.'
+
+
 def run(ctx):
     port, interval, smart = options(ctx.config)
     if not ctx.apply:
-        ctx.log('Local dashboard available with --apply at http://127.0.0.1:' + str(port))
+        ctx.log('This run only looked: the dashboard was not installed or changed.')
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Dashboard installation requires sudo')
+        raise RuntimeError(NEEDS_ROOT)
     if not shutil.which('systemctl') or platform.system() != 'Linux':
-        raise RuntimeError('Dashboard installation requires Linux/systemd')
+        raise RuntimeError('This Linux does not run systemd (systemctl is missing), and the dashboard needs it.')
     cfg = ctx.config
     data = mount_path(cfg['data_mount'])
     project = Path(__file__).resolve().parents[1]
@@ -1103,48 +1407,52 @@ def run(ctx):
     # The control service always runs: app controls need it even with fan control off.
     definitions = units(data, code, config, port, interval, public, True)
     # The settings file setup runs from (the Media folders page saves its changes there too).
-    settings = getattr(ctx, 'original_config_path', None)
-    streaming = bool(data) and streaming_on(cfg)
-    if streaming:
+    settings = setup_file(data, getattr(ctx, 'original_config_path', None))
+    nest = nest_enabled(cfg)
+    vpn = bool(data) and downloads_on(cfg)
+    if vpn:
         # Made here, private to root: systemd lets the service write only to a folder that
         # is there when it starts.
+        ensure_directory(vpn_folder(data), 0o700)
+    streaming = bool(data) and streaming_on(cfg)
+    if streaming:
+        # The same for the folder the pasted TMDB key waits in.
         ensure_directory(streaming_key_folder(data), 0o700)
     definitions.update(
-        control_units(code, lighting, control, data, settings=settings, cards=cards, streaming=streaming)
+        control_units(
+            code, lighting, control, data, settings=settings, cards=cards, nest=nest, vpn=vpn, streaming=streaming
+        )
     )
     folders = (code.parent, code, code / 'dashboard')
     check_existing(payloads, definitions, folders)
     install_smart(cfg)
-    lighting = prepare_control(code, definitions, lighting, ctx.log, control, data, settings, cards, streaming)
+    lighting = prepare_control(
+        code, definitions, lighting, ctx.log, control, data, settings, cards, nest, vpn, streaming
+    )
     write_files(folders, payloads, definitions)
-    atomic_json(config, collector_settings(cfg, smart, interval))
+    import add_apps
+
+    atomic_json(config, collector_settings(cfg, smart, interval, add_apps.not_here_reasons(cfg)))
     safe_path(data / 'dashboard-state').mkdir(mode=0o700, exist_ok=True)
-    # The control service may write here (the version chosen with "Install at the next
-    # update night"); systemd leaves out of ReadWritePaths a folder that is not there when
-    # the service starts, so it is made first, as the daily update check would make it.
-    for folder in ('backups', UPDATES_FOLDER):
-        safe_path(data / folder).mkdir(mode=0o700, exist_ok=True)
-    if cards:
-        safe_path(data / SHARED['cards']['folder']).mkdir(mode=0o700, exist_ok=True)  # the backup cards' set
+    make_control_folders(data, cards, nest)
     start_services(definitions, code, True, ctx.log, fans=control)
     if not answers(port):
         raise RuntimeError(
-            f'The dashboard did not come up on port {port}. Its log says why:  sudo journalctl -u {SERVICE} -n 30'
+            f'The dashboard did not start (no answer on port {port}). Your apps are not affected. Run setup again. If this comes '
+            f'back, its log says why:  sudo journalctl -u {SERVICE} -n 30'
         )
     write_managed(LAUNCHER, launcher(port), 0o755, ctx.log)
     write_managed(DESKTOP_ENTRY, desktop_entry(code), 0o644, ctx.log)
-    ctx.log(f'NekoServer dashboard: http://127.0.0.1:{port}/ · backup history starts after updated jobs run')
+    ctx.log(f'The dashboard is running. On this server it opens at http://127.0.0.1:{port}/ .')
     if control:
-        ctx.log(
-            'Fans & lights: set fan curves'
-            + (' and RGB lighting' if lighting else '')
-            + ' on the dashboard\'s "Fans & lights" page'
-        )
+        ctx.log(FANS_AND_LIGHTS if lighting else FANS_ONLY)
     ctx.log(
-        'Apps: right-click an app (Your apps) or a program (Processes) on the dashboard to restart or close it; it asks for your PIN'
+        'On the dashboard, right-click an app on the Apps page, or a program on the Processes page, to restart or close it. It '
+        'asks for your PIN.'
     )
     ctx.log(
-        'Open it from the app menu ("NekoServer Dashboard") for its own window; on a phone or tablet, use "Install app" / "Add to Home Screen"'
+        'To open it in a window of its own, choose NekoServer Dashboard in the app menu. On a phone or tablet, use "Install '
+        'app" or "Add to Home Screen" in the browser menu.'
     )
     if public:
-        ctx.log(f'Dashboard on your phone (Tailscale on): https://{public}:8448/')
+        ctx.log(f'The dashboard on your phone, with Tailscale on: https://{public}:8448/')

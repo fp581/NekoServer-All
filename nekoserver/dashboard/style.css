@@ -17,6 +17,18 @@
 * {
   box-sizing: border-box;
 }
+/* Commands, paths, addresses and codes read left to right, also inside a sentence or a page
+   that reads right to left. */
+code,
+.code {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+/* What a person types reads in its own direction (as dir="auto" would), whatever the page's. */
+input,
+textarea {
+  unicode-bidi: plaintext;
+}
 html {
   -webkit-text-size-adjust: 100%;
   scroll-padding-top: 16px;
@@ -98,7 +110,7 @@ p {
 .skip {
   position: fixed;
   top: -80px;
-  left: 20px;
+  inset-inline-start: 20px;
   z-index: 40;
   background: var(--purple);
   color: var(--bg);
@@ -131,11 +143,13 @@ html [hidden][hidden] {
 }
 .sidebar {
   position: fixed;
-  inset: 0 auto 0 0;
+  inset-block: 0;
+  inset-inline: 0 auto;
   width: 248px;
   background: var(--side);
-  border-right: 1px solid var(--line);
-  padding: 28px 18px 20px;
+  border-inline-end: 1px solid var(--line);
+  --menu-foot: 20px; /* its own space under the last entry */
+  padding: 28px 18px var(--menu-foot);
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -166,6 +180,7 @@ html [hidden][hidden] {
   box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--purple) 60%, transparent);
 }
 .nav-list {
+  --nav-height: 46px;
   margin-top: 34px;
   display: flex;
   flex-direction: column;
@@ -179,7 +194,7 @@ html [hidden][hidden] {
   border-radius: 12px;
   font-size: 15px;
   color: var(--muted);
-  min-height: 46px;
+  min-height: var(--nav-height);
 }
 .nav-icon {
   width: 22px;
@@ -199,10 +214,29 @@ html [hidden][hidden] {
   background: var(--raised);
   color: var(--text);
 }
+/* Alerts and Help, the last two of the menu, stay in sight at its foot when a low window (or
+ * large text) makes it longer than the window: the entries above scroll under them. */
+.nav:is([data-route='attention'], [data-route='help']) {
+  position: sticky;
+  bottom: calc(-1 * var(--menu-foot));
+  z-index: 1;
+}
+.nav[data-route='attention'] {
+  bottom: calc(var(--nav-height) - var(--menu-foot));
+}
+.nav:is([data-route='attention'], [data-route='help']):not(.active, :hover) {
+  background: var(--side);
+}
+/* A longer label (a translation) wraps inside the sidebar instead of pushing out of it. */
+.nav-text,
+.brand-name {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
 .count {
   font-size: 12px;
   padding: 1px 7px;
-  margin-left: auto;
+  margin-inline-start: auto;
   background: var(--raised);
   border-radius: 6px;
   font-weight: 600;
@@ -223,7 +257,7 @@ html [hidden][hidden] {
   font-size: 12px;
 }
 main {
-  margin-left: 248px;
+  margin-inline-start: 248px;
   padding: 30px 40px 28px;
   width: calc(100% - 248px);
   max-width: 1640px;
@@ -349,6 +383,7 @@ h1 {
 .badge.fail,
 .badge.critical,
 .badge.unhealthy,
+.badge.unresponsive,
 .badge.missing,
 .badge.exited,
 .badge.docker_down,
@@ -407,7 +442,7 @@ h1 {
   background: none;
   padding: 10px 0;
   min-height: 44px;
-  text-align: left;
+  text-align: start;
 }
 .text-link:hover,
 .text-button:hover {
@@ -430,7 +465,7 @@ h1 {
   color: var(--text);
 }
 .banner-link {
-  margin-left: 8px;
+  margin-inline-start: 8px;
   text-decoration: underline;
   white-space: nowrap;
 }
@@ -475,7 +510,8 @@ h1 {
   display: grid;
   align-items: center;
   gap: 8px;
-  padding: 16px 24px 16px 16px;
+  padding-block: 16px;
+  padding-inline: 16px 24px;
   margin-bottom: 18px;
   --aura: var(--purple);
   isolation: isolate;
@@ -494,8 +530,15 @@ h1 {
     box-shadow 0.6s;
 }
 .hero-copy {
-  padding: 8px 8px 8px 12px;
+  padding-block: 8px;
+  padding-inline: 12px 8px;
   min-width: 0;
+}
+/* The cat look's greeting above the status; the Professional look leaves it out. */
+.hero p.hero-greeting {
+  font-size: 15px;
+  color: var(--muted);
+  margin-bottom: 8px;
 }
 .cat-state {
   display: inline-flex;
@@ -586,7 +629,7 @@ h1 {
     0 18px 40px -18px #000a,
     inset 0 1px 0 #fff6;
 }
-/* A page's cat (the cat placement package): a 128px stage at the end of its heading
+/* A page's cat: a 128px stage at the end of its heading
  * (168px for the pounce and its yarn), the curious cats at the start, looking in at
  * the apps and the guides. The artwork stays centred and inside its own box. */
 .cat-box.panel-cat {
@@ -610,14 +653,15 @@ h1 {
   align-items: center;
   gap: 12px 20px;
 }
+/* The words, and a link beside them, stand at the middle of the cat. */
 .section-head.with-cat > div {
   grid-column: 1;
-  grid-row: 1;
+  grid-row: 1 / span 2;
   min-width: 0;
 }
 .section-head.with-cat > :is(a, button, .badge) {
   grid-column: 2;
-  grid-row: 1;
+  grid-row: 1 / span 2;
   justify-self: end;
   max-width: 100%;
 }
@@ -674,9 +718,7 @@ h1 {
   font-size: 16px;
   display: block;
   font-weight: 560;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: break-word;
 }
 .summary-icon {
   color: var(--purple);
@@ -767,11 +809,13 @@ h1 {
 .nav.active::before {
   content: '';
   position: absolute;
-  left: -18px;
+  inset-inline-start: -18px;
   top: 10px;
   bottom: 10px;
   width: 3px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0;
+  border-start-end-radius: 3px;
+  border-end-end-radius: 3px;
   background: var(--purple);
   box-shadow: 0 0 12px var(--purple);
 }
@@ -797,6 +841,10 @@ h1 {
 .section-head p {
   font-size: 14px;
   margin: 4px 0 0;
+}
+/* A link beside a heading stands on the heading's line. */
+.section-head > .text-link {
+  align-self: center;
 }
 .section-head > a,
 .section-head > .badge,
@@ -856,7 +904,6 @@ h1 {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  margin: 0 0 16px;
 }
 .update-tabs button {
   border: 1px solid var(--line);
@@ -870,6 +917,17 @@ h1 {
 .update-tabs button[aria-selected='true'] {
   border-color: var(--accent, currentColor);
   font-weight: 600;
+}
+/* A version waiting: its words keep a readable width, and its buttons go below them when they
+ * do not fit beside. */
+.update-row {
+  flex-wrap: wrap;
+}
+.update-row > span {
+  flex: 1 1 22rem;
+}
+.update-row > .update-actions {
+  margin-top: 0;
 }
 .update-actions {
   display: flex;
@@ -988,6 +1046,7 @@ h1 {
   font-size: 14px;
   line-height: 1.7;
   margin: 6px 0 0;
+  overflow-wrap: anywhere; /* a kept file's long name in a drive change's result */
 }
 .callout .button {
   margin-top: 14px;
@@ -1106,6 +1165,19 @@ details.more summary span {
   color: var(--mint);
 }
 
+/* The Alerts page with none: the page's cat and the one line stand together, as one small
+ * panel, in place of a heading's empty room. */
+.panel:has(> #attention-list > .calm) {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.panel:has(> #attention-list > .calm) > .section-head {
+  display: block;
+  flex: none;
+  margin: 0;
+}
+
 /* ---------- apps ---------- */
 .app-controls,
 .process-controls {
@@ -1170,12 +1242,17 @@ details.more summary span {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
   gap: 14px;
 }
-/* The TMDB key streaming in Jellyfin needs (streamingKeyCard): across the whole row. */
-.app-grid .streaming-key {
+/* The TMDB key streaming in Jellyfin needs (streamingKeyCard) and the download VPN (vpnCard):
+   across the whole row, with fields that shrink to the card on a phone. */
+.app-grid :is(.streaming-key, .download-vpn) {
   grid-column: 1 / -1;
 }
-.streaming-key .field {
+:is(.streaming-key, .download-vpn) .field {
   flex: 1 1 16rem;
+  min-width: 0;
+}
+:is(.streaming-key, .download-vpn) .field input {
+  max-width: 100%;
 }
 .app-card {
   border: 1px solid var(--line);
@@ -1267,6 +1344,13 @@ details.more summary span {
   border: 1px solid var(--line);
   border-radius: 13px;
   padding: 15px 16px;
+  min-width: 0;
+}
+/* A long label wraps inside its tile. */
+.protection-item > .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .protection-item > small {
   font-size: 12px;
@@ -1374,7 +1458,7 @@ details.more summary span {
 }
 .process-table th,
 .process-table td {
-  text-align: left;
+  text-align: start;
   padding: 12px;
   border-bottom: 1px solid var(--line);
 }
@@ -1384,7 +1468,7 @@ details.more summary span {
   font-size: 13px;
 }
 .process-table .num {
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 .process-table td small {
@@ -1396,7 +1480,7 @@ details.more summary span {
   max-width: 320px;
   overflow-wrap: anywhere;
   position: relative;
-  padding-right: 52px;
+  padding-inline-end: 52px;
 }
 .pager {
   display: flex;
@@ -1453,6 +1537,18 @@ details.more summary span {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.fan-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fan-controls[hidden],
+.fan-other-program:empty {
+  display: none;
+}
+.fan-other-program .button {
+  margin-top: 8px;
 }
 .fan-control .card-heading {
   margin-bottom: 0;
@@ -1555,7 +1651,7 @@ p.fan-now {
   flex-wrap: wrap;
   margin-top: 4px;
 }
-/* 1.1.0: the picked curve point, several temperatures per curve, groups and the fan list. */
+/* Fan curves: the picked curve point, several temperatures per curve, groups and the fan list. */
 .curve .handle.selected {
   fill: var(--purple);
 }
@@ -1801,10 +1897,11 @@ dialog li {
   color: var(--muted);
 }
 dialog ol {
-  padding-left: 22px;
+  padding-inline-start: 22px;
 }
 dialog li {
-  padding: 3px 0 6px 4px;
+  padding-block: 3px 6px;
+  padding-inline: 4px 0;
 }
 .field {
   font-size: 14px;
@@ -1834,9 +1931,11 @@ dialog .guide-note,
 .guide-note {
   font-size: 13px;
   padding: 11px 13px;
-  border-left: 3px solid var(--purple);
+  border-inline-start: 3px solid var(--purple);
   background: var(--raised);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0;
+  border-start-end-radius: 8px;
+  border-end-end-radius: 8px;
 }
 .more-list {
   display: grid;
@@ -1965,12 +2064,12 @@ body.tv {
   background: none;
   border: 0;
   border-radius: 8px;
-  text-align: left;
+  text-align: start;
   font-size: 14px;
   font-weight: 600;
 }
 /* A greyed-out item's note says why and what to do ("run setup again"): only its label is
- * dimmed, so the note stays readable (dimmed with it, it measured 2.3:1 in Lamplight). */
+ * dimmed, so the note stays readable (dimmed with it, it would read at only 2.3:1 in Lamplight). */
 .menu-item:disabled {
   opacity: 1;
 }
@@ -2006,7 +2105,7 @@ body.tv {
 }
 .process-table .menu-button {
   position: absolute;
-  right: 4px;
+  inset-inline-end: 4px;
   top: 50%;
   transform: translateY(-50%);
 }
@@ -2069,7 +2168,7 @@ body.tv {
 }
 .media-next {
   margin: 0;
-  padding-left: 20px;
+  padding-inline-start: 20px;
   font-size: 14px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -2112,8 +2211,8 @@ body.tv {
   flex-shrink: 0;
 }
 /* a choice with its (i): the choice, then a small button that opens what it means. The box
-   is placed under the whole row, never wider than it: beside the small (i) it ran out of
-   a phone's window on one side or the other. */
+   is placed under the whole row, never wider than it: beside the small (i) it would run out
+   of a phone's window on one side or the other. */
 .media-way {
   position: relative;
   display: flex;
@@ -2152,8 +2251,7 @@ body.tv {
   position: absolute;
   z-index: 30;
   top: calc(100% - 2px);
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   max-width: 360px;
   padding: 12px 14px;
   border-radius: 12px;
@@ -2179,7 +2277,7 @@ body.tv {
 .media-list button {
   width: 100%;
   justify-content: flex-start;
-  text-align: left;
+  text-align: start;
   overflow-wrap: anywhere;
 }
 .media-browse:not(:empty) {
@@ -2195,9 +2293,8 @@ body.tv {
 }
 .drive-section-title {
   margin: 18px 0 10px;
-  font-size: 16px;
 }
-/* A drive's long name ("Media and backups drive") in a badge, beside a card's title on a
+/* A drive's long name in a badge, beside a card's title on a
  * phone at 320 px: the badge goes under the title, and wraps (the browser test). */
 .drive-kind .card-heading,
 .drive-disk .card-heading {
@@ -2265,11 +2362,30 @@ body.tv {
   }
 }
 
+/* ---------- a low window: every entry of the menu in sight at once ---------- */
+@media (min-width: 1101px) and (max-height: 1040px) {
+  .sidebar {
+    --menu-foot: 12px;
+    padding-top: 16px;
+  }
+  .nav-list {
+    --nav-height: 38px;
+    margin-top: 14px;
+    gap: 1px;
+  }
+  .nav {
+    padding-block: 6px;
+  }
+  .sidebar-bottom {
+    padding-top: 12px;
+  }
+}
+
 /* ---------- tablet: icon rail ---------- */
 @media (max-width: 1100px) {
   .sidebar {
     width: 92px;
-    padding: 20px 8px;
+    padding: 20px 8px var(--menu-foot);
     align-items: center;
   }
   .brand {
@@ -2279,6 +2395,7 @@ body.tv {
     display: none;
   }
   .nav-list {
+    --nav-height: 58px;
     margin-top: 22px;
     width: 100%;
   }
@@ -2288,7 +2405,6 @@ body.tv {
     padding: 9px 4px;
     font-size: 11.5px;
     text-align: center;
-    min-height: 58px;
     justify-content: center;
     line-height: 1.2;
     position: relative;
@@ -2300,7 +2416,7 @@ body.tv {
   .count {
     position: absolute;
     top: 4px;
-    right: 8px;
+    inset-inline-end: 8px;
     font-size: 10px;
     padding: 0 5px;
   }
@@ -2316,7 +2432,7 @@ body.tv {
     display: none;
   }
   main {
-    margin-left: 92px;
+    margin-inline-start: 92px;
     width: calc(100% - 92px);
     padding: 26px 26px 24px;
   }
@@ -2403,6 +2519,9 @@ body.tv {
     border: 0;
     border-radius: 12px;
     padding: 4px 0;
+    min-width: 0;
+    text-align: center;
+    overflow-wrap: break-word;
   }
   .tabbar span {
     font-size: 21px;
@@ -2416,7 +2535,7 @@ body.tv {
   .tab-count {
     position: absolute;
     top: -4px;
-    left: 14px;
+    inset-inline-start: 14px;
     font-size: 10px;
     background: var(--red);
     color: var(--bg);
@@ -2429,13 +2548,15 @@ body.tv {
     border-radius: 18px;
     grid-template-columns: 112px minmax(0, 1fr);
     gap: 4px;
-    padding: 12px 14px 12px 10px;
+    padding-block: 12px;
+    padding-inline: 10px 14px;
   }
   .cat-box.main {
     padding: 7px;
   }
   .hero-copy {
-    padding: 4px 0 4px 8px;
+    padding-block: 4px;
+    padding-inline: 8px 0;
   }
   .hero h2 {
     font-size: 23px;
@@ -2463,6 +2584,9 @@ body.tv {
   }
   .section-head.with-cat:is([data-cat='apps'], [data-cat='help']) {
     grid-template-columns: 108px minmax(0, 1fr);
+  }
+  .section-head.with-cat > div {
+    grid-row: 1;
   }
   .section-head.with-cat > :is(a, button, .badge),
   .section-head.with-cat:is([data-cat='apps'], [data-cat='help']) > :is(a, button, .badge) {
@@ -2577,8 +2701,7 @@ body.tv {
     display: none;
   }
   .process-table,
-  .process-table tbody,
-  .process-table tr {
+  .process-table tbody {
     display: block;
   }
   .process-table tr {
@@ -2595,7 +2718,7 @@ body.tv {
   .process-table td.num {
     border: 0;
     padding: 0;
-    text-align: left;
+    text-align: start;
   }
   .process-table td:first-child {
     grid-column: 1 / -1;
@@ -2662,10 +2785,17 @@ body.tv {
   .summary-strip {
     grid-template-columns: 1fr;
   }
+  /* A backup's long label ("No backup on this drive yet") goes under its title. */
+  #backups .card-heading {
+    flex-wrap: wrap;
+  }
+  #backups .card-heading .badge {
+    max-width: 100%;
+    white-space: normal;
+  }
 }
 /* A phone at 200% zoom (about 195 px): a page's cat goes above its title and a card's
- * badge under the card's title, so no words are pushed out sideways (deep check 170: the
- * page scrolled sideways, up to 281 px wide). */
+ * badge under the card's title, so the page never scrolls sideways. */
 @media (max-width: 300px) {
   .section-head.with-cat,
   .section-head.with-cat[data-cat='processes'],
@@ -2733,7 +2863,8 @@ body.tv {
   max-width: 85%;
   margin: 0;
   padding: 10px 14px;
-  border-radius: 14px 14px 4px 14px;
+  border-radius: 14px;
+  border-end-end-radius: 4px;
   background: var(--purple-soft);
   white-space: pre-wrap;
 }
@@ -2741,7 +2872,8 @@ body.tv {
   max-width: 92%;
   margin: 0;
   padding: 10px 14px;
-  border-radius: 14px 14px 14px 4px;
+  border-radius: 14px;
+  border-end-start-radius: 4px;
   background: var(--raised);
   white-space: pre-wrap;
 }
@@ -2773,14 +2905,42 @@ body.tv {
   display: grid;
   gap: 8px;
 }
+.ask-form textarea {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: inherit;
+}
 .ask-form .button {
   justify-self: start;
+}
+.ask-form ~ .hint {
+  margin-top: 10px;
+}
+/* An error's code stays beside its words on a phone too: wrapped, some stood above them. */
+#error-codes .row {
+  flex-wrap: nowrap;
+}
+#error-codes .row > div {
+  min-width: 0;
+}
+/* A button among cards keeps its own size: stretched, it looked like a card. */
+.card-grid > .button,
+.nest-page > .button {
+  justify-self: start;
+  align-self: start;
+}
+/* The cards of a set are listed under its box, not against its edge. */
+#cards-set .callout + .row {
+  margin-top: 12px;
+  border-top: 0;
 }
 .ask-repair .button,
 .ask-bug .button {
   justify-self: start;
 }
-/* ---------- Themes (1.1.0): each theme as a card with a small picture of it, dark and
+/* ---------- Themes: each theme as a card with a small picture of it, dark and
  * light. A picture takes its theme's colours from theme.css ([data-neko-preview]) and
  * its scheme from its own color-scheme, so it shows the theme whatever the page wears. */
 .theme-cards {
@@ -2811,7 +2971,7 @@ body.tv {
   background: var(--bg);
   color: var(--text);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .theme-picture:hover {
@@ -2832,7 +2992,7 @@ body.tv {
   gap: 0.3rem;
   padding: 0.45rem 0.35rem;
   background: var(--side);
-  border-right: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
 }
 .theme-picture-side i {
   display: block;
@@ -2891,4 +3051,82 @@ body.tv {
   padding: 0 0.45rem 0.4rem;
   font-size: 0.8rem;
   color: var(--muted);
+}
+
+/* The Family Nest page: its forms in cards, one column on a phone. */
+.nest-page {
+  display: grid;
+  gap: 16px;
+}
+.nest-page .card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.nest-page .field input[type='number'],
+.nest-page .field input[type='email'],
+.nest-page .field input[type='time'],
+.nest-page .field textarea,
+.nest-page textarea.copy-text {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: inherit;
+  font: inherit;
+  min-height: 44px;
+  min-width: 0;
+}
+.nest-page textarea.copy-text {
+  width: 100%;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.nest-page .field-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.nest-page .field-row .field {
+  flex: 1 1 90px;
+  margin: 8px 0;
+}
+.nest-page .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+}
+.nest-page .plain-list {
+  margin: 4px 0 8px;
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
+}
+.nest-page > .card > .button {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+
+/* The Add apps page: a part inside a card, and the last lines setup wrote. */
+.add-inner {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.add-heading {
+  margin: 18px 0 8px;
+}
+.add-log {
+  max-height: 16em;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--raised);
+  font-size: 0.85em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

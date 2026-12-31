@@ -1,10 +1,11 @@
-"""1.0.1 storage from the dashboard: which side of the commit point each step of a job says
-it is on, and what the start of the computer does with a job a power cut stopped
-(plans/1.0.1-contract.md §4, §6). A journal that said "committed" too early would make the
+"""Storage from the dashboard: which side of the commit point each step of a job says
+it is on, and what the start of the computer does with a job a power cut stopped.
+A journal that said "committed" too early would make the
 start finish a move whose data never reached its new place; one that said it too late
 would undo a move whose settings already name the new place. The copies, the stops and
 setup are migrate.py's, faked as in test_storage_jobs."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import shutil
 import sys
 import unittest
@@ -15,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import migrate
 import storage_jobs
-from tests.test_storage_jobs import ID, Jobs, copy, last_result, saved_journal
+from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, promises_nothing_changed, saved_journal
 from tests.test_storage_refusals import disk, part, world
 
 UNIT = 'nekoserver-immich.service'
@@ -28,7 +29,7 @@ class Marked(Jobs):
 
     def setUp(self):
         super().setUp()
-        self.marks, self.copies, self.checks = [], [], []
+        self.marks, self.copies, self.checks, self.kept = [], [], [], []
         job = storage_jobs.Job
         journal, progress, result = job.journal, job.progress, job.result
 
@@ -40,13 +41,14 @@ class Marked(Jobs):
             self.marks.append(('progress', step, counts.get('bytes_total')))
             return progress(job, step, **counts)
 
-        def resulted(job, state, message, advice=None, power_cut=False):
+        def resulted(job, state, message, *more, **how):
             self.marks.append(('result', state))
-            return result(job, state, message, advice, power_cut)
+            return result(job, state, message, *more, **how)
 
-        def copied(source, target, final=False, out=print, again=False, skip=()):
+        def copied(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
             self.copies.append((str(Path(source).relative_to(self.root)), final, again))
-            copy(source, target, final, out, again, skip)
+            self.kept.append(keep_in and Path(keep_in).relative_to(self.root))
+            copy_deleting(source, target, final, out, again, skip, only, keep_in, newest)
 
         def checked(config, before):
             self.checks.append(before)
@@ -109,6 +111,8 @@ class MoveStepsTests(Marked):
                 ('journal', 'switch', True),
                 ('journal', 'start', True),
                 ('progress', 'start', None),
+                ('journal', 'start', True),  # setup has run: a finish after a cut never stops the apps again
+                ('journal', 'start', True),  # the old folders are retired from here on
                 ('progress', 'check', None),
                 ('result', 'done'),
             ],
@@ -118,11 +122,14 @@ class MoveStepsTests(Marked):
         self.assertEqual(self.copies, [(source, False, False), (source, True, False)])
         self.assertEqual(self.checks, [], 'no steps were working before: nothing to check after')
 
-    def test_a_second_copy_into_a_copy_already_begun_says_so(self):
+    def test_a_copy_into_a_folder_that_holds_files_already_says_so(self):
+        # A move back copies into the old copy, which holds the files as they were.
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
-        self.files(self.root / f'media/nekoserver-new-photos-{ID}/photos/immich-library', **{'x.jpg': 'on'})
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 0)
-        self.assertEqual([c[1:] for c in self.copies], [(False, True), (True, False)])
+        self.copies.clear()
+        self.assertEqual(self.run_job('back', kind='photos', copy=ID), 0)
+        # rsync's quick check only, no whole-library read inside a change (the fifth review, 911).
+        self.assertEqual([c[1:] for c in self.copies], [(False, False), (True, False)])
 
     def test_a_kind_of_several_folders_moves_the_ones_there(self):
         # Films and shows: library/movies is not there, library/tv and library/downloads are.
@@ -140,17 +147,25 @@ class MoveStepsTests(Marked):
         self.assertEqual(self.run_job('back', kind='photos', copy=ID), 0)
         self.assertEqual(self.journals()[0], ('copy', False))
         self.assertIn(('progress', 'copy', 7), self.marks)
-        self.assertEqual([j for j in self.journals() if j[1]], [('switch', True), ('start', True)])
+        self.assertEqual(
+            [j for j in self.journals() if j[1]], [('switch', True), ('start', True), ('start', True), ('start', True)]
+        )
 
     def test_an_old_copy_is_marked_for_deletion_before_it_is_touched(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         self.run_job('move', kind='photos', to='media')
         self.marks.clear()
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID), 1)
+        self.assertEqual(self.run_job('delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True), 1)
         self.assertEqual(last_result(self.root)['advice'], 'Type exactly: delete photos')
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='delete photos'), 0)
+        self.assertEqual(
+            self.run_job(
+                'delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='delete photos'
+            ),
+            0,
+        )
+        # Marked before it is touched; the commit point comes once the rename (which can fail) is done.
+        self.assertLess(self.marks.index(('journal', 'rename', False)), self.marks.index(('progress', 'delete', None)))
         self.assertIn(('journal', 'delete', True), self.marks)
-        self.assertLess(self.marks.index(('journal', 'delete', True)), self.marks.index(('progress', 'delete', None)))
 
 
 class InTheWayTests(Marked):
@@ -168,7 +183,7 @@ class InTheWayTests(Marked):
         (self.root / 'media/photos').mkdir()
         (self.root / 'media/photos/immich-library').symlink_to(self.root / 'elsewhere')
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
-        self.assertIn('is in the way: it is not empty', last_result(self.root)['message'])
+        self.assertIn('is in the way: it is a link to another place', last_result(self.root)['message'])
         self.assertEqual(last_result(self.root)['state'], 'undone')
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
 
@@ -176,7 +191,10 @@ class InTheWayTests(Marked):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         self.files(self.root / 'media/photos/immich-library', **{'mine.jpg': 'theirs'})
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
-        self.assertIn('holds files already. Nothing was changed.', last_result(self.root)['message'])
+        message = last_result(self.root)['message']
+        self.assertIn('already holds files (mine.jpg)', message)
+        self.assertTrue(message.endswith('Nothing was changed.'))
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertEqual((self.copies, self.journals()), ([], []))
 
 
@@ -227,7 +245,9 @@ class StoppedTests(Marked):
             self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(
-            last_result(self.root)['message'], 'The job stopped: No space left on device. Nothing was changed.'
+            last_result(self.root)['message'],
+            'The change stopped. Your files are still where they were, and your settings were not changed. '
+            'A drive is full. Technical detail: No space left on device',
         )
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.started, [None])
@@ -237,8 +257,12 @@ class StoppedTests(Marked):
         with mock.patch.object(storage_jobs.Job, 'save_settings', side_effect=OSError('Read-only file system')):
             self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
-        self.assertEqual(last_result(self.root)['message'], 'The job stopped after the switch: Read-only file system')
-        self.assertEqual(last_result(self.root)['advice'], 'It is finished at the next start.')
+        self.assertEqual(
+            last_result(self.root)['message'],
+            'The change stopped after the switch. A drive cannot be written to right now. It may have become '
+            'read-only after a disk error. Technical detail: Read-only file system',
+        )
+        self.assertEqual(last_result(self.root)['advice'], 'NekoServer finishes it at the next start.')
         self.assertTrue(saved_journal(self.root)['committed'])
         # Never undone: the settings may name the new place already.
         self.assertEqual((self.root / 'media/photos/immich-library/x.jpg').read_text(), 'one')
@@ -249,40 +273,72 @@ class StoppedTests(Marked):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         self.problem = 'Immich does not answer'
         with mock.patch.object(storage_jobs, 'steps_working', lambda config: [UNIT]):
-            self.assertEqual(self.run_job('move', kind='photos', to='media'), 0)
+            self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(self.checks, [[UNIT]])
-        self.assertEqual(last_result(self.root)['state'], 'done')
+        self.assertEqual(last_result(self.root)['state'], 'problem')
         self.assertEqual(
             last_result(self.root)['message'],
-            'Your photos were moved, but the server check after it says: Immich does not answer',
+            'The move of Photos is done, but the check of your server afterwards found a problem: Immich does not answer',
         )
         self.assertIsNone(saved_journal(self.root))
 
-    def test_a_disk_refused_at_the_erase_is_said_and_nothing_changes(self):
+    def refused_at_the_erase(self, refused):
+        """A "use" whose erase raises `refused`: its result."""
         self.disk = disk('sdc', serial='S-AAAA')
-        refused = storage_jobs.Refused('busy', 'Linux is using the disk right now: nothing was erased.')
         with (
             mock.patch.object(storage_jobs, 'world_now', self.world_now),
             mock.patch.object(storage_jobs, 'erase', side_effect=refused),
         ):
             shown = storage_jobs.describe(dict(world(self.disk), named={}))[0]
             asked = {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
+            self.page_showed(self.disk)
             self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
-        self.assertEqual(
-            last_result(self.root)['message'],
-            'Linux is using the disk right now: nothing was erased. Nothing was changed.',
-        )
         self.assertIsNone(saved_journal(self.root))
         self.assertFalse(self.settings[0].exists())
+        return last_result(self.root)
+
+    def test_a_disk_refused_at_the_erase_is_said_and_nothing_changes(self):
+        refused = storage_jobs.Refused('busy', 'Linux is using the disk right now.' + storage_jobs.AND_NOTHING_ERASED)
+        result = self.refused_at_the_erase(refused)
+        # Nothing written to the disk and no setting changed: the whole promise, said once.
+        self.assertEqual(result['message'], 'Linux is using the disk right now. Nothing was changed.')
+        self.assertTrue(promises_nothing_changed(result))
+
+    def test_a_disk_refused_after_its_erase_began_promises_nothing(self):
+        begun = storage_jobs.Refused(
+            'busy', 'Linux is using the disk right now.' + storage_jobs.ERASE_BEGUN, begun=True
+        )
+        result = self.refused_at_the_erase(begun)
+        self.assertIsNone(result['promise'])
+        self.assertIn('already begun to erase it', result['message'])
+
+    def test_an_erase_that_stops_part_way_says_the_disk_is_wiped(self):
+        self.disk = disk('sdc', serial='S-AAAA')
+
+        def wiped_then_stopped(*_args, journal, **_kw):
+            journal({'phase': 'partition', 'partuuid': 'p', 'uuid': 'u'})
+            raise RuntimeError('The new partition 1 did not appear')
+
+        with (
+            mock.patch.object(storage_jobs, 'world_now', self.world_now),
+            mock.patch.object(storage_jobs, 'erase', wiped_then_stopped),
+        ):
+            shown = storage_jobs.describe(dict(world(self.disk), named={}))[0]
+            asked = {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
+            self.page_showed(self.disk)
+            self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
+        said = last_result(self.root)['message']
+        self.assertIn('The disk was already erased', said)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
 
 class CutMoveTests(Marked):
-    def cut(self, phase, kind='movies', to='d3', here='media', job='move', **fields):
+    def cut(self, phase, kind='movies', to='d3', here='media', job='move', placed=None, **fields):
         staging = self.root / ('drives/d3' if to == 'd3' else to) / f'nekoserver-new-{kind}-{ID}'
         saved = self.job(job, kind=kind, to=to, **fields)
         saved.started = 123.0
-        saved.journal(phase, False, staging=str(staging), here=here, to=to)
+        saved.journal(phase, False, staging=str(staging), here=here, to=to, placed=placed)
         return staging
 
     def test_without_a_journal_the_start_does_nothing(self):
@@ -300,10 +356,20 @@ class CutMoveTests(Marked):
         self.assertEqual(last_result(self.root)['started_at'], 123.0)
 
     def test_a_cut_switch_takes_back_only_the_folders_that_were_switched(self):
-        # library/tv and library/downloads were switched; library/movies never was.
+        # library/tv and library/downloads were switched (the journal says what it put there);
+        # library/movies never was.
         self.files(self.root / 'drives/d3/library', **{'tv/s01.mkv': 'tv', 'downloads/a.part': 'dl'})
         self.files(self.root / 'media/library', **{'tv/s01.mkv': 'tv', 'downloads/a.part': 'dl'})
-        staging = self.cut('switch')
+        d3 = self.root / 'drives/d3/library'
+        placed = [
+            None,
+            *(
+                {name: storage_jobs.entry_print(d3 / rel / name)}
+                for rel, name in [('tv', 's01.mkv'), ('downloads', 'a.part')]
+            ),
+        ]
+        storage_jobs.write_state(f'placed-{ID}.json', {'id': ID, 'placed': placed}, self.root / 'state')
+        staging = self.cut('switch', placed=True)
         self.assertEqual(self.resume(), 0)
         self.assertFalse((self.root / 'drives/d3/library/tv').exists())
         self.assertFalse((self.root / 'drives/d3/library/downloads').exists())
@@ -314,7 +380,7 @@ class CutMoveTests(Marked):
     def test_a_job_cut_before_its_switch_is_undone_without_the_drive_it_came_from(self):
         self.cut('copy', kind='photos', to='media', here='d3')
         (self.root / 'drives/d3').rmdir()
-        # T1-18: undone without the drive (nothing was written on it), never waiting for it.
+        # Undone without the drive (nothing was written on it), never waiting for it.
         self.assertEqual(self.resume(), 0)
         self.assertEqual(last_result(self.root)['state'], 'undone')
         self.assertIsNone(saved_journal(self.root))
@@ -331,14 +397,15 @@ class CutMoveTests(Marked):
 class FinishedAtTheStartTests(Marked):
     def committed(self, job, phase='start', **fields):
         saved = self.job(job, **fields)
-        saved.journal(phase, True, **{k: v for k, v in fields.items() if k in ('drive', 'deleting', 'change')})
+        kept = ('drive', 'deleting', 'change', 'here', 'to')
+        saved.journal(phase, True, **{k: v for k, v in fields.items() if k in kept})
         return saved
 
     def test_committed_moves_ways_back_added_drives_and_mirrors_finish_after_docker(self):
         for job in ('move', 'back', 'use', 'mirror_add'):
             with self.subTest(job=job):
                 self.tools.reset_mock()
-                self.committed(job, kind='photos', to='media', copy=ID)
+                self.committed(job, kind='photos', here='ssd', to='media', copy=ID)
                 self.assertEqual(self.resume(), 0)
                 self.tools.assert_called_once_with(
                     [
@@ -376,16 +443,20 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.resume(), 0)
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
 
-    def test_a_cut_release_takes_the_drives_line_out_at_the_start(self):
+    def test_a_cut_release_is_finished_after_docker_with_setup_run_again(self):
         dropped = []
         change = [['storage', 'd3', None]]
         self.committed('release', phase='release', drive='d3', change=change)
         with mock.patch.object(storage_jobs, 'drop_fstab_line', dropped.append):
             self.assertEqual(self.resume(), 0)
+            self.assertEqual(self.tools.call_args.args[0][0], 'systemd-run')
+            self.assertEqual(self.finish(), 0)
         self.assertEqual(dropped, [self.root / 'drives/d3'])
         self.assertNotIn('d3', self.saved(0)['storage'])
+        # Setup runs again without the drive, so the dashboard and the backups forget it too.
+        self.assertEqual(['d3' in setup['storage'] for setup in self.setups], [False])
+        self.assertFalse((self.root / 'drives/d3').exists())
         self.assertEqual((last_result(self.root)['state'], last_result(self.root)['power_cut']), ('resumed', True))
-        self.tools.assert_not_called()
 
     def test_an_erase_cut_after_the_format_adds_an_ext4_drive_with_the_erases_id(self):
         asked = []
@@ -401,7 +472,7 @@ class FinishedAtTheStartTests(Marked):
         job.journal('partition', False, drive='d4', erased={'phase': 'partition', 'uuid': 'u-made', 'partuuid': 'p'})
         self.assertEqual(self.resume(), 0)
         self.assertEqual(last_result(self.root)['message'], storage_jobs.UNDONE_WORDS['use'])
-        self.assertIn('erase it again from the Drives page', last_result(self.root)['message'])
+        self.assertIn('erase it again on the Drives page', last_result(self.root)['message'])
 
     def test_a_filesystem_is_there_only_when_blkid_finds_its_id(self):
         calls = []
@@ -460,7 +531,97 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.started, [[UNIT]])
         self.assertEqual((last_result(self.root)['state'], last_result(self.root)['power_cut']), ('resumed', True))
 
-    def test_the_finish_copies_with_the_last_copys_care(self):
+    def late_write_at_the_old_place(self):
+        """A move past its commit point, cut off; an app wrote late.jpg at the old place since."""
+        self.files(self.root / 'ssd/photos/immich-library', **{'late.jpg': 'meanwhile'})
+        self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
+        self.committed('move', kind='photos', to='media')
+        saved = storage_jobs.read_state('journal.json', self.root / 'state')
+        saved['undo'].update(here='ssd', to='media')
+        storage_jobs.write_state('journal.json', saved, self.root / 'state')
+        running = [UNIT]
+
+        def stop_writers(out=print, note=None, own=()):
+            stopped, running[:] = list(running), []
+            note(stopped)
+            return stopped
+
+        return stop_writers
+
+    def test_a_finish_whose_copy_fails_still_ends_with_the_apps_started_and_says_where_the_files_are(self):
+        """The finish stops the apps, then its copy from the old place fails: the copy only adds, so
+        nothing is lost and the finish goes on; the apps start on the new place, the late file stays
+        at the old place (in the old copy) and the words say so. No start ever stops them again
+        for this job."""
+        stop_writers = self.late_write_at_the_old_place()
+        with (
+            mock.patch.object(migrate, 'stop_writers', stop_writers),
+            mock.patch.object(migrate, 'copy', side_effect=RuntimeError('The copy stopped (rsync exit code 23)')),
+        ):
+            self.assertEqual(self.finish(), 0)
+        self.assertEqual(self.started, [[UNIT]])
+        self.assertIsNone(saved_journal(self.root))
+        message = last_result(self.root)['message']
+        self.assertIn('could not copy them all to the new place', message)
+        old = self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/late.jpg'
+        self.assertEqual(old.read_text(), 'meanwhile')
+        self.assertIn(str(old.parents[2]), message)
+        self.assertNotIn('stay stopped', message)
+
+    def test_try_again_whose_copy_fails_still_finishes_and_starts_the_apps(self):
+        stop_writers = self.late_write_at_the_old_place()
+        with (
+            mock.patch.object(migrate, 'stop_writers', stop_writers),
+            mock.patch.object(migrate, 'copy', side_effect=RuntimeError('The copy stopped (rsync exit code 23)')),
+        ):
+            self.assertEqual(self.run_job('retry'), 0)
+        self.assertIn([UNIT], self.started)
+        self.assertIsNone(saved_journal(self.root))
+        self.assertEqual(last_result(self.root)['state'], 'resumed')
+
+    def test_a_finish_whose_apps_can_not_be_stopped_starts_again_what_it_stopped(self):
+        stop_writers = self.late_write_at_the_old_place()
+
+        def refused(out=print, note=None, own=()):
+            note([UNIT])
+            raise RuntimeError('nekoserver-app-backup.service is at work')
+
+        with mock.patch.object(migrate, 'stop_writers', refused):
+            self.assertEqual(self.finish(), 1)
+        self.assertEqual(self.started, [[UNIT]])
+        self.assertEqual(saved_journal(self.root)['undo']['stopped'], [])
+        result = last_result(self.root)
+        self.assertIn('Your apps could not be stopped for it', result['message'])
+        self.assertIn('The apps it had stopped are running again.', result['message'])
+        # Every drive it needs is here: Try again is the way, never "Finish without that drive".
+        self.assertNotIn('Finish without that drive', result['advice'])
+        with mock.patch.object(migrate, 'stop_writers', stop_writers):
+            self.assertEqual(self.run_job('retry'), 0)
+
+    def test_a_finish_that_fails_once_the_apps_started_never_says_they_stay_stopped(self):
+        self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
+        self.committed('move', kind='photos', to='media')
+        saved = storage_jobs.read_state('journal.json', self.root / 'state')
+        saved['undo'].update(here='ssd', to='media')
+        storage_jobs.write_state('journal.json', saved, self.root / 'state')
+
+        def stop_writers(out=print, note=None, own=()):
+            note([UNIT])
+            return [UNIT]
+
+        with (
+            mock.patch.object(migrate, 'stop_writers', stop_writers),
+            mock.patch.object(storage_jobs, 'retire_old', side_effect=OSError('the old folder could not be renamed')),
+        ):
+            self.assertEqual(self.finish(), 1)
+        self.assertEqual(self.started, [[UNIT]])
+        message = last_result(self.root)['message']
+        self.assertIn('the old folder could not be renamed', message)
+        self.assertNotIn('stay stopped', message)
+
+    def test_the_finish_adds_what_is_at_the_old_place_without_deleting_at_the_new(self):
+        # The new place is the truth after the commit point: what the old place has (here no
+        # record says it was copied) is added there, never with a delete.
         self.files(self.root / 'ssd/photos/immich-library', **{'late.jpg': 'meanwhile'})
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
         self.committed('move', kind='photos', to='media')
@@ -468,17 +629,43 @@ class FinishedAtTheStartTests(Marked):
         saved['undo'].update(here='ssd', to='media')
         storage_jobs.write_state('journal.json', saved, self.root / 'state')
         self.assertEqual(self.finish(), 0)
-        self.assertEqual(self.copies, [('ssd/photos/immich-library', True, False)])
+        # rsync's quick check: no whole-library read inside a change (the fifth review, 911).
+        self.assertEqual(self.copies, [('ssd/photos/immich-library', False, False)])
+        # What it replaces goes into a kept folder of its own at the top of the new drive.
+        self.assertEqual(self.kept, [Path(f'media/nekoserver-kept-photos-{ID}-1/photos/immich-library')])
+        self.assertTrue((self.root / 'media/photos/immich-library/x.jpg').exists())
+        self.assertIn('late.jpg', last_result(self.root)['message'])
 
     def test_a_finish_that_fails_is_tried_again_at_the_next_start(self):
         self.committed('use', phase='mount', drive='d4', change=[['storage', 'd4', {'uuid': 'u'}]])
         with mock.patch.object(storage_jobs, 'setup_again', side_effect=RuntimeError('setup failed')):
             self.assertEqual(self.finish(), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
-        self.assertEqual(last_result(self.root)['message'], 'Finishing the job at the start stopped: setup failed')
-        self.assertIn('Try again', last_result(self.root)['advice'])
-        self.assertIn('Give it up', last_result(self.root)['advice'])
+        self.assertEqual(last_result(self.root)['message'], 'Finishing the change at the start stopped. Setup failed.')
+        self.assertIn('press Retry', last_result(self.root)['advice'])
+        self.assertIn('Cancel this change', last_result(self.root)['advice'], 'a change that needs no drive')
         self.assertIsNotNone(saved_journal(self.root))
+
+    def test_a_finish_whose_setup_fails_on_a_step_without_the_drive_ends_the_job(self):
+        """As the live job: a drive added (and mounted) or given up is done, and a setup step
+        that does not use it failing is a problem to fix, not a stuck job."""
+        log = self.root / 'state' / f'setup-{ID}.log'
+
+        def setup(job):
+            log.write_text('PASS storage\nPASS capacity\nFAILED tailscale\nFinished: 30 of 32 steps done\n')
+            raise RuntimeError('the Tailscale sign-in has expired')
+
+        for action, change in (('use', {'uuid': 'u'}), ('release', None)):
+            self.committed(action, phase='mount', drive='d4', change=[['storage', 'd4', change]])
+            with (
+                mock.patch.object(storage_jobs, 'setup_again', setup),
+                mock.patch.object(storage_jobs, 'drop_fstab_line'),
+                mock.patch.object(storage_jobs.os.path, 'ismount', return_value=True),
+            ):
+                self.assertEqual(self.finish(), 1)
+            self.assertEqual(last_result(self.root)['state'], 'problem', action)
+            self.assertIn('the Tailscale sign-in has expired', last_result(self.root)['message'])
+            self.assertIsNone(saved_journal(self.root))
 
 
 class OldCopiesTests(Marked):
@@ -492,7 +679,16 @@ class OldCopiesTests(Marked):
         copies = storage_jobs.old_copies(self.config, measure=lambda paths: 5)
         self.assertEqual([(c['kind'], c['place'], c['bytes']) for c in copies], [('photos', 'ssd', 5)])
         self.assertEqual(copies[0]['at'], (ssd / f'nekoserver-old-photos-{ID}').stat().st_mtime)
-        self.assertEqual(self.run_job('delete_old', kind='movies', copy=ID, confirm='delete films and shows'), 1)
+        self.assertEqual(
+            self.run_job(
+                'delete_old',
+                kind='movies',
+                copy=self.copy_id('movies'),
+                saved_ok=True,
+                confirm='delete films and shows',
+            ),
+            1,
+        )
         self.assertIn('not there any more', last_result(self.root)['message'])
         self.assertTrue((self.root / 'elsewhere').is_dir())
 
@@ -520,7 +716,7 @@ class UseAndReleaseTests(Marked):
         self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 1)
         self.assertEqual(
             last_result(self.root)['message'],
-            'NekoServer does not use that disk: NekoServer keeps your apps or your media and backups on it. '
+            'NekoServer cannot use that disk. NekoServer stores your apps, or your media and backups, on it. '
             'Nothing was changed.',
         )
         self.assertFalse(self.settings[0].exists())
@@ -533,6 +729,7 @@ class UseAndReleaseTests(Marked):
             journal({'phase': 'format', 'partuuid': 'p-1', 'uuid': 'u-erased', 'partition': '/dev/sdc1'})
             return '/dev/sdc1'
 
+        self.page_showed(self.disk)
         with mock.patch.object(storage_jobs, 'erase', erase):
             self.assertEqual(self.run_job('use', how='erase', disk=self.asked(), confirm='4 TB AAAA'), 0)
         self.assertEqual(asked, [(self.asked()['by_id'], 'S-AAAA', self.asked()['size_bytes'], 'neko-d4')])
@@ -543,11 +740,23 @@ class UseAndReleaseTests(Marked):
     def test_a_drive_given_up_is_unmounted_by_its_place(self):
         mounted = self.root / 'drives/d3'
         with (
-            mock.patch.object(storage_jobs.os.path, 'ismount', lambda path: Path(path) == mounted),
+            # Mounted until the job's umount.
+            mock.patch.object(
+                storage_jobs.os.path, 'ismount', lambda path: Path(path) == mounted and not self.tools.called
+            ),
             mock.patch.object(storage_jobs, 'drop_fstab_line', return_value=None),
         ):
             self.assertEqual(self.run_job('release', drive='d3'), 0)
-        self.tools.assert_called_once_with(['umount', str(mounted)])
+        self.assertEqual(self.tools.call_args_list[0], mock.call(['umount', str(mounted)]))
+        self.assertNotIn('umount', [c.args[0][0] for c in self.tools.call_args_list[1:]])
+
+    def test_a_drive_name_leading_out_of_the_drives_folder_is_never_touched(self):
+        outside = self.root / 'outside'
+        outside.mkdir()
+        with mock.patch.object(storage_jobs, 'drop_fstab_line') as dropped:
+            storage_jobs.drive_let_go(storage_jobs.extra_mount_root() / '../outside')
+        dropped.assert_not_called()
+        self.assertTrue(outside.is_dir())
 
     def test_only_the_drives_own_line_leaves_fstab(self):
         fstab = self.root / 'fstab'
@@ -566,13 +775,19 @@ class UseAndReleaseTests(Marked):
     def test_setup_runs_again_with_the_persons_settings_and_a_log_of_its_own(self):
         called = []
         job = self.job('move', kind='photos', to='media')
-        with mock.patch.object(migrate, 'setup_again', lambda *given, **named: called.append(given)):
+        with mock.patch.object(migrate, 'setup_again', lambda *given, **named: called.append((given, named['strict']))):
             SETUP_AGAIN(job)
-        self.assertEqual(called, [(self.config, self.settings[-1], self.root / f'state/setup-{ID}.log')])
+        self.assertEqual(called, [((self.config, self.settings[-1], self.root / f'state/setup-{ID}.log'), True)])
+
+    def test_a_drive_given_up_does_not_count_a_step_that_was_already_failing(self):
+        called = []
+        with mock.patch.object(migrate, 'setup_again', lambda *given, **named: called.append(named['strict'])):
+            SETUP_AGAIN(self.job('release', drive='d3'))
+        self.assertEqual(called, [False])
 
 
 class MirrorJournalTests(Marked):
-    """Job D's resume and finish are mirror_add.py's (T2): this file turns their answers
+    """Job D's resume and finish are mirror_add.py's: this file turns their answers
     into the result the page shows."""
 
     def setUp(self):
@@ -580,7 +795,8 @@ class MirrorJournalTests(Marked):
         self.answer = {}
         fake = mock.Mock()
         fake.Context = lambda **named: named
-        fake.resume = lambda saved, ctx: self.answer
+        # mirror_add.resume clears the journal of every job it resumes.
+        fake.resume = lambda saved, ctx: ctx['clear']() or self.answer
         fake.finish = lambda saved, ctx: self.answer
         fake.run_job = lambda request, ctx: self.answer
         patch = mock.patch.dict(sys.modules, mirror_add=fake)
@@ -610,6 +826,28 @@ class MirrorJournalTests(Marked):
         job = self.job('mirror_add', array='md-md0')
         self.assertEqual(storage_jobs.mirror_result(job, self.answer), 0)
         self.assertFalse(last_result(self.root)['power_cut'])
+
+    def test_a_look_past_its_time_limit_is_an_answer_not_a_crash(self):
+        """A `btrfs replace status` that hangs is read as "could not be followed"."""
+        rc, said = storage_jobs.ran(['sleep', '5'], timeout=0.1)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('timed out', said)
+
+    def test_a_mirror_pool_not_open_keeps_its_journal_for_the_next_start(self):
+        self.answer = {'state': 'failed', 'message': 'The pool is not open. Restart the server once more.'}
+        self.cut(True)
+        job = self.job('mirror_add', array='md-md0')
+        self.assertEqual(storage_jobs.mirror_result(job, self.answer), 1)
+        self.assertTrue(saved_journal(self.root)['committed'])
+
+    def test_try_again_follows_a_mirror_copy_with_the_apps_running(self):
+        """Btrfs copies with the pool open: Try again stops nothing for the hours it waits."""
+        self.answer = {'state': 'done', 'message': 'Both drives again.'}
+        self.cut(True)
+        with mock.patch.object(migrate, 'stop_writers') as stop:
+            self.assertEqual(self.run_job('retry'), 0)
+        stop.assert_not_called()
+        self.assertEqual(last_result(self.root)['state'], 'resumed')
 
     def test_a_committed_mirror_job_is_waited_for_after_the_start(self):
         for answer, state, code in (('done', 'resumed', 0), ('failed', 'failed', 1)):

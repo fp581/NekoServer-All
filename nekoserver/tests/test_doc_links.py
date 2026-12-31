@@ -1,7 +1,8 @@
-"""Deep check plan 286: every relative link and #anchor in NekoServer's own guides leads
+"""Every relative link and #anchor in NekoServer's own guides leads
 somewhere, and a guide's section named in words (README.md, "Passwords") exists. A broken
 anchor opens the guide at its top, so the reader has to hunt for the part meant."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import unittest
 from pathlib import Path

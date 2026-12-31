@@ -19,7 +19,10 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 import neko_common
+from translatable import filled, technical
+from translatable import listed as listing  # restart_owed has a list of its own named listed
 from neko_common import (
+    OWN_FILE_MARK,
     VERSION,
     systemd_arg,
     safe_path,
@@ -32,6 +35,8 @@ from neko_common import (
 from installer import validate_config
 from modules import docker as docker_module
 import native_runtime
+import selinux_policy
+import setup_progress
 from neko_common import mounted_here
 
 # The settings file, next to the installer and in its preserved copy on the SSD.
@@ -55,7 +60,7 @@ def command_problem(name, why, timeout=60):
     look = LOOK_AT.get(name, 'sudo journalctl -n 50')
     if why == 'missing':
         return (
-            f'The program "{name}" is not installed on this PC, so this step cannot run yet. '
+            f'The program "{name}" is not installed on this server, so this step cannot run yet. '
             + (
                 'Setup installs Docker:  sudo bash install.sh  (after replacing Linux, install it with '
                 'recover.py install-docker --apply instead: RECOVERY.md, step 4). '
@@ -182,12 +187,15 @@ def mounts(config):
 
 
 @contextmanager
-def lock(config, changes_apps=True, patient=None, limit=1800):
+def lock(config, changes_apps=True, patient=None, limit=1800, asking=False):
     """The shared lock that backups and monthly updates hold too. A monthly update can
     start (and fail, keeping its journal) while this waits, so whatever changes or starts
     apps checks for an unfinished update again once the lock is held, right before it
     begins. Docker re-attachment and backup repair (changes_apps=False) stay allowed:
-    they may be what lets a stuck update finish."""
+    they may be what lets a stuck update finish. The download VPN's switch takes it with
+    changes_apps=False too, and checks for an unfinished job itself, to say so in the
+    dashboard's words (download_vpn.apply_once). `asking`: the run asks the person
+    things on the way, and lets the lock go while each question waits (set_aside)."""
     # The SSD folder comes from the settings file, so it is checked first (a plain absolute
     # path, no symlinks, not a system folder) and only the checked path is looked at.
     mount = neko_common.plain_folder(config['data_mount'])
@@ -196,20 +204,62 @@ def lock(config, changes_apps=True, patient=None, limit=1800):
     # be made on the system disk underneath (a lock the backups never see, and a folder
     # that later stops the SSD's own mount there).
     if not path.parent.is_dir() and not mounted_here(mount):
-        raise RuntimeError(f'The data SSD is not mounted at {mount}; connect it (or restart) and try again')
+        raise RuntimeError(f'The apps drive is not open at {mount}. Connect it, or restart the server, then try again')
     path.parent.mkdir(parents=True, exist_ok=True)
     if patient is None:
         patient, limit = how_patient(limit)
     with path.open('a') as stream:
         os.fchmod(stream.fileno(), 0o600)
-        wait_for(stream, patient, limit)
-        if changes_apps:
-            blocked = neko_common.pending_maintenance(
-                neko_common.MAINTENANCE_JOURNAL, 'Setup stopped before changing anything else.'
-            )
-            if blocked:
-                raise RuntimeError(blocked)
+        taken(stream, patient, limit, changes_apps)
+        if asking:
+            HELD.append((stream, changes_apps))
+        try:
+            yield
+        finally:
+            if asking:
+                HELD.remove((stream, changes_apps))
+
+
+# The shared lock while a run that asks the person holds it (lock with asking): let go
+# while a question waits for its answer (set_aside).
+HELD = []
+
+
+def taken(stream, patient, limit, changes_apps):
+    """The shared lock taken, and with changes_apps no unfinished monthly update left."""
+    wait_for(stream, patient, limit)
+    if changes_apps:
+        blocked = neko_common.pending_maintenance(
+            neko_common.MAINTENANCE_JOURNAL, 'Setup stopped before changing anything else.'
+        )
+        if blocked:
+            raise RuntimeError(blocked)
+
+
+@contextmanager
+def set_aside():
+    """While a question waits for the person, the lock taken with asking is let go: a
+    nightly backup is not held up by a question left open overnight. It is taken again
+    before the run goes on, after a backup or monthly update that started meanwhile
+    however long that takes, so the step is not failed half-way; Ctrl+C ends the run
+    without waiting for it. Not taken back (an unfinished monthly update found once it
+    is held), the whole run ends (setup_progress.RunEnds, which no step's own error
+    handling and no program run inside setup catches) rather than going on without
+    the lock."""
+    held = list(HELD)
+    for stream, _ in held:
+        fcntl.flock(stream, fcntl.LOCK_UN)
+    try:
         yield
+    except KeyboardInterrupt:
+        held = []
+        raise
+    finally:
+        for stream, changes_apps in held:
+            try:
+                taken(stream, True, None, changes_apps)
+            except RuntimeError as error:
+                raise setup_progress.RunEnds(str(error)) from None
 
 
 def guarded(context, step):
@@ -224,7 +274,7 @@ def guarded(context, step):
 
 def how_patient(limit):
     """(patient, limit) for a run that did not say: a run at a terminal waits; so does the
-    setup a Drives job runs again, for the seconds it gives (neko_common.LOCK_WAIT, T1-22)."""
+    setup a Drives job runs again, for the seconds it gives (neko_common.LOCK_WAIT)."""
     try:
         given = int(os.environ.get(neko_common.LOCK_WAIT, ''))
     except ValueError:
@@ -235,17 +285,32 @@ def how_patient(limit):
 
 
 # Said by every program that takes the lock (setup, account-setup.py, the recovery menu,
-# reattach), so it names no one command: "run install.sh again" sent the person who had
-# run account-setup.py or the recovery menu to the wrong one.
+# reattach), so it names no one command: "run install.sh again" would be wrong for the
+# person who ran account-setup.py or the recovery menu.
 BUSY = (
-    'A NekoServer backup or monthly update is running right now (the Backups page of the dashboard shows '
+    'A NekoServer backup, update or monthly check is running right now (the Backups page of the dashboard shows '
     'which one). Wait for it to finish (usually under an hour), then run the same command again.'
 )
 
 
+class Busy(RuntimeError):
+    """The shared lock is held by a backup or monthly update (said in BUSY's words)."""
+
+
+def say_waiting(limit):
+    """Tell the person the run waits for the lock, and for how long at most (`limit` seconds,
+    None: as long as it takes)."""
+    print(
+        'Waiting for a NekoServer backup, update or monthly check that is running right now to finish '
+        + (f'(up to {limit // 60} minutes)...' if limit is not None else '(your answers are kept)...'),
+        flush=True,
+    )
+
+
 def wait_for(stream, patient, limit=1800, sleep=None):
     """Take the shared lock. Night-time backups hold it too: an interactive run waits
-    for them (up to 30 minutes, saying so) instead of failing with a puzzling error."""
+    for them (up to `limit` seconds, or with None as long as they take, saying so)
+    instead of failing with a puzzling error."""
     import time
 
     sleep = sleep or time.sleep
@@ -255,14 +320,10 @@ def wait_for(stream, patient, limit=1800, sleep=None):
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return
         except BlockingIOError:
-            if not patient or waited >= limit:
-                raise RuntimeError(BUSY) from None
+            if not patient or (limit is not None and waited >= limit):
+                raise Busy(BUSY) from None
             if waited == 0:
-                print(
-                    'Waiting for a NekoServer backup that is running right now to finish '
-                    f'(up to {limit // 60} minutes)...',
-                    flush=True,
-                )
+                say_waiting(limit)
             sleep(5)
             waited += 5
 
@@ -292,7 +353,7 @@ def checkpoint(config, apply=False):
         or docker_release(version) is None
     ):
         raise RuntimeError(
-            'Checkpoint supports verified classic overlay2 Docker at the application SSD only'
+            'Checkpoint supports verified classic overlay2 Docker on the apps drive only'
             f' (found: driver {info.get("Driver")}, root {info.get("DockerRootDir")}, version {version or "unknown"})'
         )
     result = {
@@ -335,7 +396,7 @@ def verify_bundle(bundle, config):
     differ = differing(saved, config, ('data_mount', 'media_mount', 'storage'))
     if differ:
         raise RuntimeError(
-            f'the settings you named do not name the same drives as the settings kept with NekoServer on the SSD '
+            f'the settings you named do not name the same drives as the settings kept with NekoServer on the apps drive '
             f'({bundle / CONFIG_NAME}): {differ} differ. They may be another server\'s settings, or older ones. '
             f'Nothing was changed. Run the same command with  --config {bundle / CONFIG_NAME}'
         )
@@ -345,10 +406,10 @@ def verify_bundle(bundle, config):
 def differing(saved, config, keys):
     """The settings among `keys` whose values differ between `saved` and `config`, named
     for a person ("storage" is the drives), or ''. Said in the refusals that compare the
-    settings with what the SSD keeps: "Preserved installer storage configuration differs"
-    said neither what nor what to do, as with the drives of another server."""
+    settings with what the SSD keeps, so the person learns what differs (the drives of
+    another server, say), not only that something does."""
     words = {'storage': 'the drives (storage)', 'data_mount': 'data_mount', 'media_mount': 'media_mount'}
-    return ', '.join(words.get(key, key) for key in keys if saved.get(key) != config.get(key))
+    return listing([words.get(key, key) for key in keys if saved.get(key) != config.get(key)])
 
 
 def docker_release(text):
@@ -380,13 +441,12 @@ def runtime_problem(bundle, runs=None):
     binary = Path(bundle) / 'runtime/bin' / native_runtime.NAME
     if (runs or native_runtime.runs_here)(binary):
         return None
-    return (
-        'The NekoServer program kept on the SSD ('
-        + str(binary)
-        + ') was built on the earlier Linux and does not start '
-        'on this one, so Docker could not be started with it. Run  sudo bash install.sh  with your settings first: it '
-        'builds the program for this Linux and puts it in place of the kept copy (it stops at the Docker step, '
-        'which is expected). Then run reattach again. Nothing was changed.'
+    return filled(
+        'The NekoServer program kept on the apps drive ({binary}) was built on the earlier Linux and does not start '
+        'on this one, so Docker could not be started with it. Nothing was changed. Run  sudo bash install.sh  with '
+        'your settings first: it builds the program for this Linux and puts it in place of the kept copy (it stops '
+        'at the Docker step, which is expected). Then run reattach again.',
+        binary=technical(str(binary)),
     )
 
 
@@ -420,15 +480,19 @@ def install_docker(config, apply=False, family=None):
     ]
     if still:
         raise RuntimeError(
-            'Docker is running ('
-            + ', '.join(still)
-            + '). Stop it before reattaching:  sudo systemctl stop '
-            + ' '.join(DOCKER_UNITS)
+            filled(
+                'Docker is running ({units}). Stop it before reattaching:  {command}',
+                units=listing([technical(unit) for unit in still]),
+                command=technical('sudo systemctl stop ' + ' '.join(DOCKER_UNITS)),
+            )
         )
     return {
         'status': 'needs_setup',
         'installed': installed,
-        'reason': 'Docker is installed and stopped. Next:  sudo python3 ' + tool_path(config) + ' reattach',
+        'reason': filled(
+            'Docker is installed and stopped. Next, run:  {command}',
+            command=technical(f'sudo python3 {tool_path(config)} reattach'),
+        ),
     }
 
 
@@ -436,9 +500,11 @@ def docker_installed(config):
     """The Docker client and daemon programs are there."""
     if not (shutil.which('docker') and shutil.which('dockerd')):
         raise RuntimeError(
-            'Docker is not installed on this Linux yet. Install it (kept stopped) with  sudo python3 '
-            + tool_path(config)
-            + ' install-docker --apply  and run this again'
+            filled(
+                'Docker is not installed on this Linux yet. Install it (it is kept stopped) with  {command}  and '
+                'run this again',
+                command=technical(f'sudo python3 {tool_path(config)} install-docker --apply'),
+            )
         )
 
 
@@ -451,7 +517,7 @@ def docker_ready(config, wanted):
         if not docker_new_enough(installed, wanted):
             raise RuntimeError(
                 f'Install Docker {wanted} or newer (client and daemon) before reattachment: the apps last '
-                f'ran with Docker {wanted}, and an older one may not read their store. This PC has: {installed}. '
+                f'ran with Docker {wanted}, and an older one may not read their store. This server has: {installed}. '
                 'A Docker from the system\'s own packages (docker.io on Debian) is often older: remove it '
                 '(sudo apt remove docker.io) and install Docker\'s own with  sudo python3 '
                 + tool_path(config)
@@ -476,7 +542,7 @@ def saved_checkpoint(config, bundle):
     # file, by its real path (as source_import reads the source list).
     real = os.path.realpath(safe_path(record))
     if not (real.startswith(os.sep) and real.endswith('.json')):
-        raise RuntimeError(f'the record on the SSD ({record}) is not a .json file. Nothing was changed.')
+        raise RuntimeError(f'the record on the apps drive ({record}) is not a .json file. Nothing was changed.')
     with open(real, encoding='utf-8') as handle:
         saved = json.loads(handle.read())
     kept = Path(bundle) / CONFIG_NAME
@@ -486,7 +552,7 @@ def saved_checkpoint(config, bundle):
         or saved.get('driver') != 'overlay2'
     ):
         raise RuntimeError(
-            f'the record on the SSD ({record}) is not one this tool can use: it was made on another kind of PC '
+            f'the record on the apps drive ({record}) is not one this tool can use: it was made on another kind of PC '
             f'({saved.get("architecture") or "unknown"}, this one is {platform.machine()}) or for another kind of '
             'Docker store. Reattaching works only on the same kind (RECOVERY.md, "Replace the OS and reattach the '
             'existing store"). Nothing was changed. Set the apps up again with  sudo bash install.sh  and get your '
@@ -495,7 +561,7 @@ def saved_checkpoint(config, bundle):
     differ = differing(saved, config, ('storage', 'data_mount', 'media_mount'))
     if differ:
         raise RuntimeError(
-            f'the record on the SSD ({record}) was made for other drives than your settings name: {differ} differ. '
+            f'the record on the apps drive ({record}) was made for other drives than your settings name: {differ} differ. '
             'These may be another server\'s drives, or the settings older ones. Nothing was changed. Use the '
             f'settings of the server these drives come from:  --config {kept}'
         )
@@ -503,11 +569,16 @@ def saved_checkpoint(config, bundle):
     named, recorded = (media.get('uid', 1000), media.get('gid', 1000)), (saved.get('uid'), saved.get('gid'))
     if named != recorded:
         raise RuntimeError(
-            f'your settings name the media account {named[0]}:{named[1]}, but the apps\' files on this SSD belong '
+            f'your settings name the media account {named[0]}:{named[1]}, but the apps\' files on this drive belong '
             f'to {recorded[0]}:{recorded[1]} (the record {record}). Reattaching never changes who owns files. '
             f'Nothing was changed. Use the settings of the server these drives come from:  --config {kept}'
         )
     return saved
+
+
+def reattach_command(config):
+    """The command that reattaches for real, with the apps drive's UUID as its confirmation."""
+    return f"sudo python3 {tool_path(config)} reattach --apply --confirm {config['storage']['data_ssd']['uuid']}"
 
 
 def reattach(config, bundle, apply=False, confirm=''):
@@ -524,9 +595,11 @@ def reattach(config, bundle, apply=False, confirm=''):
         import host
 
         raise RuntimeError(
-            'Automatic reattachment supports x86_64 '
-            + ', '.join(f.label for f in host.FAMILIES)
-            + ' (this PC runs something else, so the steps in RECOVERY.md cannot be done automatically here)'
+            filled(
+                'Automatic reattachment supports x86_64 {families}. This server runs something else, so follow the '
+                'steps in RECOVERY.md by hand',
+                families=listing([f.label for f in host.FAMILIES], 'or'),
+            )
         )
     docker_ready(config, saved['docker_version'])
     daemon = safe_path(Path('/etc/docker/daemon.json'))
@@ -536,25 +609,25 @@ def reattach(config, bundle, apply=False, confirm=''):
     if default.exists() and docker_module.store_in_use(default):
         raise RuntimeError('Default Docker store contains data; manual migration required')
     override = safe_path(DOCKER_STORAGE_DROPIN)
-    if override.exists() and not override.read_text().startswith('# Managed by NekoServer\n'):
+    if override.exists() and not override.read_text().startswith(OWN_FILE_MARK + '\n'):
         raise RuntimeError('Unmanaged Docker guard preserved; review it first')
     if not apply:
         return {
             'status': 'needs_setup',
-            'reason': 'Preview passed; nothing was changed. To reattach for real, run:  sudo python3 '
-            + tool_path(config)
-            + ' reattach --apply --confirm '
-            + config['storage']['data_ssd']['uuid'],
+            'reason': filled(
+                'Preview passed; nothing was changed. To reattach for real, run:  {command}',
+                command=technical(reattach_command(config)),
+            ),
             'docker_version': saved['docker_version'],
         }
     require_root()
     if confirm != config['storage']['data_ssd']['uuid']:
         raise RuntimeError(
-            'Nothing was changed: reattaching needs your SSD\'s UUID after --confirm, '
-            'as a check that it is the right drive. Run:  sudo python3 '
-            + tool_path(config)
-            + ' reattach --apply --confirm '
-            + config['storage']['data_ssd']['uuid']
+            filled(
+                'Nothing was changed: reattaching needs the UUID of your apps drive after --confirm, as a check '
+                'that it is the right drive. Run:  {command}',
+                command=technical(reattach_command(config)),
+            )
         )
     with lock(config, changes_apps=False):
         start_reattached(config, daemon, desired, saved)
@@ -570,13 +643,16 @@ def start_reattached(config, daemon, desired, saved):
     does not run as the record says it must."""
     # Recheck disk identities immediately before writing OS configuration.
     mounts(config)
+    # Docker's start guard is a runtime copy on the SSD: where SELinux is on, its label
+    # (selinux_policy) must be known before it is written, or systemd refuses to run it.
+    selinux_policy.setup(config)
     docker_module.install_storage_guard(config)
     atomic_write(daemon, json.dumps(desired, indent=2) + '\n', 0o644)
     try:
         # A start tried by hand earlier (and refused) leaves systemd's "started too
         # often" count behind, which would refuse this start too.
         subprocess.run(['systemctl', 'reset-failed', *DOCKER_UNITS], capture_output=True, timeout=30, check=False)
-        command(['systemctl', 'enable', '--now', 'docker'], 90)
+        command(['systemctl', 'enable', '--now', 'docker'], docker_module.DOCKER_STARTS)
         actual = checkpoint(config)
         if not docker_new_enough(actual['docker_version'], saved['docker_version']):
             raise RuntimeError('Running Docker is older than the checkpoint')
@@ -599,7 +675,7 @@ def on_ssd(config, *parts):
     data = os.path.realpath(config['data_mount'])
     path = os.path.realpath(os.path.join(data, *parts))
     if not path.startswith(data + os.sep):
-        raise RuntimeError('Refusing a path that leaves the app SSD: ' + path)
+        raise RuntimeError('Refusing a path that leaves the apps drive: ' + path)
     return path
 
 
@@ -615,8 +691,8 @@ def validate_model(model, upload, database, ask=None):
     """The Immich Compose file a snapshot covers and a restore test rebuilds, with its photos
     at `upload` and its database at `database`: checked by the runtime (check-compose
     --upload --database, maintenance.rs snapshot_ok), with the update's own rules, so a file
-    the update installs is never one a snapshot refuses. The rules live once, there; this
-    kept a copy of its own, which already disagreed (the review of 0.47.0)."""
+    the update installs is never one a snapshot refuses. The rules live once, in the
+    runtime: a second copy here would drift from them."""
     import tempfile
 
     import native_runtime
@@ -660,7 +736,9 @@ def new_folder(config, path, kind):
     path = mount_path(path)
     parents = [Path(config['data_mount']) / kind, Path(config['media_mount']) / kind]
     if not any(path.parent == p for p in parents):
-        raise RuntimeError('Use a new named directory directly inside ' + kind + ' on the SSD or HDD')
+        raise RuntimeError(
+            filled('Use a new folder directly inside {kind} on the apps drive or the media drive', kind=technical(kind))
+        )
     if path.exists():
         raise RuntimeError('Recovery destination exists; use a new empty name')
     return path
@@ -769,8 +847,7 @@ def restart_owed(config, base=None, sleep=time.sleep):
     A recorded service still running when this begins may have an earlier stop on its way
     (Docker goes on stopping a container after `docker compose stop` timed out or was cut
     off): it is waited out (STOP_SETTLE), started again and checked once more before the
-    record goes, or that stop left Immich off with nothing to start it (the review of
-    0.47.2)."""
+    record goes, so that stop cannot leave Immich off with nothing to start it."""
     if not SNAPSHOT_RESUME.exists():
         return []
     try:
@@ -800,11 +877,15 @@ def restart_owed(config, base=None, sleep=time.sleep):
     running = running_now()
     if not set(services) <= running:
         raise RuntimeError(
-            'Immich did not start again ('
-            + ', '.join(sorted(set(services) - running))
-            + '); it is retried at the next boot, or run  sudo python3 '
-            + str(Path(config['data_mount']) / 'installer/releases' / ('v' + VERSION) / RECOVER_TOOL)
-            + ' resume'
+            filled(
+                'Immich did not start again ({services}). NekoServer tries again at the next start of the server; '
+                'to try now, run:  {command}',
+                services=listing([technical(name) for name in sorted(set(services) - running)]),
+                command=technical(
+                    f"sudo python3 {Path(config['data_mount']) / 'installer/releases' / ('v' + VERSION) / RECOVER_TOOL} "
+                    'resume'
+                ),
+            )
         )
     if SNAPSHOT_HOOK.exists():
         command(['systemctl', 'disable', '--quiet', SNAPSHOT_HOOK.name])
@@ -820,8 +901,8 @@ RESUME_WAIT = 3 * 3600  # as the runtime's own resumes wait for the lock
 def resume(config):
     """Restart Immich after a manual snapshot that was cut off (boot hook / recover.py resume).
     It waits for the lock, also with no one at the keyboard: at boot a nightly backup that
-    caught up often holds it, and giving up at once left Immich stopped until the next
-    restart (the review of 0.47.0)."""
+    caught up often holds it, and giving up at once would leave Immich stopped until the
+    next restart."""
     require_root()
     with lock(config, patient=True, limit=RESUME_WAIT):
         mounts(config)
@@ -879,8 +960,8 @@ def snapshot(config, destination, apply=False, config_path=None):
         }
     require_root()
     with lock(config):
-        # One cut off earlier: Immich runs again before anything else, once the drives are
-        # the ones setup chose (the review of 0.47.2: it was started before they were checked).
+        # One cut off earlier: Immich runs again before anything else, but only once the
+        # drives are checked to be the ones setup chose.
         mounts(config)
         restart_owed(config)
         # Everything recorded is read (and the drives re-checked) only now, under the lock.
@@ -1018,8 +1099,8 @@ def clear_left_bridge(port, run=None):
     """An earlier restore test's network on this port, left by a test that failed or was
     stopped (its containers stopped, not removed), removed with those stopped containers:
     Docker refuses a second network with the same bridge name, so the next test on the port
-    failed at its start (the audit of 0.46.2). A test still running is left alone (the port
-    check said so before). Returns the projects cleared."""
+    would fail at its start. A test still running is left alone (the port check said so
+    before). Returns the projects cleared."""
     run = run or command
     cleared = []
     for network in run(DOCKER + ['network', 'ls', '--filter', 'name=neko-restore-', '-q']).split():
@@ -1089,12 +1170,12 @@ def isolate_host(bridge, run=None):
         except RuntimeError as exc:
             raise RuntimeError(
                 f'The restore test was not started: the firewall rule that keeps the restored app from reaching '
-                f'this PC and the network could not be added ({exc}). Docker must manage the firewall with iptables '
+                f'this server and the network could not be added ({exc}). Docker must manage the firewall with iptables '
                 '(its DOCKER-USER chain).'
             ) from None
-    # 0.45.5's rule for this network dropped the traffic between the test's own apps too.
-    # It stays in the firewall until the PC restarts: removed once the right ones are in
-    # place (so the network is never left open meanwhile), each copy of it.
+    # An older rule for this network (within_passes=False) also dropped the traffic between
+    # the test's own apps. It stays in the firewall until the PC restarts, so each copy of
+    # it is removed here, once the right ones are in place (the network is never left open).
     for _ in range(20):
         try:
             run(['iptables', '-D', *firewall_rule('DOCKER-USER', bridge, within_passes=False)])
@@ -1279,8 +1360,7 @@ def staged_sql(lines):
     """The lines of a database dump for the restore rehearsal: pg_dump's own statement that
     empties the search path is swapped for one that keeps "public", and nothing else is
     touched. Only that statement as a whole line of the dump's own SQL is swapped, never the
-    same text inside the saved rows (review of 0.51.2: it was replaced anywhere in the
-    dump, so an album description holding it was changed in the rehearsal's copy)."""
+    same text inside the saved rows (an album description may hold it)."""
     in_rows = False  # between "COPY ... FROM stdin;" and "\.": the rows of a table
     for line in lines:
         bare = line.rstrip(b'\r\n')
@@ -1379,7 +1459,7 @@ def restore_test(config, snapshot_path, workspace, port=2284, apply=False, confi
     with lock(config):
         # Under the lock: a second test started at the same time waits here, so it never
         # takes the first one's new network and containers (made, not yet started) for ones
-        # a stopped test left (the review of 0.46.3).
+        # a stopped test left.
         clear_left_bridge(port)
         project = new_test_project()
         workspace.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

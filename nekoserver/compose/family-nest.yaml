@@ -1,0 +1,64 @@
+# Family Nest (modules/family_nest.py, FAMILY-NEST.md): rest-server keeps the restic
+# backups of the family members this server has a slot for. Each slot is a disk image of
+# its own size, mounted under /srv/nekoserver-nest/<slot> (the runtime's nest job mounts
+# them before Docker starts): rslave lets a slot made later appear here without a restart.
+# Append-only: a family member's login can add backups, never delete or change one. Old
+# backups are removed by this server's own maintenance job, with a key of its own.
+# Private repositories: each login reaches its own slot only. The logins (hashes only)
+# are in the auth folder on the app SSD.
+#
+# The nest is its own Tailscale machine (since 2.0.0-rc.3, docs/family-sharing-design.md
+# idea 1): rest-server lives in the network of the `tailscale` container, which joins the
+# owner's Tailscale as "<server>-nest" once the owner signs it in from the dashboard.
+# Sharing that machine with a family member lets them reach the backup service and
+# nothing else of this server, with no access rule. It runs tailscaled itself: the
+# image's start-up script waits only 60 seconds for a sign-in, then starts over with a new
+# sign-in link (seen on the VMs). Its state (who it is) stays on the app SSD, so it is
+# the same machine after a restart.
+#
+# The port stays on this server's own Tailscale address too, for slots paired before.
+# Docker forwards to it whichever network card a packet arrives on, so a home-network
+# device routed to that address by hand reaches the login (FAMILY-NEST.md, Security
+# notes). Setup fills in the NEKO_ values; the defaults after ":-" are only for
+# `docker compose config` in CI.
+services:
+  tailscale:
+    # Tailscale's own stable tag: the daily check finds each new stable release and the
+    # update night installs it once it has settled, checks that the nest is still the
+    # same signed-in machine and puts the previous image back when it is not
+    # (MONTHLY-MAINTENANCE.md, "Parts beside the apps").
+    image: tailscale/tailscale:stable
+    container_name: nekoserver-nest-tailscale
+    entrypoint:
+      - tailscaled
+      - --state=/var/lib/tailscale/tailscaled.state
+      - --tun=userspace-networking
+    ports:
+      - "${NEKO_NEST_BIND:-127.0.0.1}:${NEKO_NEST_PORT:-8765}:${NEKO_NEST_PORT:-8765}"
+    volumes:
+      - "${NEKO_NEST_TAILSCALE:-/srv/nekoserver/nest/tailscale}:/var/lib/tailscale"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+  rest-server:
+    # rest-server publishes only full versions and latest (no tag that moves within a
+    # major), so latest, held by the update night's rule for a new major and by its
+    # check that the logins, append-only and private repositories still hold.
+    image: restic/rest-server:latest
+    container_name: nekoserver-nest
+    network_mode: service:tailscale
+    environment:
+      PASSWORD_FILE: /auth/.htpasswd
+      OPTIONS: "--append-only --private-repos --listen :${NEKO_NEST_PORT:-8765}"
+    volumes:
+      - "${NEKO_NEST_MOUNTS:-/srv/nekoserver-nest}:/data:rslave"
+      - "${NEKO_NEST_AUTH:-/srv/nekoserver/nest/auth}:/auth"
+    depends_on:
+      - tailscale
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL

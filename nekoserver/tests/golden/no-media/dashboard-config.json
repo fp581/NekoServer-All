@@ -25,7 +25,7 @@
     "external_backup_uuid": "1a2b3c4d-0003-4000-8000-00000000cccc"
   },
   "music": {
-    "backup_enabled": true
+    "backup_enabled": false
   },
   "monitoring": {
     "enabled": true,
@@ -34,6 +34,13 @@
   "dashboard": {
     "smart_interval_seconds": 1800,
     "interval_seconds": 60
+  },
+  "maintenance": {
+    "update_day": "Wed",
+    "security_updates": true,
+    "system_updates_monthly": true,
+    "settle_days": 7,
+    "nekoserver_auto_upgrade": true
   },
   "heartbeat": {
     "interval_seconds": 300
@@ -62,6 +69,290 @@
     "wanted": false
   },
   "acceptance_scope": "de9ea00b5b06acd84b1e3c8bdf7a402966e5ac5944a80377ccda6393b48bfdc3",
+  "add_apps": {
+    "items": [
+      {
+        "id": "media_photos",
+        "title": "Photos and phone backup - Immich",
+        "explanation": "Store and browse your photos and back them up from your phone.",
+        "small": null,
+        "requires": "Room on the apps drive for your photos, and the free Immich app on your phone.",
+        "part": "apps",
+        "under": null,
+        "step": "photos",
+        "apps": [
+          "immich"
+        ],
+        "on": false,
+        "way": "add",
+        "why": null,
+        "needs": null,
+        "not_here": null,
+        "choice": null,
+        "guide": null
+      },
+      {
+        "id": "media_movies",
+        "title": "Films and shows - Jellyfin",
+        "explanation": "Watch your films and shows.",
+        "small": "Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Bazarr (subtitles), Prowlarr and qBittorrent.",
+        "requires": "Room on the media drive for your films and shows.",
+        "part": "apps",
+        "under": null,
+        "step": "media",
+        "apps": [
+          "jellyfin"
+        ],
+        "on": false,
+        "way": "add",
+        "why": null,
+        "needs": null,
+        "not_here": null,
+        "choice": {
+          "label": "Also find and download new ones",
+          "hint": "Finds and downloads films and shows you are entitled to, and adds them to your library. You choose where it searches later.",
+          "default": true
+        },
+        "guide": null
+      },
+      {
+        "id": "movies_downloads",
+        "title": "Also find and download new ones",
+        "explanation": "Finds and downloads films and shows you are entitled to, and adds them to your library. You choose where it searches later.",
+        "small": null,
+        "requires": "Room for what is downloaded. You choose the download sources in Prowlarr.",
+        "part": "apps",
+        "under": "media_movies",
+        "step": "media",
+        "apps": [
+          "seerr",
+          "sonarr",
+          "radarr",
+          "bazarr"
+        ],
+        "on": true,
+        "way": "add",
+        "why": null,
+        "needs": "Films and shows - Jellyfin",
+        "not_here": null,
+        "choice": null,
+        "guide": null
+      },
+      {
+        "id": "media_music",
+        "title": "Music - Navidrome",
+        "explanation": "Stream your music collection.",
+        "small": "Navidrome. With finding and downloading: Lidarr, Prowlarr and qBittorrent.",
+        "requires": "Room on the apps drive for your music.",
+        "part": "apps",
+        "under": null,
+        "step": "music",
+        "apps": [
+          "navidrome"
+        ],
+        "on": false,
+        "way": "add",
+        "why": null,
+        "needs": null,
+        "not_here": null,
+        "choice": {
+          "label": "Also find and download new ones",
+          "hint": "Finds and downloads music you are entitled to, and adds it to your library. You choose where it searches later.",
+          "default": true
+        },
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/MUSIC.md"
+      },
+      {
+        "id": "music_downloads",
+        "title": "Also find and download new ones",
+        "explanation": "Finds and downloads music you are entitled to, and adds it to your library. You choose where it searches later.",
+        "small": null,
+        "requires": "Room for what is downloaded. You choose the download sources in Prowlarr.",
+        "part": "apps",
+        "under": "media_music",
+        "step": "media",
+        "apps": [
+          "lidarr"
+        ],
+        "on": true,
+        "way": "add",
+        "why": null,
+        "needs": "Music - Navidrome",
+        "not_here": null,
+        "choice": null,
+        "guide": null
+      },
+      {
+        "id": "nextcloud",
+        "title": "Personal files - Nextcloud",
+        "explanation": "Access your files from your devices.",
+        "small": null,
+        "requires": "Room on the media drive for your files.",
+        "part": "apps",
+        "under": null,
+        "step": "nextcloud",
+        "apps": [
+          "nextcloud"
+        ],
+        "on": true,
+        "way": "add",
+        "why": null,
+        "needs": null,
+        "not_here": null,
+        "choice": null,
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/NEXTCLOUD.md"
+      },
+      {
+        "id": "tv",
+        "title": "Steam on your TV",
+        "explanation": "For a TV plugged into this server: Steam with controller and graphics support, Remote Play from your gaming PC, Bluetooth for a controller and a YouTube shortcut. Leave it off if this server has no TV.",
+        "small": null,
+        "requires": "A TV plugged into this server, and a desktop (a graphical session) on it. A controller is optional.",
+        "part": "extras",
+        "under": null,
+        "step": "tv",
+        "apps": [],
+        "on": true,
+        "way": "add",
+        "why": null,
+        "needs": null,
+        "not_here": null,
+        "choice": {
+          "label": "Open Steam in Big Picture mode when this server starts",
+          "hint": "Big Picture is Steam's full-screen view, made for a TV and a controller.",
+          "default": false
+        },
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/TV-SETUP.md"
+      },
+      {
+        "id": "notifications",
+        "title": "Send alerts to my phone",
+        "explanation": "A message on your phone, through the free ntfy app, when a backup or an app fails.",
+        "small": null,
+        "requires": "The free ntfy app on your phone, and the address of your alerts topic.",
+        "part": "extras",
+        "under": null,
+        "step": "notifications",
+        "apps": [],
+        "on": true,
+        "way": "terminal",
+        "why": "Setup asks for the address of your alerts topic, so phone alerts are added by running setup again in a terminal on the server.",
+        "needs": null,
+        "not_here": null,
+        "choice": null,
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/NOTIFICATIONS.md"
+      },
+      {
+        "id": "heartbeat",
+        "title": "Warn me if the server stops checking in",
+        "explanation": "This server checks in with an outside service you choose (Healthchecks.io, say). When the check-ins stop, after a power cut for example, that service warns you.",
+        "small": null,
+        "requires": "A free account at an outside check-in service (Healthchecks.io, say), and its check-in address.",
+        "part": "extras",
+        "under": null,
+        "step": "heartbeat",
+        "apps": [],
+        "on": true,
+        "way": "terminal",
+        "why": "Setup asks for the check-in address of the outside service, so outage warnings are added by running setup again in a terminal on the server.",
+        "needs": null,
+        "not_here": null,
+        "choice": null,
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/HEARTBEAT.md"
+      },
+      {
+        "id": "assistant",
+        "title": "Add a local AI assistant",
+        "explanation": "Ask Neko, in the dashboard: it explains what the dashboard shows and what to do about a problem. It can suggest a fix, and the fix runs only when you say so. Its model runs on this server. Setup shows how much memory each model needs before you choose one.",
+        "small": null,
+        "requires": "Several GB of free memory for its model, and room for it on the apps drive.",
+        "part": "extras",
+        "under": null,
+        "step": "assistant",
+        "apps": [],
+        "on": false,
+        "way": "terminal",
+        "why": "Setup shows how much memory each model needs and asks which one to use, so the assistant is added by running setup again in a terminal on the server.",
+        "needs": null,
+        "not_here": null,
+        "choice": null,
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/ASSISTANT.md"
+      },
+      {
+        "id": "download_vpn",
+        "title": "Downloads through a VPN",
+        "explanation": "qBittorrent's downloads and Prowlarr's searches go through your VPN provider instead of your home address. When the VPN is down, qBittorrent downloads nothing. Your other apps do not change. Setup asks for your provider's WireGuard or OpenVPN file.",
+        "small": "Free VPN plans usually forbid torrents. Streaming in Jellyfin still uses your home address.",
+        "requires": "A paid VPN plan that allows torrents, and your provider's WireGuard (.conf) or OpenVPN (.ovpn) file.",
+        "part": "extras",
+        "under": null,
+        "step": "media",
+        "apps": [],
+        "on": false,
+        "way": "card",
+        "why": "Switch it on with your VPN file on the Downloads through a VPN card, on the Apps page.",
+        "needs": "Also find and download new ones (in Films and shows, or in Music)",
+        "not_here": null,
+        "choice": null,
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/DOWNLOAD-VPN.md"
+      },
+      {
+        "id": "family_nest",
+        "title": "Family Nest - backups with family",
+        "explanation": "Back up your photos, your Nextcloud files and other folders to a family member's NekoServer in another house, and keep room here for theirs. Backups are encrypted and travel over Tailscale only. The server that stores them cleans up old ones. You set it up on the dashboard.",
+        "small": "No ports are opened on your router.",
+        "requires": "This server signed in to Tailscale, and a family member who runs NekoServer too.",
+        "part": "extras",
+        "under": null,
+        "step": "family_nest",
+        "apps": [],
+        "on": false,
+        "way": "add",
+        "why": null,
+        "needs": null,
+        "not_here": null,
+        "choice": null,
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/FAMILY-NEST.md"
+      },
+      {
+        "id": "network_storage",
+        "title": "My media and backup drives are in a NAS (a storage device on my home network)",
+        "explanation": "For a NAS that offers iSCSI disks (a WD My Cloud EX, Synology, QNAP...) or shares folders over NFS. The apps drive stays on this server. Setup asks for the NAS's address, sees which of the two it offers, and asks which disks or folders to use. It never formats one, and it tests a shared folder before using it. This is new: it was tested in a lab, not yet on many real NAS boxes (SUPPORT.md).",
+        "small": null,
+        "requires": "A NAS on your home network that offers iSCSI disks or NFS shared folders.",
+        "part": "extras",
+        "under": null,
+        "step": "network_storage",
+        "apps": [],
+        "on": false,
+        "way": "terminal",
+        "why": "Setup asks for the NAS's address and which of its disks or folders to use, so a NAS is added by running setup again in a terminal on the server.",
+        "needs": null,
+        "not_here": null,
+        "choice": null,
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/STORAGE.md"
+      },
+      {
+        "id": "backup_cards",
+        "title": "Backup cards",
+        "explanation": "Copy your photos and documents onto SD cards or USB sticks you keep somewhere else. Each night a card is plugged in, NekoServer adds what is new. When a card is full, it asks for the next one. You choose the cards on the dashboard. The copies are not encrypted, so keep the cards somewhere safe.",
+        "small": "What is copied: Immich's original photos and videos, and Nextcloud's files. NekoServer never formats a card.",
+        "requires": "SD cards or USB sticks, formatted ext4 or exFAT.",
+        "part": "extras",
+        "under": null,
+        "step": "backup_cards",
+        "apps": [],
+        "on": false,
+        "way": "add",
+        "why": null,
+        "needs": null,
+        "not_here": null,
+        "choice": null,
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/BACKUP-CARDS.md"
+      }
+    ],
+    "remove": "To remove an app or an extra, run setup again in a terminal on the server (sudo bash install.sh) and switch it off on its first page. Its data stays saved."
+  },
   "timezone": {
     "zone": "UTC",
     "follows_this_pc": false
@@ -72,6 +363,7 @@
     "assistant",
     "cloud",
     "dashboard",
+    "family_nest",
     "foundation",
     "full",
     "heartbeat",

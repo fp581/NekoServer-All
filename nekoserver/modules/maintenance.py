@@ -7,7 +7,9 @@ import re
 import subprocess
 import sys
 
+import host
 import native_runtime
+from translatable import counted, filled, technical
 from neko_common import (
     SYSTEMD_UNITS,
     VERSION,
@@ -20,9 +22,9 @@ from neko_common import (
     write_units,
     job_times,
 )
-from neko_common import MAINTENANCE_JOURNAL, RECOVERY, maintenance_running, whole_number
+from neko_common import MAINTENANCE_JOURNAL, NEEDS_ROOT, RECOVERY, SHARED, maintenance_running, whole_number
 
-# No photo_backup: since v0.21.1 the monthly snapshot stays on the HDD, so a missing
+# No photo_backup: the monthly snapshot stays on the HDD, so a missing
 # or unconfigured USB drive must not block monthly updates.
 DEPENDENCIES = ['docker', 'recovery', 'photos', 'nextcloud']
 DESCRIPTION = (
@@ -39,22 +41,39 @@ UPGRADE_RESUME = 'nekoserver-upgrade-resume.service'
 # Streaming in Jellyfin: what the plugin writes into its two libraries' folders is brought
 # into Jellyfin (streaming_sync.rs), started by the folders changing.
 STREAMING_WATCH = 'nekoserver-streaming-sync.path'
+# The same check every 10 minutes: a folder watch is not recursive, so a new episode in a
+# season folder that is there already is not seen by it.
+STREAMING_TIMER = 'nekoserver-streaming-sync.timer'
+STREAMING_STARTERS = (STREAMING_WATCH, STREAMING_TIMER)
 STREAMING_SYNC = 'nekoserver-streaming-sync.service'
 UPGRADE_JOURNAL = str(RECOVERY['upgrade'][0])
 DAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 
 
+# A maintenance switch that is not true or false.
+MUST_BE_BOOLEAN = '"{key}" under "maintenance" in my-config.json must be true or false. Setup stops until it is fixed.'
+
+
 def options(config):
     opts = config.get('maintenance', {})
     if not isinstance(opts, dict):
-        raise RuntimeError('maintenance must be an object')
+        raise RuntimeError(
+            '"maintenance" in my-config.json must be a section in braces ({ ... }). Setup stops until it is fixed.'
+        )
     # The monthly time setup asked for (backup_times), carried in "time" for the runtime,
     # which reads it from this step's settings file (maintenance.rs again_next_night).
     opts = {**opts, 'time': job_times(config)['monthly']}
     time = opts['time']
     zone = host_timezone(config)
     if not (Path('/usr/share/zoneinfo') / zone).is_file():
-        raise RuntimeError('Use an installed IANA maintenance timezone')
+        raise RuntimeError(
+            filled(
+                'The time zone for the monthly check, {zone}, is not one this server knows (it must be a name from '
+                '/usr/share/zoneinfo, such as Europe/London). Set "timezone" in my-config.json to such a name, or to '
+                '"auto" for this server\'s own time zone. Setup stops until it is fixed.',
+                zone=technical(str(zone)),
+            )
+        )
     for key, default, low, high in (
         ('minimum_free_gb', 20, 2, 100000),
         ('health_wait_seconds', 300, 30, 1800),
@@ -69,18 +88,38 @@ def options(config):
         value = opts.get(key, '')
         if not isinstance(value, str) or not re.fullmatch(pattern, value.strip()):
             raise RuntimeError(
-                'Invalid maintenance.' + key + ': leave it empty, or use the version the dashboard shows'
+                filled(
+                    '"{key}" under "maintenance" in my-config.json is not a version: leave it empty, or use the '
+                    'version the dashboard shows. Setup stops until it is fixed.',
+                    key=technical(key),
+                )
             )
     if opts.get('nekoserver_channel', 'stable') not in ('beta', 'stable'):
-        raise RuntimeError('Invalid maintenance.nekoserver_channel: use "beta" or "stable"')
+        raise RuntimeError(
+            '"nekoserver_channel" under "maintenance" in my-config.json must be "beta" or "stable". Setup stops until '
+            'it is fixed.'
+        )
     if not isinstance(opts.get('nekoserver_auto_upgrade', True), bool):
-        raise RuntimeError('Invalid maintenance.nekoserver_auto_upgrade: use true or false')
+        raise RuntimeError(filled(MUST_BE_BOOLEAN, key=technical('nekoserver_auto_upgrade')))
+    # The system's own updates (runtime system_update.rs): security updates on the weekly
+    # update night, the rest on the monthly night. On unless set to false.
+    for key in ('security_updates', 'system_updates_monthly'):
+        if not isinstance(opts.get(key, True), bool):
+            raise RuntimeError(filled(MUST_BE_BOOLEAN, key=technical(key)))
     if opts.get('update_day', 'Wed') not in DAYS:
-        raise RuntimeError('Invalid maintenance.update_day: use Mon, Tue, Wed, Thu, Fri, Sat or Sun')
+        raise RuntimeError(
+            '"update_day" under "maintenance" in my-config.json must be Mon, Tue, Wed, Thu, Fri, Sat or Sun. Setup '
+            'stops until it is fixed.'
+        )
     if int(time[:2]) >= opts.get('night_end_hour', 6):
         raise RuntimeError(
-            f'The monthly check must start at night, before {opts.get("night_end_hour", 6):02d}:00 '
-            f'(maintenance.night_end_hour), not at {time}: choose an earlier monthly backup time'
+            filled(
+                'The monthly check must start at night, before {end} ("night_end_hour" under "maintenance" in '
+                'my-config.json), and it is set to {time}. Choose an earlier monthly backup time, then run setup '
+                'again.',
+                end=f'{opts.get("night_end_hour", 6):02d}:00',
+                time=time,
+            )
         )
     return opts
 
@@ -88,12 +127,14 @@ def options(config):
 def guard_settings(config):
     """What the monthly update's own settings file holds: the settings with the monthly
     time resolved (options) and the folders setup decided (`paths`): the update reads them
-    and never works them out again (the review of 0.47.0: this file had none)."""
+    and never works them out again."""
     return {**config, 'maintenance': options(config), 'paths': native_runtime.saved_paths(config)}
 
 
 # A one-off job that may take as long as it needs (finishing or undoing a run).
 ONESHOT = '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+# A one-off job that is stopped when it takes more than half an hour.
+ONESHOT_HALF_HOUR = '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
 
 
 def night_job(description, shared, zone, limit, start, finish):
@@ -116,6 +157,15 @@ def definitions(config, binary, guard):
     # This release's files on the SSD (modules/recovery.py keeps them there).
     bundle = Path(config['data_mount']) / 'installer/releases' / ('v' + VERSION)
     shared = f'RequiresMountsFor={config["data_mount"]} {config["media_mount"]}\nAfter=docker.service\nRequires=docker.service\n'
+    # The jobs that install want Docker, never require it: setup and Docker's own package
+    # stop or restart docker.service, and with it required systemd would stop the job
+    # half-way through the install. The same goes for a USB drive that drops out for a
+    # moment: an upgrade (its way back, too) requires only the app SSD, where its files
+    # are; the system's updates require no drive at all (a USB apps SSD that resets while
+    # every app restarts must never stop apt or dnf mid-install). That job checks the
+    # drives as it starts, and a drive lost later costs only its report.
+    wants_docker = 'After=docker.service\nWants=docker.service\n'
+    installing = f'RequiresMountsFor={config["data_mount"]}\n' + wants_docker
     # A rollback is never cut off part-way (that would leave the apps stopped): it may
     # take as long as it needs. Each step inside it has its own time limit.
     return {
@@ -164,30 +214,56 @@ def definitions(config, binary, guard):
         ),
         # "Upgrade NekoServer" on the dashboard: this release's upgrade.py, kept on the SSD
         # with the settings it runs with. Never stopped part-way by a time limit: it
-        # ends by itself, either upgraded or put back on this release.
+        # ends by itself, either upgraded or put back on this release. The dashboard
+        # starts it only with every drive there (control.rs start_upgrade).
         'nekoserver-upgrade@.service': '[Unit]\nDescription=NekoServer upgrade to %i\n'
-        + shared
+        + installing
         + ONESHOT
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/upgrade.py run --tag %i --config {bundle}/config.json\n',
+        # The system's own updates (%i: security, on the weekly update night; all, on the
+        # monthly night), started by those nights once their own work went well. Never
+        # a question from the package tools; never cut off part-way by a time limit
+        # shorter than an update needs. The system's usual file mode (UMask 0022): the
+        # stricter one of NekoServer's own jobs would leave installed files unreadable.
+        'nekoserver-system-update@.service': '[Unit]\nDescription=NekoServer install the system updates (%i)\n'
+        + wants_docker
+        + f'[Service]\nType=oneshot\nUMask=0022\nEnvironment=TZ={zone}\nEnvironment=DEBIAN_FRONTEND=noninteractive\n'
+        # zypper waits up to 10 minutes for another zypper or PackageKit to finish.
+        + 'Environment=ZYPP_LOCK_TIMEOUT=600\n'
+        + 'TimeoutStartSec=7h\n'
+        + f'ExecStart={binary} system-update --kind %i --config {guard}\n',
         # "Add them" or "No thanks" on the dashboard (%i: yes or no), for the recommended
         # download sources an update found Prowlarr lacking (media-connect.py).
         'nekoserver-recommended-sources@.service': '[Unit]\nDescription=NekoServer answer %i to the new recommended download sources\n'
         + shared
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
+        + ONESHOT_HALF_HOUR
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/media-connect.py --config {bundle}/config.json'
         + ' --indexers --no-picker --apply --answer-recommended %i\n',
         # The TMDB key pasted on the dashboard (control.rs keeps it in its own folder in the
         # SSD's secrets, shared.json "streaming_key"), given to streaming in Jellyfin;
-        # p2p_stream.py removes it once read.
+        # p2p_stream.py removes it once it is given (or refused by TMDB).
         'nekoserver-streaming-key.service': '[Unit]\nDescription=NekoServer give streaming in Jellyfin its TMDB key\n'
         + shared
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=15min\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/p2p_stream.py set-key --config {bundle}/config.json\n',
-        # After a restart that cut an upgrade off: put the server back on the release it
-        # had (only while the upgrade's record is there).
-        UPGRADE_RESUME: '[Unit]\nDescription=NekoServer finish an interrupted upgrade\n'
+        # The download VPN switched on or off, or given a new file, on the dashboard
+        # (control.rs keeps the file and the switch in the SSD's secrets): qBittorrent
+        # and Prowlarr set up for it (download_vpn.py). It may wait for a backup that holds
+        # the shared lock, and set up again a change made meanwhile, so it has longer.
+        SHARED['download_vpn']['service']: '[Unit]\nDescription=NekoServer set up downloads through a VPN\n'
         + shared
-        + f'ConditionPathExists={UPGRADE_JOURNAL}\n'
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=90min\n'
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/download_vpn.py apply --config {bundle}/config.json\n',
+        # After a restart that cut an upgrade off: put the server back on the release it
+        # had (only while the upgrade's record is there). At boot it waits for the media
+        # drive, as the setup it runs needs it; cut off by a drive that drops out, it runs
+        # again when the drive is back (drive_return.rs), as its record is still there.
+        UPGRADE_RESUME: '[Unit]\nDescription=NekoServer finish an interrupted upgrade\n'
+        + f'RequiresMountsFor={config["media_mount"]}\n'
+        + installing
+        # The cut-off backups are finished first: they wait for the lock this job holds, and
+        # the older release's setup it runs waits for them.
+        + f'After=nekoserver-app-resume.service nekoserver-host-resume.service\nConditionPathExists={UPGRADE_JOURNAL}\n'
         + ONESHOT
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/upgrade.py resume --config {bundle}/config.json\n'
         + '[Install]\nWantedBy=multi-user.target\n',
@@ -201,13 +277,24 @@ def definitions(config, binary, guard):
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=4h\n'
         + f'ExecStart={binary} update-check --config {guard}\n',
         # The System tab's daily look at the Linux updates waiting and whether a restart
-        # is needed: read-only, it never installs or refreshes a package.
+        # is needed: it refreshes the package lists only, and never installs a package.
+        # The system's usual file mode (UMask 0022), so the lists it refreshes stay
+        # readable to the package tools run by a person; its own answer is written private.
+        # It needs only the SSD it writes to: it looks also when Docker cannot start after
+        # the night's updates or the media drive is away, when the System tab is read most.
+        # It waits for the network, as the look a start catches up on runs at once.
         'nekoserver-system-check.service': '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n'
-        + shared
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
-        + f'ExecStart=/usr/bin/python3 -Es {bundle}/system_updates.py check --config {bundle}/config.json\n',
+        + f'RequiresMountsFor={config["data_mount"]}\n'
+        + 'After=network-online.target\nWants=network-online.target\n'
+        + ONESHOT_HALF_HOUR.replace('UMask=0077', 'UMask=0022')
+        # zypper waits up to 5 minutes for PackageKit or YaST, within the 10 minutes each of
+        # its queries may take (system_check.rs QUERY_TIMEOUT).
+        + 'Environment=ZYPP_LOCK_TIMEOUT=300\n'
+        + f'ExecStart={binary} system-check --config {guard}\n',
+        # Also once after each start, so a restart that finished the night's system updates
+        # is not followed by a day of listing them as waiting.
         SYSTEM_TIMER: '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n[Timer]\n'
-        f'OnCalendar=*-*-* 13:51:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
+        f'OnCalendar=*-*-* 13:51:00 {zone}\nOnBootSec=10min\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         CHECK_TIMER: '[Unit]\nDescription=NekoServer daily check for app updates\n[Timer]\n'
         f'OnCalendar=*-*-* 13:41:00 {zone}\nPersistent=true\n[Install]\nWantedBy=timers.target\n',
         **(streaming_units(config, binary, guard) if streaming_on(config) else {}),
@@ -225,8 +312,10 @@ def streaming_units(config, binary, guard):
     """A search in Jellyfin makes P2P Stream write what it found into its two folders, and
     the plugin's own quick scan does not always bring it into Jellyfin. Each new entry in
     either folder starts the runtime's check, which asks Jellyfin to scan that library when
-    something is missing (streaming_sync.rs). A folder's changes only: nothing runs on a
-    timer."""
+    something is missing (streaming_sync.rs). The watch sees the two folders only, not the
+    seasons inside a show (systemd's folder watches are not recursive), so a timer runs the
+    same check every 10 minutes too; it looks only at the title and season folders that
+    changed since its last check, so it costs next to nothing when nothing did."""
     import p2p_stream
 
     catalog = Path(config['data_mount']).joinpath(*p2p_stream.CATALOG_ON_SSD)
@@ -234,6 +323,9 @@ def streaming_units(config, binary, guard):
     return {
         STREAMING_WATCH: '[Unit]\nDescription=NekoServer watch for films and shows found in Jellyfin\'s search\n'
         + f'[Path]\n{watched}Unit={STREAMING_SYNC}\n[Install]\nWantedBy=paths.target\n',
+        STREAMING_TIMER: '[Unit]\nDescription=NekoServer look for new episodes found in Jellyfin\'s search\n'
+        + f'[Timer]\nOnBootSec=5min\nOnUnitActiveSec=10min\nAccuracySec=1min\nUnit={STREAMING_SYNC}\n'
+        + '[Install]\nWantedBy=timers.target\n',
         STREAMING_SYNC: '[Unit]\nDescription=NekoServer bring films and shows found in Jellyfin\'s search into its libraries\n'
         + f'RequiresMountsFor={config["data_mount"]}\nAfter=docker.service\n'
         + '[Service]\nType=oneshot\nUMask=0077\nNice=10\nTimeoutStartSec=10min\n'
@@ -242,16 +334,18 @@ def streaming_units(config, binary, guard):
 
 
 def streaming_watch(config, run=subprocess.run):
-    """The folder watch on while streaming in Jellyfin is set up; switched off (and its
-    files removed) when it no longer is."""
+    """The folder watch and its timer on while streaming in Jellyfin is set up; switched
+    off (and their files removed) when it no longer is."""
     if streaming_on(config):
-        run(['systemctl', 'enable', '--now', STREAMING_WATCH], check=True, capture_output=True, timeout=120)
+        for unit in STREAMING_STARTERS:
+            run(['systemctl', 'enable', '--now', unit], check=True, capture_output=True, timeout=120)
         return
-    watch = safe_path(SYSTEMD_UNITS / STREAMING_WATCH)
-    if not watch.exists():
+    there = [unit for unit in STREAMING_STARTERS if safe_path(SYSTEMD_UNITS / unit).exists()]
+    if not there:
         return
-    run(['systemctl', 'disable', '--now', STREAMING_WATCH], check=False, capture_output=True, timeout=120)
-    for name in (STREAMING_WATCH, STREAMING_SYNC):
+    for unit in there:
+        run(['systemctl', 'disable', '--now', unit], check=False, capture_output=True, timeout=120)
+    for name in (*STREAMING_STARTERS, STREAMING_SYNC):
         safe_path(SYSTEMD_UNITS / name).unlink(missing_ok=True)
     run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=120)
 
@@ -265,27 +359,27 @@ def refresh(config, log, target=None):
     try:
         options(config)
     except RuntimeError as exc:
-        log(f'Monthly update: settings not refreshed ({exc})')
+        log(f'App updates and the monthly check: not brought up to date, so they go on as before. {exc}')
         return False
-    return refresh_settings(target or GUARD, guard_settings(config), log, 'Monthly update')
+    return refresh_settings(target or GUARD, guard_settings(config), log, 'App updates and the monthly check')
 
 
 def run(ctx):
     options(ctx.config)
     if not ctx.apply:
         ctx.log(
-            'Monthly '
-            + options(ctx.config).get('time', '02:30')
-            + ' backup, isolated restore rehearsal, container updates and rollback; OS packages excluded'
+            filled(
+                'This run only looked: app updates and the monthly check were not changed. The monthly check is planned for '
+                '{time}.',
+                time=options(ctx.config).get('time', '02:30'),
+            )
         )
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Maintenance requires root')
+        raise RuntimeError(NEEDS_ROOT)
     config = ctx.config
     verify_storage(config)
-    binary = native_runtime.deploy(
-        Path(__file__).resolve().parents[1], config, Path(config['data_mount']) / 'installer/runtime' / ('v' + VERSION)
-    )
+    binary = native_runtime.deploy_on_ssd(config)
     guard = safe_path(GUARD)
     # Installed native worker has no dependency on the original working directory.
     units = definitions(config, binary, guard)
@@ -293,6 +387,7 @@ def run(ctx):
     backup_key(ctx)
     atomic_json(guard, guard_settings(config))
     write_units(units)
+    restart_check(ctx.log)
     for args in (
         ['systemctl', 'daemon-reload'],
         ['systemctl', 'enable', '--now', '--no-block', RESUME_SERVICE],
@@ -307,15 +402,64 @@ def run(ctx):
     streaming_watch(config)
     opts = options(ctx.config)
     ctx.log(
-        'App updates enabled: a daily check for new versions; on '
-        + opts.get('update_day', 'Wed')
-        + ' nights each app whose new version has waited '
-        + str(opts.get('settle_days', 7))
-        + ' days is updated on its own, after a snapshot of it; on the 1st, a check of every backup copy, a snapshot '
-        'of every app and a restore test. The newest '
-        + str(opts.get('keep_snapshots', 3) or 'all')
-        + ' complete monthly snapshots are kept.'
+        filled(
+            '{updates} {monthly}',
+            updates=counted(opts.get('settle_days', 7), APP_UPDATES_ON, day=opts.get('update_day', 'Wed')),
+            monthly=counted(opts.get('keep_snapshots', 3), MONTHLY_KEEPS)
+            if opts.get('keep_snapshots', 3)
+            else MONTHLY_KEEPS_ALL,
+        )
     )
+
+
+# What the step says once app updates are on, by the days a new version waits.
+APP_UPDATES_ON = {
+    'one': (
+        'App updates are on. NekoServer looks for new versions every day. On {day} nights it updates each app whose new '
+        'version has been out for {count} day, one app at a time, after a snapshot of it.'
+    ),
+    'other': (
+        'App updates are on. NekoServer looks for new versions every day. On {day} nights it updates each app whose new '
+        'version has been out for {count} days, one app at a time, after a snapshot of it.'
+    ),
+}
+# The monthly check, by the number of complete monthly snapshots kept (0: all of them).
+MONTHLY_KEEPS = {
+    'one': (
+        'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
+        'keeps the newest complete monthly snapshot.'
+    ),
+    'other': (
+        'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
+        'keeps the newest {count} complete monthly snapshots.'
+    ),
+}
+MONTHLY_KEEPS_ALL = (
+    'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
+    'keeps all complete monthly snapshots.'
+)
+
+
+def restart_check(log, family=None):
+    """On Fedora and RHEL, the package with dnf needs-restarting, which the System tab asks
+    whether the computer needs a restart (runtime system_check.rs). Without it the tab
+    compares the installed kernels with the running one, so a failed install is only said."""
+    try:
+        family = family or host.current()
+        if family.name in ('fedora', 'rhel'):
+            family.install(['needs-restarting'])
+    except RuntimeError as exc:
+        log(
+            'Linux updates: setup could not install the program that tells whether an update needs a restart (dnf '
+            f'needs-restarting), so NekoServer looks only at the version of Linux itself for that. {exc}'
+        )
+
+
+NO_BACKUP_KEY = (
+    'There is no backup password yet, so the monthly snapshots store the password files of your apps without encryption. Only '
+    'the administrator (root) can read them there. The USB backup drive and Family Nest get no list of your app '
+    'passwords. To change both, run  sudo python3 backup_secrets.py --setup  in the NekoServer folder.'
+)
 
 
 def backup_key(ctx):
@@ -323,27 +467,23 @@ def backup_key(ctx):
     import account_store
     import backup_secrets
 
-    # Chosen on the accounts page before the approval (account_store.ask_ahead): the key
-    # is made with it and nothing is asked here. Only in memory, never in a file or log.
+    # Chosen on the accounts page before the approval, and still here when the first step
+    # could not make the key with it (account_store.make_backup_key). Only in memory, never in
+    # a file or log.
     chosen = account_store.AHEAD.pop('backup', None)
     if backup_secrets.configured():
         # Kept from before (also after new drives): which backup password is in force.
-        ctx.log(backup_secrets.kept_key())
+        if not account_store.AHEAD.get('backup_key_made'):
+            ctx.log(backup_secrets.kept_key())
     elif chosen or sys.stdin.isatty():
         # No key chosen (three mismatches, or Ctrl+D): the monthly update is still
         # installed; its snapshots keep the password files unencrypted until a key exists.
         try:
             backup_secrets.setup(out=ctx.log, chosen=chosen)
         except (RuntimeError, EOFError) as exc:
-            ctx.log(
-                f'Backup key not set up ({exc or "stopped at the prompt"}): run  sudo python3 backup_secrets.py --setup  '
-                'later; until then monthly snapshots keep the app password files UNENCRYPTED inside data.tar (readable by root only)'
-            )
+            ctx.log(filled('{no_key} {why}', no_key=NO_BACKUP_KEY, why=str(exc)).strip())
     else:
-        ctx.log(
-            'Backup key not set up: until you run  sudo python3 backup_secrets.py --setup  in a terminal, monthly snapshots keep the app password files '
-            'UNENCRYPTED inside data.tar on the HDD (readable by root only), so a restore still has them'
-        )
+        ctx.log(NO_BACKUP_KEY)
 
 
 FINISHING = (RESUME_SERVICE, RETRY_SERVICE, RETRY_TIMER)
@@ -358,12 +498,12 @@ def finish_update(log=print, run=subprocess.run, guard=None, journal=None, deplo
     changed or updated. Returns True when the update was finished (or there was none)."""
     journal = Path(journal or MAINTENANCE_JOURNAL)
     if not journal.exists():
-        log('No monthly update is waiting to be finished. Run  sudo bash install.sh  as usual.')
+        log('No app update is waiting to be finished. Run  sudo bash install.sh  as usual.')
         return True
     if (running or maintenance_running)():
         raise RuntimeError(
-            'The monthly update (or the service that finishes it) is running right now. '
-            'Let it finish: sudo systemctl status nekoserver-maintenance-resume.service'
+            'The app update is running now, or is being finished, so there is nothing to do. Let it finish. To see how far it '
+            'is, run  sudo systemctl status nekoserver-maintenance-resume.service .'
         )
     guard = safe_path(Path(guard or GUARD))
     config = json.loads(guard.read_text())
@@ -378,15 +518,15 @@ def finish_update(log=print, run=subprocess.run, guard=None, journal=None, deplo
     for args in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', RETRY_TIMER]):
         run(args, check=True, capture_output=True, timeout=120)
     log(
-        f'Finishing the unfinished monthly update with NekoServer v{VERSION} (this can take a while: '
-        'a way back unpacks the snapshot)...'
+        f'NekoServer {VERSION} finishes the app update that stopped half way. If it has to undo the update, this can take a '
+        'while...'
     )
     # Run as its service, so a closed terminal or Ctrl+C never stops a way back half-way.
     done = run(['systemctl', 'start', RESUME_SERVICE], check=False).returncode == 0 and not journal.exists()
     if not done:
         raise RuntimeError(
-            'The monthly update could not be finished. What happened is in  '
-            'sudo journalctl -u nekoserver-maintenance-resume.service  (it is tried again every hour)'
+            'NekoServer could not finish the app update, so some apps may still be stopped. It tries again every hour. To see '
+            'what happened, run  sudo journalctl -u nekoserver-maintenance-resume.service .'
         )
-    log('The monthly update is finished. Now run  sudo bash install.sh  as usual.')
+    log('The app update is finished. Now run  sudo bash install.sh  as usual.')
     return True

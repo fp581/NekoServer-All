@@ -1,8 +1,9 @@
-"""Gate run C10 (VM3): the installation SSD was lost and replaced, then setup was run
-again. P00 did not notice the lost drive; the storage step told the person to edit
-my-config.json; "Retry this step" failed again with the old UUID after the fix; the
-recovery menu offered "Nextcloud files" on a server without Nextcloud."""
+"""The installation SSD lost and replaced, then setup run again: setup's first page says the
+saved drive is gone, the storage step asks for the new one (never "edit my-config.json"),
+"Retry this step" uses the fixed settings, not the old UUID, and the recovery menu offers
+only what the server has."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import json
 import sys
@@ -22,11 +23,11 @@ import wizard  # noqa: E402
 from modules import storage  # noqa: E402
 from test_install_state import Pc  # noqa: E402
 
-SSD_LABEL = storage.DRIVES[0][1]
+SSD_LABEL = storage.drive_label({}, 'data_ssd', storage.DRIVES[0][1])
 
 
 class LostDriveFirstTests(unittest.TestCase):
-    """1. P00 says first, in plain words, that a saved drive is not connected."""
+    """Setup's first page says first, in plain words, that a saved drive is not connected."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -74,7 +75,7 @@ class LostDriveFirstTests(unittest.TestCase):
 
 
 class StoragePageAsksTests(unittest.TestCase):
-    """1. The storage page asks for the new drive; no text says to edit the settings file."""
+    """The storage page asks for the new drive; no text says to edit the settings file."""
 
     def test_a_saved_drive_not_connected_is_asked_for_again(self):
         record, said = {'uuid': 'gone-0001', 'fstype': 'ext4'}, []
@@ -130,7 +131,7 @@ class StoragePageAsksTests(unittest.TestCase):
 
 
 class RetryReadsAgainTests(unittest.TestCase):
-    """2. A fix made to the settings while the run went on is kept, so "Retry this step"
+    """A fix made to the settings while the run went on is kept, so "Retry this step"
     (which reads the settings file again) can pass."""
 
     def setUp(self):
@@ -229,12 +230,12 @@ class PlainWordsTests(unittest.TestCase):
         with mock.patch.object(dashboard, 'port_free', side_effect=lambda port: port != 8090):
             spare = dashboard.choose_port(ctx, 8090, running=1)  # the dashboard is not running yet
         self.assertNotEqual(spare, 8090)
-        self.assertIn('kept in the settings', said[0])
+        self.assertIn('Setup saved that', said[0])
         self.assertNotIn('my-config.json', said[0])
 
 
 class RecoveryMenuTests(unittest.TestCase):
-    """3. The recovery menu offers only what this server has."""
+    """The recovery menu offers only what this server has."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

@@ -1,5 +1,6 @@
 """Install OS-wide no-sleep policy, bounded journal and guarded HDD boot policy."""
 
+import json
 import os
 import re
 from pathlib import Path
@@ -8,7 +9,9 @@ import subprocess
 
 import native_runtime
 import host
+from translatable import filled, technical
 from neko_common import (
+    OWN_FILE_MARK,
     MANAGED_UNIT,
     SHARED,
     whole_number,
@@ -20,6 +23,7 @@ from neko_common import (
     safe_path,
     verify_storage,
     write_units,
+    without_stop,
 )
 
 HDD_UNIT = 'nekoserver-hdd-policy.service'
@@ -30,13 +34,15 @@ HDD_GUARD = Path('/etc/nekoserver-os/storage.json')  # the HDD policy's settings
 # Checks the drives on a network storage box every minute (runtime nas_watch.rs).
 NAS_WATCH = SHARED['nas_watch']['service']
 NAS_WATCH_TIMER = SHARED['nas_watch']['timer']
-# Starts a software RAID array left waiting for a missing disk (1.0 round T1-R19).
+# Starts a software RAID array left waiting for a missing disk (mirror_units below).
 MIRROR_START = 'nekoserver-mirror-start.service'
 MIRROR_START_TIMER = 'nekoserver-mirror-start.timer'
+# Puts the name lookup settings back that a power cut left with Tailscale (runtime name_lookup.rs).
+NAME_LOOKUP = 'nekoserver-name-lookup.service'
 
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Disable OS sleep, bound system logs and configure verified media HDD standby'
+DESCRIPTION = 'Keep the server awake, limit the size of its logs, and set how the media drive saves power'
 # Sandboxing for these root services (systemd.exec(5)) that needs no mount namespace of
 # their own: drive return releases a dead mount itself (umount), which in a namespace of
 # its own would be released for that namespace only, and the drive never mounted again.
@@ -52,19 +58,27 @@ SANDBOX = (
 # kernel's settings and control groups read-only.
 SANDBOX_NAMESPACED = SANDBOX + 'PrivateTmp=yes\nProtectHome=yes\nProtectKernelTunables=yes\nProtectControlGroups=yes\n'
 TARGETS = ('sleep.target', 'suspend.target', 'hibernate.target', 'hybrid-sleep.target', 'suspend-then-hibernate.target')
-MARKER = '# Managed by NekoServer server_os\n'
+MARKER = OWN_FILE_MARK + ' server_os\n'
 
 
 def settings(config):
     opts = config.get('server_os', {})
     if not isinstance(opts, dict):
-        raise RuntimeError('server_os must be an object')
+        raise RuntimeError(
+            '"server_os" in my-config.json must be a section in braces ({ ... }). Setup stops until it is fixed.'
+        )
     policy = opts.get('hdd_policy', 'keep_spinning')
     if policy not in ('keep_spinning', 'idle', 'unchanged'):
-        raise RuntimeError('hdd_policy must be keep_spinning, idle or unchanged')
+        raise RuntimeError(
+            '"hdd_policy" under "server_os" in my-config.json must be "keep_spinning", "idle" or "unchanged". Setup '
+            'stops until it is fixed.'
+        )
     minutes = opts.get('hdd_idle_minutes', 60)
     if type(minutes) is not int or minutes not in range(30, 331, 30):
-        raise RuntimeError('hdd_idle_minutes must be 30..330 in 30-minute steps')
+        raise RuntimeError(
+            '"hdd_idle_minutes" under "server_os" in my-config.json must be a whole number of minutes from 30 to '
+            '330, in steps of 30. Setup stops until it is fixed.'
+        )
     values = {}
     for key, default, low, high in (
         ('journal_disk_mb', 512, 64, 4096),
@@ -97,8 +111,8 @@ def masked(name, units=SYSTEMD_UNITS):
 
 
 def remember_masks(definitions, record=MASKS_BEFORE, units=SYSTEMD_UNITS):
-    """Written once, the first time: which targets were already masked. An install from
-    before this record (its own drop-ins are there already) masked them itself: none."""
+    """Written once, the first time: which targets were already masked. An older install
+    without this record (its own drop-ins are there already) masked them itself: none."""
     if record.exists():
         return
     ours = any(Path(name).is_file() and Path(name).read_text().startswith(MARKER) for name in definitions)
@@ -116,7 +130,7 @@ def files(config, journald=JOURNALD):
     return {
         '/etc/systemd/sleep.conf.d/90-nekoserver.conf': MARKER
         + '[Sleep]\nAllowSuspend=no\nAllowHibernation=no\nAllowHybridSleep=no\nAllowSuspendThenHibernate=no\n',
-        # A laptop as the server keeps running with its lid closed (deep check 260).
+        # A laptop as the server keeps running with its lid closed.
         '/etc/systemd/logind.conf.d/90-nekoserver.conf': MARKER
         + '[Login]\nIdleAction=ignore\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\n'
         'HandleLidSwitchDocked=ignore\n',
@@ -252,39 +266,38 @@ def journal_limits(values, journald=JOURNALD):
     wanted, notes = dict(ours), []
     before, after = admin_journal(ours, journald)
     for key, (theirs, path) in before.items():
-        setting = 'your ' + key + '=' + theirs + ' (' + str(path) + ')'
         if theirs == ours[key]:
             continue
+        named = journal_named(key, theirs, path, ours[key])
         if stricter(key, theirs, ours[key]):
             del wanted[key]
-            notes.append('Journal: ' + setting + " is stricter than NekoServer's " + ours[key] + ', so yours is kept')
+            notes.append(filled(JOURNAL_STRICTER, **named))
+        elif key in JOURNAL_OPTIONS:
+            notes.append(filled(JOURNAL_REPLACED_KEEP, option=JOURNAL_OPTIONS[key], **named))
         else:
-            hint = (
-                ('; to keep yours, set "' + JOURNAL_OPTIONS[key] + '" under "server_os" in my-config.json')
-                if key in JOURNAL_OPTIONS
-                else ''
-            )
-            notes.append(
-                'Journal: '
-                + setting
-                + " is replaced by NekoServer's "
-                + ours[key]
-                + ' (its drop-in wins over journald.conf)'
-                + hint
-            )
+            notes.append(filled(JOURNAL_REPLACED, **named))
     for key, (theirs, path) in after.items():
         if theirs != ours[key]:
-            notes.append(
-                'Journal: your '
-                + key
-                + '='
-                + theirs
-                + ' ('
-                + str(path)
-                + ") is read after NekoServer's drop-in, so it wins over "
-                + ours[key]
-            )
+            notes.append(filled(JOURNAL_READ_AFTER, **journal_named(key, theirs, path, ours[key])))
     return wanted, notes
+
+
+# What journal_limits says of a log limit of yours. {setting}: yours ("SystemMaxUse=8G"),
+# {file}: where it is, {ours}: NekoServer's value.
+JOURNAL_STRICTER = "Logs: your {setting} ({file}) is stricter than NekoServer's {ours}, so yours is kept."
+JOURNAL_REPLACED = (
+    "Logs: your {setting} ({file}) is replaced by NekoServer's {ours} (its drop-in wins over journald.conf)."
+)
+JOURNAL_REPLACED_KEEP = (
+    "Logs: your {setting} ({file}) is replaced by NekoServer's {ours} (its drop-in wins over journald.conf). To "
+    'keep yours, set "{option}" under "server_os" in my-config.json.'
+)
+JOURNAL_READ_AFTER = "Logs: your {setting} ({file}) is read after NekoServer's drop-in, so it wins over {ours}."
+
+
+def journal_named(key, theirs, path, ours):
+    """The values of a journal_limits sentence."""
+    return {'setting': technical(f'{key}={theirs}'), 'file': technical(str(path)), 'ours': technical(ours)}
 
 
 def log_journal_limits(config, log, journald=JOURNALD):
@@ -294,14 +307,14 @@ def log_journal_limits(config, log, journald=JOURNALD):
 
 def drive_devices(config, run=subprocess.run):
     """systemd's names for the devices of the SSD, the HDD and each other drive something
-    is placed on (0.50.0), by their IDs: drive-return runs when one of them appears, and
+    is placed on, by their IDs: drive-return runs when one of them appears, and
     starts the apps Docker could not start while it was away (drive_return.rs)."""
     import nfs_exports
     from neko_common import drives_watched
 
     names = []
     # Watched, not only in use: a drive that holds only a folder the Media folders page made
-    # comes back the same way (1.1.0; the runtime watched it, and nothing started it).
+    # comes back the same way.
     for key in ('data_ssd', 'media_hdd', *drives_watched(config)):
         if nfs_exports.export_of(config['storage'][key]):
             # A folder the NAS shares has no device systemd could see return: the NAS
@@ -334,18 +347,24 @@ def drive_unit(binary, devices):
     )
 
 
+# The units' Descriptions: also how setup knows they are its own, so a format between
+# releases, never reworded (neko_common.OWN_UNIT_DESCRIPTION).
+NAS_WATCH_DESCRIPTION = 'NekoServer check the drives on the network storage box'
+NAS_WATCH_OWNED = '[Unit]\nDescription=NekoServer check the drives'  # as every release wrote them
+HDD_DESCRIPTION = 'NekoServer verified media HDD standby policy'
+
+
 def nas_watch_units(binary):
     """The check, every minute, of the drives on a network storage box (nas_watch.rs):
     the apps stopped once when one stops taking writes, started again once all do."""
     return {
-        NAS_WATCH: '[Unit]\nDescription=NekoServer check the drives on the network storage box\n'
+        NAS_WATCH: f'[Unit]\nDescription={NAS_WATCH_DESCRIPTION}\n'
         'After=remote-fs.target\n[Service]\nType=oneshot\n'
         f'ExecStart={binary} nas-watch --config {DRIVE_SETTINGS}\n'
         # Each step has its own limit: the test write 20 s, each resume job it runs 3 h
-        # (drive_return.rs). A limit of its own killed it mid-rollback, held (the review of
-        # 0.47.0: it was 15 minutes).
+        # (drive_return.rs). The service itself has no limit: one would kill it mid-rollback.
         'TimeoutStartSec=infinity\n' + SANDBOX,
-        NAS_WATCH_TIMER: '[Unit]\nDescription=NekoServer check the drives on the network storage box every minute\n'
+        NAS_WATCH_TIMER: f'[Unit]\nDescription={NAS_WATCH_DESCRIPTION} every minute\n'
         '[Timer]\nOnBootSec=3min\nOnUnitInactiveSec=1min\nAccuracySec=10s\n[Install]\nWantedBy=timers.target\n',
     }
 
@@ -365,7 +384,7 @@ def mirror_units(mdadm):
     then left waiting ("inactive"): Debian's and Ubuntu's initramfs start a waiting array
     only while they wait for the disk Linux runs from, and mdadm's own last resort (start
     it after 30 s) is never asked for, as there is no systemd in the initramfs to ask and
-    afterwards the disk is already taken. Its mount then failed after 90 s. One minute
+    afterwards the disk is already taken, so its mount would fail after 90 s. One minute
     into the boot, mdadm starts each array it put together part-way, as its last resort
     would have; with nothing waiting it changes nothing."""
     return {
@@ -376,6 +395,16 @@ def mirror_units(mdadm):
         'without one\nDefaultDependencies=no\n[Timer]\nOnBootSec=60\nAccuracySec=1s\n'
         '[Install]\nWantedBy=sysinit.target\n',
     }
+
+
+def name_lookup_unit(binary):
+    """Run before each start of Tailscale, which never waits long for it and starts whatever it
+    finds. Without Tailscale nothing starts it."""
+    return (
+        '[Unit]\nDescription=NekoServer repair the name lookup after a power cut\n'
+        f'Before={host.TAILSCALE_UNIT}\n[Service]\nType=oneshot\nExecStart={binary} name-lookup\n'
+        'TimeoutStartSec=30\n' + SANDBOX + f'[Install]\nWantedBy={host.TAILSCALE_UNIT}\n'
+    )
 
 
 def own_unit(path):
@@ -396,10 +425,9 @@ def switch_mirror_start(mdadm, run):
 
 def refresh_drive_unit(config, log, run=subprocess.run, unit=None):
     """After a change made on the dashboard (a folder made on an Extra drive, or taken
-    away): the drives drive-return waits for are the ones watched now. Until 1.1.0 only
-    setup wrote the unit, so a drive that got its first folder on the Media folders page
-    was not one of them: pulled and plugged in again, it was not mounted again and its
-    apps were not restarted (seen on a real server). True when the unit was written."""
+    away): the drives drive-return waits for are the ones watched now, so a drive that got
+    its first folder on the Media folders page is mounted again and its apps restarted
+    when it is plugged back in. True when the unit was written."""
     unit = unit or SYSTEMD_UNITS / DRIVE_UNIT
     if not own_unit(unit):
         return False
@@ -419,9 +447,9 @@ def refresh_drive_unit(config, log, run=subprocess.run, unit=None):
 
 def install_drive_return(config, project, run=subprocess.run):
     binary = native_runtime.deploy(project, config, Path('/usr/local/lib/nekoserver-os') / ('v' + VERSION))
-    check_units([DRIVE_UNIT, NAS_WATCH, NAS_WATCH_TIMER, MIRROR_START, MIRROR_START_TIMER], 'Drive return')
+    check_units([DRIVE_UNIT, NAME_LOOKUP, NAS_WATCH, NAS_WATCH_TIMER, MIRROR_START, MIRROR_START_TIMER], 'Drive return')
     atomic_json(safe_path(DRIVE_SETTINGS), native_runtime.storage_config(config))
-    units = {DRIVE_UNIT: drive_unit(binary, drive_devices(config, run))}
+    units = {DRIVE_UNIT: drive_unit(binary, drive_devices(config, run)), NAME_LOOKUP: name_lookup_unit(binary)}
     if on_a_nas(config):
         units.update(nas_watch_units(binary))
     mdadm = shutil.which('mdadm')
@@ -431,7 +459,8 @@ def install_drive_return(config, project, run=subprocess.run):
     run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     # Re-enabled each run: the drives' IDs (and so the devices it waits for) may change.
     run(['systemctl', 'reenable', DRIVE_UNIT], check=True, capture_output=True, timeout=30)
-    # Written on every run, so a server set up before gets it too (1.0 round T1-R19).
+    # These two are written on every run, so an older server gets them too.
+    run(['systemctl', 'reenable', NAME_LOOKUP], check=True, capture_output=True, timeout=30)
     switch_mirror_start(mdadm, run)
     if on_a_nas(config):
         run(['systemctl', 'enable', '--now', NAS_WATCH_TIMER], check=True, capture_output=True, timeout=30)
@@ -440,13 +469,13 @@ def install_drive_return(config, project, run=subprocess.run):
         run(['systemctl', 'disable', '--now', NAS_WATCH_TIMER], check=False, capture_output=True, timeout=30)
         for name in (NAS_WATCH, NAS_WATCH_TIMER):
             unit = Path('/etc/systemd/system') / name
-            if unit.is_file() and unit.read_text().startswith('[Unit]\nDescription=NekoServer check the drives'):
+            if unit.is_file() and unit.read_text().startswith(NAS_WATCH_OWNED):
                 unit.unlink()
 
 
 def unit(binary, guard, config):
     return (
-        '[Unit]\nDescription=NekoServer verified media HDD standby policy\n'
+        f'[Unit]\nDescription={HDD_DESCRIPTION}\n'
         f'RequiresMountsFor={config["data_mount"]} {config["media_mount"]}\n'
         '[Service]\nType=oneshot\nRemainAfterExit=yes\n'
         f'ExecStart={binary} hdd-policy --config {guard}\nTimeoutStartSec=180\n'
@@ -460,13 +489,18 @@ def run(context):
     definitions = files(context.config)
     if not context.apply:
         context.log(
-            'Server OS: disable suspend/hibernate, cap journal; HDD policy='
-            + policy
-            + '. Linux memory cache stays managed by the kernel.'
+            filled(
+                'Server settings: switches sleep off, limits the size of the logs, and sets the media drive\'s power '
+                'setting ({policy}). Linux keeps managing its memory cache.',
+                policy=technical(policy),
+            )
         )
         return
     if os.geteuid() != 0 or not shutil.which('systemctl'):
-        raise RuntimeError('Server OS setup requires root and systemd')
+        raise RuntimeError(
+            'The server settings step needs administrator rights and systemd. Run setup with sudo on a Linux that '
+            'uses systemd.'
+        )
     refuse_files_of_others(definitions)
     remember_masks(definitions)
     log_journal_limits(context.config, context.log)
@@ -477,15 +511,26 @@ def run(context):
     subprocess.run(['systemctl', 'restart', 'systemd-journald.service'], check=True, capture_output=True, timeout=30)
     # Existing logind sessions are retained. Masks/sleep policy apply immediately;
     # IdleAction is also loaded on the next normal reboot.
-    context.log('OS sleep/hibernation blocked; journal bounds installed. Display blanking may remain enabled.')
+    context.log(
+        'Server settings: sleep is off and the logs have a size limit. The screen may still go dark when idle; that '
+        'does not stop the server.'
+    )
     install_drive_return(context.config, Path(__file__).resolve().parents[1])
     context.log(
-        'Drive return: when the SSD or HDD comes back after it disappeared, its mount is renewed and the apps start again by themselves'
+        'Drive return: when the apps drive or the media drive is connected again after it was away, NekoServer opens '
+        'it again and the apps start again by themselves.'
     )
     if policy == 'unchanged':
         hdd_policy_off(context)
         return
     return hdd_policy_on(context, policy)
+
+
+# A sleep setting of someone else's, which setup does not overwrite.
+OWN_SLEEP_SETTING = (
+    'This server has a sleep setting of its own that setup does not overwrite, so it cannot switch sleep off and '
+    'this part of setup stops here: {file}. Move it aside, then run setup again.'
+)
 
 
 def refuse_files_of_others(definitions):
@@ -495,26 +540,42 @@ def refuse_files_of_others(definitions):
     for name in definitions:
         path = safe_path(name)
         if path.exists() and not path.read_text().startswith(MARKER):
-            raise RuntimeError('Unmanaged OS drop-in preserved')
+            raise RuntimeError(
+                filled(
+                    'A settings file that setup would write is already there and is not NekoServer\'s, so setup leaves it '
+                    'as it is and this part of setup stops here: {file}. Move it aside, then run setup again.',
+                    file=technical(str(path)),
+                )
+            )
     for name in TARGETS:
         path = SYSTEMD_UNITS / name
         safe_path(path.parent)
         if path.is_symlink():
             if os.readlink(path) != '/dev/null':
-                raise RuntimeError('Custom sleep target link preserved')
+                raise RuntimeError(filled(OWN_SLEEP_SETTING, file=technical(str(path))))
         elif path.exists():
-            raise RuntimeError('Custom sleep target unit preserved')
+            raise RuntimeError(filled(OWN_SLEEP_SETTING, file=technical(str(path))))
 
 
 def hdd_policy_off(context):
-    """No HDD power setting: the one setup made before (its own unit) is switched off."""
+    """No HDD power setting: the one setup made before (its own unit) is switched off and
+    deleted. A file left behind would name an older release and fail an upgrade's last check."""
     previous = safe_path(SYSTEMD_UNITS / HDD_UNIT)
     if previous.exists():
-        if 'Description=NekoServer verified media HDD standby policy\n' not in previous.read_text():
-            raise RuntimeError('Unmanaged HDD unit preserved')
+        if f'Description={HDD_DESCRIPTION}\n' not in previous.read_text():
+            raise RuntimeError(
+                filled(
+                    'A service for the media drive\'s power setting is there and is not NekoServer\'s, so setup leaves '
+                    'it as it is and this part of setup stops here: {file}. Move it aside, then run setup again.',
+                    file=technical(str(previous)),
+                )
+            )
         subprocess.run(['systemctl', 'disable', '--now', HDD_UNIT], check=True, capture_output=True, timeout=30)
+        previous.unlink()
+        subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     context.log(
-        'No HDD command issued; earlier managed boot policy disabled. Restore previously changed hardware settings explicitly if needed.'
+        "Media drive power: left as it is (\"unchanged\"). NekoServer's earlier power setting, if any, is switched "
+        'off; a setting it changed on the drive itself stays until you change it back.'
     )
 
 
@@ -529,7 +590,10 @@ def hdd_policy_on(context, policy):
     if not shutil.which('hdparm'):
         return {
             'status': 'needs_setup',
-            'reason': 'No-sleep/log limits installed; install hdparm then reapply server_os for the SATA HDD policy',
+            'reason': (
+                'Sleep is off and the logs have a size limit. To let the media drive spin down too, install hdparm, '
+                'then run setup again.'
+            ),
         }
     binary = native_runtime.deploy(
         Path(__file__).resolve().parents[1], context.config, Path('/usr/local/lib/nekoserver-os') / ('v' + VERSION)
@@ -543,21 +607,66 @@ def hdd_policy_on(context, policy):
     if result.returncode:
         return {
             'status': 'needs_setup',
-            'reason': 'No-sleep/log limits installed; HDD command failed or hardware is unsupported. Inspect the policy service; no blanket drive setting was used',
+            'reason': filled(
+                "Sleep is off and the logs have a size limit. The media drive's power setting did not work, or the "
+                'drive does not support it. No setting was forced on any drive. To see why, run  sudo journalctl -u '
+                '{unit} .',
+                unit=technical(HDD_UNIT),
+            ),
         }
     repeated = subprocess.run(['systemctl', 'restart', HDD_UNIT], capture_output=True, timeout=190, check=False)
     if repeated.returncode:
         return {
             'status': 'needs_setup',
-            'reason': 'The HDD power-saving service did not start: '
-            + (hdd_service_said('runtime failed') or 'no reason recorded')
-            + '. Setup goes on without it (the drive keeps its own power settings); the log is  sudo journalctl -u '
-            + HDD_UNIT,
+            'reason': hdd_not_started(hdd_service_said('runtime failed')),
         }
     # What the service did: the timer it set, or why the drive keeps its own settings
-    # (in a USB case, an SSD, encrypted): nothing for anyone to do then.
-    said = hdd_service_said('Drive power settings:')
-    context.log('HDD power settings: ' + said if said else 'Verified SATA media HDD policy applied at boot: ' + policy)
+    # (in a USB case, an SSD, encrypted): nothing for anyone to do then. Read from its line
+    # for programs; a runtime of 2.0.0-rc.13 or earlier writes only the line for people.
+    result = hdd_result()
+    said = result['said'] if result else hdd_service_said(OLD_HDD_SAID)
+    if said:
+        context.log(filled('Media drive power: {said}', said=said))
+    else:
+        context.log(filled('Media drive power: {policy}, set at every start.', policy=technical(policy)))
+
+
+def hdd_not_started(why):
+    """The step's reason when the media drive's power service did not start (`why`: what it
+    logged, or '')."""
+    if why:
+        return filled(HDD_NOT_STARTED_BECAUSE, why=without_stop(why), unit=technical(HDD_UNIT))
+    return filled(HDD_NOT_STARTED, unit=technical(HDD_UNIT))
+
+
+HDD_NOT_STARTED = (
+    "The media drive's power-saving service did not start, and it recorded no reason. Setup goes on without it, "
+    'and the drive keeps its own power settings. The log:  sudo journalctl -u {unit}'
+)
+HDD_NOT_STARTED_BECAUSE = (
+    "The media drive's power-saving service did not start: {why}. Setup goes on without it, and the drive keeps "
+    'its own power settings. The log:  sudo journalctl -u {unit}'
+)
+
+
+# How the runtime's HDD policy service begins its line for programs (os_policy.rs
+# RESULT_LINE): JSON with "applied" and "said". A format, never reworded.
+HDD_RESULT = 'NekoServer HDD policy result: '
+# How a runtime of 2.0.0-rc.13 or earlier began its line for people, the only one it wrote.
+OLD_HDD_SAID = 'Drive power settings:'
+
+
+def hdd_result(run=subprocess.run):
+    """The HDD policy service's last result for programs ({'applied', 'said'}), or None
+    when its log holds none (an older runtime, or no log)."""
+    found = hdd_service_said(HDD_RESULT, run)
+    try:
+        value = json.loads(found) if found else None
+    except ValueError:
+        return None
+    if isinstance(value, dict) and isinstance(value.get('applied'), bool) and isinstance(value.get('said'), str):
+        return value
+    return None
 
 
 def hdd_service_said(marker, run=subprocess.run):

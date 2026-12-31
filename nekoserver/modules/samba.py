@@ -1,10 +1,15 @@
 """Explicit LAN or tailnet Samba shares, no guest access or destructive configuration replacement."""
 
+from translatable import as_given, counted, filled, listed, technical
 import json, os, pwd, re, shutil, subprocess, sys
 import network_access
 from pathlib import Path
 import host
 from neko_common import (
+    OWN_FILE_MARK,
+    command_failed,
+    not_ours,
+    in_english,
     look_alike_letters,
     printable,
     safe_path,
@@ -20,7 +25,7 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['storage', 'system']
-DESCRIPTION = 'Set up explicit LAN or tailnet SMB shares with no guest access'
+DESCRIPTION = 'Share folders with your other computers (Windows, Mac, Linux), always with a password'
 
 
 # Section names Samba gives a meaning of its own: [global] holds the server's settings
@@ -29,42 +34,52 @@ DESCRIPTION = 'Set up explicit LAN or tailnet SMB shares with no guest access'
 SAMBA_SECTIONS = ('global', 'homes', 'printers')
 
 
+SHARE_MODE_WRONG = (
+    '"share_mode" under "networking" in my-config.json must be "lan" or "tailnet". Setup stops until it is fixed.'
+)
+
+
 def validate_share(name, relative):
     if not name or not name.replace('_', '').isalnum():
-        # Named, with what a name may hold: "Invalid SMB share name" alone left a person who
-        # added "My Photos" or "Fotos-2024" guessing which one, and why (deep check 486).
+        # Named, with what a name may hold: "Invalid SMB share name" alone would leave a
+        # person who added "My Photos" or "Fotos-2024" guessing which one, and why.
         raise RuntimeError(
             f'The share name "{printable(name)}" cannot be used: a share name may hold only letters, digits and _ '
-            '(no spaces or other marks, such as My_Photos). Rename it under "shares" in my-config.json'
+            '(no spaces or other marks), such as My_Photos. This part of setup stops here. Rename it under "shares" in my-config.json, '
+            'then run setup again.'
         )
     if look_alike_letters(name):
-        # Shown with its letters' codes, so the odd ones can be found (deep check 239).
+        # Shown with its letters' codes, so the odd ones can be found.
         raise RuntimeError(
             f'The share name "{name}" ({ascii(name)}) mixes Latin letters with Cyrillic or Greek ones that look '
-            'the same, so it could pass for another share on the network. Type it again in one alphabet under '
-            '"shares" in my-config.json'
+            'the same, so it could pass for another share on the network. This part of setup stops here. Type it again in one alphabet '
+            'under "shares" in my-config.json, then run setup again.'
         )
     if name.lower() in SAMBA_SECTIONS:
         raise RuntimeError(
             f'"{name}" cannot be the name of a shared folder: Samba uses it for something else. '
-            'Give the share another name under "shares" in my-config.json'
+            'This part of setup stops here. Give the share another name under "shares" in my-config.json, then run setup again.'
         )
     p = Path(relative)
     if p.is_absolute() or '..' in p.parts or not p.parts or str(p) == '.':
-        raise RuntimeError('SMB share path must be a relative safe path')
+        raise RuntimeError(
+            f'The folder of the share "{name}" in my-config.json must be a folder on the media drive, written without / at '
+            'its start and without .. (such as library/films). Setup stops until it is fixed.'
+        )
     # Written into smb.conf, which root's smbd reads: a line break would add settings
     # of its own (a command to run, say) and % starts a Samba variable.
     if not re.fullmatch(r'[A-Za-z0-9_./ -]+', str(relative)):
         raise RuntimeError(
-            f'SMB share path {relative!r} may use only the letters A to Z, digits, spaces and . _ - / (no accents). '
-            'Rename the folder, or share another one, under "shares" in my-config.json'
+            f'The folder {relative!r} cannot be shared: its name may have only the letters A to Z (no accents), digits, '
+            'spaces and . _ - / . This part of setup stops here. Rename the folder or share another one, change it under "shares" in '
+            'my-config.json, then run setup again.'
         )
     # Samba drops the spaces at the end of a setting, so "films " would share the folder
     # "films" instead of the one setup checked.
     if str(p) != str(p).rstrip():
         raise RuntimeError(
-            f'SMB share path {relative!r} ends with a space, which Samba would drop (sharing another folder). '
-            'Take the space out under "shares" in my-config.json'
+            f'The folder {relative!r} cannot be shared, because its name ends with a space: Samba would share another folder '
+            'instead. This part of setup stops here. Take the space out under "shares" in my-config.json, then run setup again.'
         )
     return p
 
@@ -84,22 +99,27 @@ def share_config(settings, media, user, placed=None, apps=None):
     `apps`: (account, group) the media apps run as (apps_account)."""
     shares = settings.get('shares', {})
     if not shares and not placed:
-        raise RuntimeError('At least one share is required')
+        raise RuntimeError(
+            'There is no folder to share. Add one under "shares" in my-config.json, then run setup again.'
+        )
     for names in same_names(shares):
         raise RuntimeError(
-            'The shares ' + ' and '.join(f'"{n}"' for n in names) + ' differ only in upper and lower case, which '
-            'Samba takes for one share. Rename one of them under "shares" in my-config.json'
+            filled(
+                'The shares {names} differ only in upper and lower case, which Samba takes for one share, so this part of setup '
+                'stops here. Rename one of them under "shares" in my-config.json, then run setup again.',
+                names=listed([as_given(f'"{name}"') for name in names]),
+            )
         )
     mode = settings.get('share_mode', 'tailnet')
     if mode not in ('lan', 'tailnet'):
-        raise RuntimeError('Samba share_mode must be lan or tailnet')
+        raise RuntimeError(SHARE_MODE_WRONG)
     ip, net = (
         network_access.lan({'gateway': {'lan_ip': settings.get('lan_ip'), 'lan_cidr': settings.get('lan_cidr')}})
         if mode == 'lan'
         else ('tailscale0', network_access.TAILNET)
     )
     out = [
-        '# Managed by NekoServer; never expose Samba to public interfaces',
+        MANAGED_HEADER + '; never expose Samba to public interfaces',
         '[global]',
         '   server role = standalone server',
         '   security = user',
@@ -111,7 +131,12 @@ def share_config(settings, media, user, placed=None, apps=None):
         '   hosts deny = ALL',
         '   smb ports = 445',
         '   disable netbios = yes',
-        '   server min protocol = SMB2_10',
+        # SMB3 only (Windows 8, macOS and phones' file apps have it), every request signed,
+        # and the data encrypted for each device that can; no printers are shared.
+        '   server min protocol = SMB3',
+        '   server signing = mandatory',
+        '   server smb encrypt = desired',
+        '   load printers = no',
         '',
     ]
     folders = {name: media / validate_share(name, rel) for name, rel in shares.items()}
@@ -128,7 +153,7 @@ def share_config(settings, media, user, placed=None, apps=None):
         if writable(name, settings) and apps:
             # A film or an album copied in belongs to the apps' account, as the files they
             # make do: with the shares another account's ("samba_user"), Samba's own 0744
-            # left Radarr and Lidarr unable to rename, upgrade or delete what came in.
+            # would leave Radarr and Lidarr unable to rename, upgrade or delete what came in.
             out += [f'   force user = {apps[0]}', f'   force group = {apps[1]}']
         out.append('')
     return '\n'.join(out)
@@ -161,8 +186,8 @@ def media_share_drive(config):
 def music_share(config):
     """{'Music': the folder Navidrome plays} when the music is not in the library the
     Media share shows (the music is on the SSD by default), else {}. With the music
-    elsewhere the Media share held no music at all, and an album copied into it from
-    another computer never reached Navidrome (deep check 736). A share of yours named
+    elsewhere the Media share holds no music at all, and an album copied into it from
+    another computer would never reach Navidrome. A share of yours named
     Music stays the only one of that name."""
     if not media_group(config, 'music') or location(config, 'music') == media_share_drive(config):
         return {}
@@ -175,8 +200,8 @@ def films_share(config):
     """{'Media': the library Jellyfin shows} when the films and shows are placed on
     another drive than the media drive (the SSD, or a drive of their own: setup asks),
     else {}. The default Media share is "library" on the media drive: with the films
-    elsewhere it showed none of them, and a film copied into it never reached Jellyfin
-    (deep check 763). A Media share you pointed at another folder stays as you set it."""
+    elsewhere it would show none of them, and a film copied into it would never reach
+    Jellyfin. A Media share you pointed at another folder stays as you set it."""
     shares = config.get('networking', {}).get('shares', {})
     if shares.get('Media') != 'library' or not media_group(config, 'movies'):
         return {}
@@ -222,7 +247,7 @@ def storage_guard(media, unit, mode, tailscale, also=()):
     or a share would show (and take files into) the empty folder on the system disk."""
     mounts = ' '.join(str(path) for path in (media, *also))
     text = (
-        f'# Managed by NekoServer\n[Unit]\nRequiresMountsFor={mounts}\nBindsTo={unit}\n'
+        f'{MANAGED_HEADER}\n[Unit]\nRequiresMountsFor={mounts}\nBindsTo={unit}\n'
         f'After={unit} {tailscale if mode == "tailnet" else "network-online.target"}\n'
     )
     if mode == 'tailnet':
@@ -250,7 +275,7 @@ def wanted_shares(config):
     return shares
 
 
-MANAGED_HEADER = '# Managed by NekoServer'
+MANAGED_HEADER = OWN_FILE_MARK
 SHARE_FILE = '/etc/samba/nekoserver.conf'
 # Default share folders that other setup steps create (relative to the media HDD).
 MADE_BY_SETUP = {
@@ -277,19 +302,24 @@ def without_shares(text):
     return '\n'.join(kept).rstrip('\n') + '\n'
 
 
-NO_LONGER_SHARED = (
-    'Shared folders: {names} no longer shared (nothing is left to share in the settings). Other computers can '
-    'no longer open {them}; the {folders} and every file in {them} stay on the drive.'
-)
+NO_LONGER_SHARED = {
+    'one': (
+        'Shared folders: {names} is no longer shared, because your settings name no folder to share. Other computers can '
+        'no longer open it. The folder and every file in it stay on the drive.'
+    ),
+    'other': (
+        'Shared folders: {names} are no longer shared, because your settings name no folder to share. Other computers '
+        'can no longer open them. The folders and every file in them stay on the drive.'
+    ),
+}
 
 
 def stop_sharing(service, log, managed=None, run=None):
     """Nothing is to be shared any more (the last share taken out of the settings, or its
     app switched off), while NekoServer's share file still shares the folders of an
     earlier run. With several shares the one taken out goes when the file is written
-    again; with none left the file was not looked at, and Samba went on sharing them
-    all, whatever the settings said. They are taken out of the file and Samba reads it
-    again. Returns the names no longer shared."""
+    again; with none left the file is not written, so this takes them out of the file
+    and Samba reads it again. Returns the names no longer shared."""
     managed = safe_path(managed or SHARE_FILE)
     try:
         current = managed.read_text()
@@ -301,14 +331,7 @@ def stop_sharing(service, log, managed=None, run=None):
     atomic_write(managed, without_shares(current), 0o644)
     # While it runs it reads the file again; stopped, it reads it when it next starts.
     (run or call)(['systemctl', 'try-restart', service], timeout=40)
-    one = len(names) == 1
-    log(
-        NO_LONGER_SHARED.format(
-            names=', '.join(names) + (' is' if one else ' are'),
-            them='it' if one else 'them',
-            folders='folder' if one else 'folders',
-        )
-    )
+    log(counted(len(names), NO_LONGER_SHARED, names=listed(names)))
     return names
 
 
@@ -319,13 +342,15 @@ def check_rewrite(current, mode, settings):
     you confirm with "allow_tailnet_to_lan": true under "networking"."""
     if not current.startswith(MANAGED_HEADER):
         raise RuntimeError(
-            '/etc/samba/nekoserver.conf was not written by NekoServer; review it, move it away and run setup again'
+            '/etc/samba/nekoserver.conf was not written by NekoServer, so setup leaves it as it is and this part of setup stops here. Move it '
+            'away if you do not need it, then run setup again.'
         )
     was_tailnet = '   interfaces = lo tailscale0' in current
     if mode == 'lan' and was_tailnet and settings.get('allow_tailnet_to_lan') is not True:
         raise RuntimeError(
-            'Shared folders were reachable through Tailscale only and would now be open to your home network too. '
-            'If that is what you want, set "allow_tailnet_to_lan": true under "networking" and run setup again'
+            'Your shared folders open only through Tailscale now, and your settings would open them to your home network '
+            'too, so this part of setup stops here. If you want that, set "allow_tailnet_to_lan" to true under "networking" in '
+            'my-config.json, then run setup again.'
         )
 
 
@@ -354,30 +379,30 @@ def samba_account(settings, previous=None):
 
 
 def call(args, timeout=180):
-    p = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False)
+    # In English: its "Created symlink" notices are left out by their words below.
+    p = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False, env=in_english())
     if p.returncode:
         # systemctl enable --now prints its "Created symlink" notices too; the reason is
         # in the other lines ("Job for smb.service failed ...").
         said = '\n'.join(
             l for l in (p.stderr or p.stdout or '').splitlines() if not l.startswith(('Created symlink', 'Removed '))
         )
-        raise RuntimeError(f'{" ".join(args[:3])} failed: {last_words(said)}')
+        raise RuntimeError(command_failed(args, last_words(said)))
     return p.stdout.strip()
 
 
-NO_ANSWER = 'gave no answer within a minute'
+NO_ANSWER = 'no answer within a minute'
 # What a password longer than smbpasswd reads (account_store.SAMBA_LONGEST) is told.
 TOO_LONG = (
-    'Samba did not take that password: it is too long. Samba takes at most 254 letters '
-    '(fewer with accents or emoji). Choose a shorter one'
+    'That password is too long: Samba takes at most 254 letters (fewer with accents or emoji). Choose a shorter one.'
 )
+NOT_TAKEN = 'Samba did not take that password. smbpasswd said: {said}'
 
 
 def samba_password(user, run=subprocess.run, ask=None, output=print):
     """The shared folders' password: chosen through setup's own question (typed twice,
     hidden; in the setup window too), then handed to smbpasswd on its input (-s), never
-    on a command line and never kept. Until 0.50.0 smbpasswd asked for it itself, on the
-    terminal only. False when no password was chosen or Samba refused it (said)."""
+    on a command line and never kept. False when no password was chosen or Samba refused it (said)."""
     import guided_setup
 
     import account_store
@@ -401,10 +426,10 @@ def samba_password(user, run=subprocess.run, ask=None, output=print):
         )
     except (OSError, subprocess.SubprocessError) as exc:
         hung = isinstance(exc, subprocess.TimeoutExpired)
-        output('Samba did not take that password: smbpasswd ' + (NO_ANSWER if hung else 'could not be run'))
+        output(filled(NOT_TAKEN, said=technical(NO_ANSWER if hung else exc)))
         return False
     if done.returncode:
-        output('Samba did not take that password: ' + last_words(done.stderr or done.stdout or 'no reason given'))
+        output(filled(NOT_TAKEN, said=technical(last_words(done.stderr or done.stdout or 'nothing'))))
         return False
     return True
 
@@ -446,7 +471,15 @@ def switch_off_unused(run=subprocess.run):
         ):
             done = run(['systemctl', 'disable', '--now', unit], capture_output=True, text=True, timeout=40, check=False)
             if done.returncode:
-                raise RuntimeError(f'Could not switch off {unit}: ' + (done.stderr or '').strip()[-200:])
+                raise RuntimeError(
+                    filled(
+                        'Setup could not switch off {unit}, which a standalone Samba server never uses, so the shared '
+                        'folders are not set up. Switch it off with  sudo systemctl disable --now {unit} , then run '
+                        'setup again. systemctl said: {said}',
+                        unit=technical(unit),
+                        said=technical((done.stderr or '').strip()[-200:]),
+                    )
+                )
             stopped.append(unit)
     return stopped
 
@@ -459,13 +492,19 @@ def network_chosen(context, settings, mode):
         if not network_access.choose_lan(context):
             return {
                 'status': 'needs_setup',
-                'reason': 'Choose the home-network address: run setup again in a terminal on the server (it asks which network connects to your router), or set gateway.lan_ip and gateway.lan_cidr',
+                'reason': (
+                    'The shared folders wait until setup knows which network is your home network. Run  sudo bash '
+                    'install.sh  in a terminal on the server: it asks which one connects to your router.'
+                ),
             }
         settings['lan_ip'] = context.config['gateway']['lan_ip']
         settings['lan_cidr'] = context.config['gateway']['lan_cidr']
         network_access.verify_lan({'gateway': settings})
     elif settings.get('tailnet_only') is not True:
-        raise RuntimeError('Tailnet sharing requires tailnet_only=true')
+        raise RuntimeError(
+            'The shared folders are set to be reached through Tailscale only, so "tailnet_only" under "networking" in '
+            'my-config.json must be true. Setup stops until it is fixed.'
+        )
     return None
 
 
@@ -477,7 +516,11 @@ def checked_user(settings):
         or user == 'root'
         or any(ch not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-' for ch in user)
     ):
-        raise RuntimeError('Run with sudo from a real desktop account, or configure networking.samba_user explicitly')
+        raise RuntimeError(
+            'Setup cannot tell whose account opens the shared folders, so they are not set up. Run  sudo bash install.sh  from '
+            'your own login (not as root), or put your login name in "samba_user" under "networking" in my-config.json, then '
+            'run setup again.'
+        )
     pwd.getpwnam(user)
     return user
 
@@ -487,12 +530,21 @@ def checked_media(config, mode):
     Tailscale signed in."""
     media = Path(config['media_mount'])
     if media.is_symlink() or not media.is_dir():
-        raise RuntimeError('Media mount missing or symlink')
+        raise RuntimeError(
+            'The media drive\'s folder is missing or is a link, so the shared folders are not set up. Check that the '
+            'media drive is connected, then run setup again.'
+        )
     if findmnt('TARGET', media) != str(media):
-        raise RuntimeError('Media HDD is not a dedicated mount')
+        raise RuntimeError(
+            'The media drive is not open as a drive of its own, so the shared folders are not set up. Check that the '
+            'media drive is connected, then run setup again.'
+        )
     if mode == 'tailnet':
         if not shutil.which('tailscale') or not Path('/sys/class/net/tailscale0').exists():
-            raise RuntimeError('Authenticate Tailscale before tailnet Samba setup')
+            raise RuntimeError(
+                'The shared folders are shared through Tailscale, and this server is not signed in to Tailscale yet. '
+                'Sign it in (on the server run  sudo tailscale up  and open the link it prints), then run setup again.'
+            )
     return media
 
 
@@ -503,24 +555,43 @@ def folders_waiting(settings, media, placed):
     for name, rel in settings.get('shares', {}).items():
         path = safe_path(media / validate_share(name, rel))
         if path.is_symlink():
-            raise RuntimeError(f'Share directory is a link, not a folder: {path}')
+            raise RuntimeError(filled(SHARE_IS_LINK, folder=technical(str(path))))
         if not path.is_dir():
             # The library and photo archive are made by the media and photos steps; when
             # those could not run yet, the shares wait for them. A folder you named
             # yourself must exist.
             if rel in MADE_BY_SETUP:
-                waiting.append(f'{name} ({path}, made by the {MADE_BY_SETUP[rel]} step)')
+                waiting.append(waiting_share(name, path, MADE_BY_SETUP[rel]))
                 continue
             raise RuntimeError(
-                f'Share directory missing: {path}. Create it, or take the "{name}" share out of "shares" under "networking" in my-config.json'
+                filled(
+                    'The folder of the share "{name}" is missing, so the shared folders are not set up: {folder}. '
+                    'Create it, or take the "{name}" share out of "shares" under "networking" in my-config.json, then '
+                    'run setup again.',
+                    name=as_given(name),
+                    folder=technical(str(path)),
+                )
             )
     for name, path in placed.items():
         path = safe_path(path)
         if path.is_symlink():
-            raise RuntimeError(f'Share directory is a link, not a folder: {path}')
+            raise RuntimeError(filled(SHARE_IS_LINK, folder=technical(str(path))))
         if not path.is_dir():
-            waiting.append(f'{name} ({path}, made by the media apps step)')
+            waiting.append(waiting_share(name, path, 'media apps'))
     return waiting
+
+
+SHARE_IS_LINK = (
+    'A shared folder is a link, not a folder, so setup does not share it and this part of setup stops here: {folder}. Replace the link '
+    'with a folder, then run setup again.'
+)
+
+
+def waiting_share(name, path, step):
+    """One share whose folder another step makes, in the step's reason."""
+    return filled(
+        '{name} ({folder}, made by the {step} step)', name=as_given(name), folder=technical(str(path)), step=step
+    )
 
 
 def write_samba_config(context, samba, how, shared):
@@ -556,8 +627,8 @@ def write_storage_guard(family, service, media, mode, placed):
     unit = call(['systemd-escape', '--path', '--suffix=mount', str(media)])
     override = SYSTEMD_UNITS / (service + '.d') / '10-nekoserver-storage.conf'
     content = storage_guard(media, unit, mode, family.service('tailscale'), placed.values())
-    if override.exists() and not safe_path(override).read_text().startswith('# Managed by NekoServer\n'):
-        raise RuntimeError('Unmanaged Samba storage guard')
+    if override.exists() and not safe_path(override).read_text().startswith(MANAGED_HEADER + '\n'):
+        raise RuntimeError(not_ours(override))
     atomic_write(override, content, 0o644)
 
 
@@ -571,10 +642,14 @@ def account_made(context, user):
     """Samba's account for `user` made, with the password chosen on the accounts page (or
     typed now); a needs_setup result when there is no one to type it, or none was set."""
     if not sys.stdin.isatty():
-        context.log('Samba service installed; authenticated user setup is still required')
+        context.log('Shared folders: Samba is installed, but its account still needs a password.')
         return {
             'status': 'needs_setup',
-            'reason': 'Run interactively to create the Samba password, or use sudo smbpasswd -a ' + user,
+            'reason': filled(
+                'The shared folders need a password before other computers can open them. Run setup again in a '
+                'terminal on the server to choose it, or run  {command} .',
+                command=technical('sudo smbpasswd -a ' + user),
+            ),
         }
     # The password chosen on the accounts page goes straight to Samba, in no log (the
     # account store keeps it privately, for "Show login").
@@ -582,18 +657,30 @@ def account_made(context, user):
 
     if not account_store.AHEAD.get('others', {}).get('shared_folders'):
         print(
-            '\nShared folders: choose a password for opening the server\'s folders from other '
-            'computers (user: ' + user + '). Type it twice; nothing is shown while you type.'
+            filled(
+                "\nShared folders: choose a password for opening the server's folders from other computers (user: "
+                '{user}). Type it twice; nothing is shown while you type.',
+                user=as_given(user),
+            )
         )
     if not samba_password(user):
         return {
             'status': 'needs_setup',
-            'reason': 'No Samba password was set (the two did not match three times, or Samba refused it). Run setup again, or use  sudo smbpasswd -a '
-            + user,
+            'reason': filled(
+                'No password was set for the shared folders (the two did not match three times, or Samba refused '
+                'it), so other computers cannot open them yet. Run setup again, or run  {command} .',
+                command=technical('sudo smbpasswd -a ' + user),
+            ),
         }
     account = subprocess.run(['pdbedit', '-L', '-u', user], capture_output=True, text=True, timeout=15, check=False)
     if account.returncode or not any(line.startswith(user + ':') for line in account.stdout.splitlines()):
-        raise RuntimeError('Samba user was not retained; inspect local authentication setup')
+        raise RuntimeError(
+            filled(
+                'Samba took the password, but its account for {user} is not there afterwards, so other computers '
+                'cannot open the shared folders. Check Samba\'s accounts with  sudo pdbedit -L , then run setup again.',
+                user=as_given(user),
+            )
+        )
     # Made by NekoServer: the uninstaller removes it again. One that was there before
     # (shares of your own use it) is never on this list, and stays.
     remember_account(user)
@@ -602,10 +689,12 @@ def account_made(context, user):
 
 def run(context):
     if not context.apply:
-        context.log('Samba setup deferred; run --module samba --apply')
+        context.log('Shared folders: set up only with --apply (sudo python3 installer.py --module samba --apply).')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required to install Samba')
+    # The nightly settings backup stops and starts Samba while it copies Samba's accounts:
+    # Samba is changed and restarted only under the lock that backup holds.
+    from recovery_tools import lock
+
     family = host.current()
     service = family.service('samba')
     settings = context.config.get('networking', {})
@@ -615,15 +704,16 @@ def run(context):
     settings = dict(settings, shares=media_drive_shares(context.config))
     if not anything_to_share(context.config):
         # Folders shared at an earlier run stop being shared, as one taken out of several does.
-        stop_sharing(service, context.log)
+        with lock(context.config, changes_apps=False):
+            stop_sharing(service, context.log)
         context.log(
-            'Shared folders: nothing to share (the Media and Photos folders come with the media apps, which are '
-            'left out); add a share of your own under "shares" in my-config.json to have one'
+            'Shared folders: nothing to share, because the media and photos folders come with apps that are switched off. To '
+            'share a folder of your own, add it under "shares" in my-config.json, then run setup again.'
         )
         return None
     mode = settings.get('share_mode', 'tailnet')
     if mode not in ('lan', 'tailnet'):
-        raise RuntimeError('Samba share_mode must be lan or tailnet')
+        raise RuntimeError(SHARE_MODE_WRONG)
     no_address = network_chosen(context, settings, mode)
     if no_address:
         return no_address
@@ -633,25 +723,50 @@ def run(context):
     if waiting:
         return {
             'status': 'needs_setup',
-            'reason': 'Shared folders wait for ' + ', '.join(waiting) + ': finish those steps, then run setup again',
+            'reason': filled(
+                'The shared folders wait for {folders}. Finish those steps, then run setup again.',
+                folders=listed(waiting),
+            ),
         }
-    write_samba_config(context, (family, service), (settings, mode), (media, user, placed))
-    write_storage_guard(family, service, media, mode, placed)
-    call(['systemctl', 'daemon-reload'])
-    for unused in switch_off_unused(subprocess.run):
-        context.log(
-            f'Shared folders: switched off {unused}, which a standalone Samba server never uses '
-            '(it would also stop the nightly settings backup)'
-        )
-    call(['systemctl', 'enable', '--now', service], timeout=40)
-    call(['systemctl', 'restart', service], timeout=40)
+    with lock(context.config, changes_apps=False):
+        write_samba_config(context, (family, service), (settings, mode), (media, user, placed))
+        write_storage_guard(family, service, media, mode, placed)
+        call(['systemctl', 'daemon-reload'])
+        for unused in switch_off_unused(subprocess.run):
+            context.log(
+                filled(
+                    'Shared folders: switched off {unit}, which a standalone Samba server never uses (it would also '
+                    'stop the server settings backup).',
+                    unit=technical(unused),
+                )
+            )
+        call(['systemctl', 'enable', '--now', service], timeout=40)
+        call(['systemctl', 'restart', service], timeout=40)
     if not has_samba_account(user):
         no_password = account_made(context, user)
         if no_password:
             return no_password
-    context.log(f'Samba configured for {mode}, authenticated user {user}; existing password preserved')
+    context.log(filled(SHARED_ON[mode], user=as_given(user)))
     for line in how_to_open(mode, settings.get('lan_ip'), user, {**settings['shares'], **placed}):
         context.log(line)
+
+
+# The first line of how_to_open, by how the folders are shared.
+HOW_TO_OPEN = {
+    'lan': (
+        'Shared folders: to open them from another computer, type their address; they may not show up by '
+        'themselves under "Network". Shares: {shares}.'
+    ),
+    'tailnet': (
+        'Shared folders: to open them from another computer, type their address; they may not show up by '
+        'themselves under "Network". Tailscale must be on there. Shares: {shares}.'
+    ),
+}
+# Said once the shares are set up, by how they are shared.
+SHARED_ON = {
+    'lan': 'Shared folders: shared on your home network, opened as {user}; an existing password stays as it was.',
+    'tailnet': 'Shared folders: shared through Tailscale, opened as {user}; an existing password stays as it was.',
+}
 
 
 def how_to_open(mode, ip, user, shares):
@@ -662,12 +777,7 @@ def how_to_open(mode, ip, user, shares):
     where = ip if mode == 'lan' else '100.x.y.z'
     first = next(iter(shares))
     lines = [
-        'Shared folders: to open them from another computer, type their address; they may not show up '
-        'by themselves under "Network". '
-        + ('' if mode == 'lan' else 'Tailscale must be on there. ')
-        + 'Shares: '
-        + ', '.join(shares)
-        + '.',
+        filled(HOW_TO_OPEN[mode], shares=listed([as_given(name) for name in shares])),
         f'  Windows: in File Explorer\'s address bar type  \\\\{where}\\{first}  (to keep it, right-click '
         '"This PC", "Map network drive").',
         f'  Mac: in Finder choose Go, "Connect to Server", type  smb://{where}/{first}  and choose "Registered User".',
@@ -737,7 +847,8 @@ def remember_account(user, path=CREATED_ACCOUNTS):
     if user not in known:
         atomic_write(
             Path(path),
-            '# Managed by NekoServer: Samba accounts it created (the uninstaller removes only these)\n'
+            MANAGED_HEADER
+            + ': Samba accounts it created (the uninstaller removes only these)\n'
             + ''.join(a + '\n' for a in [*known, user]),
             0o600,
         )
@@ -751,13 +862,12 @@ def unmanaged_config(main, family, log):
     if family.packaged_example(str(main)):
         aside = main.with_name('smb.conf.packaged')
         main.replace(aside)
-        log(f"Samba: {main} was the package's unchanged example, not anyone's settings; set aside as {aside}")
+        log(f"Samba: {main} was only the example that comes with Samba. Setup moved it to {aside}.")
         return
     raise RuntimeError(
-        '/etc/samba/smb.conf exists and was not written by NekoServer, so it is left alone. '
-        'NekoServer keeps its shares in /etc/samba/nekoserver.conf. If you don\'t use Samba for '
-        'anything else, move your file aside (sudo mv /etc/samba/smb.conf /etc/samba/smb.conf.mine) '
-        'and run setup again. To keep your own shares as well, add the line\n'
-        '   include = /etc/samba/nekoserver.conf\nto the [global] section of your smb.conf and '
-        'run setup again; your file then stays as it is.'
+        'Samba on this server already has settings of its own (/etc/samba/smb.conf), so setup leaves them as they are and the '
+        "shared folders are not set up. If you don't use Samba for anything else, move that file away with  sudo mv "
+        '/etc/samba/smb.conf /etc/samba/smb.conf.mine , then run setup again. To keep your own shares too, add the line\n'
+        '   include = /etc/samba/nekoserver.conf\nto the [global] section of your smb.conf, then run setup again. Setup then '
+        'does not change your file.'
     )

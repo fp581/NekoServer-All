@@ -1,5 +1,5 @@
-//! The person's own folders on a network share (NFS, SMB), used where they are (0.50.0,
-//! existing_media.py). Setup mounts each into the library (library/existing/<slot>), and
+//! The person's own folders on a network share (NFS, SMB), used where they are
+//! (existing_media.py). Setup mounts each into the library (library/existing/<slot>), and
 //! the apps that see it bind that folder. When the share does not answer (the NAS is off
 //! when the PC starts, say), the library's folder is the empty one left in its place:
 //! Jellyfin would show an empty library, and Radarr could start writing there.
@@ -13,6 +13,7 @@
 //! reads to name the missing share; the apps it stopped are kept there too, so they are
 //! started again after a restart as well.
 use crate::common;
+use crate::words::{filled, Technical};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -47,7 +48,7 @@ pub(crate) fn listed(cfg: &Value) -> Vec<Share> {
         .filter_map(|entry| {
             let found = share_of(cfg, entry);
             if found.is_none() {
-                println!("Shared folders: an entry of the settings is not one NekoServer can use; it is left out");
+                println!("Shared folders: NekoServer can't use one of the entries in the settings, so it is left out.");
             }
             found
         })
@@ -57,8 +58,8 @@ pub(crate) fn listed(cfg: &Value) -> Vec<Share> {
 fn share_of(cfg: &Value, entry: &Value) -> Option<Share> {
     let text = |key: &str| entry[key].as_str().unwrap_or("").to_string();
     // A plain absolute path, by its words alone: the share's own folders are not looked
-    // at, since a share that is away cannot be read (gate run C8: every entry was dropped
-    // exactly then, so the apps it guards started).
+    // at, since a share that is away cannot be read: every entry would be dropped exactly
+    // then, and the apps it guards would start.
     let plain = |key: &str| {
         let value = text(key);
         let p = PathBuf::from(&value);
@@ -119,8 +120,8 @@ fn in_a_library(cfg: &Value, point: &Path) -> bool {
 /// another share, not nothing.
 fn really_mounted(found: Option<&str>, share: &str) -> bool {
     // The source is the rest of the line, spaces and all: a Windows or NAS share is often
-    // called "//nas/My Media", and its first word alone never matched, so its apps were
-    // stopped every minute as if the share were away.
+    // called "//nas/My Media". Its first word alone would never match, and its apps would
+    // be stopped every minute as if the share were away.
     let (fstype, source) = found
         .unwrap_or("")
         .split_once(char::is_whitespace)
@@ -216,7 +217,7 @@ pub(crate) fn check(cfg: &Value) {
         return;
     }
     // Whether each share itself answers, apart from whether it is shown in the library:
-    // its place there can be on a drive that is away (gate run C9), and the dashboard
+    // its place there can be on a drive that is away, and the dashboard
     // then says the drive's alert, not the share's.
     let answering: Vec<bool> = shares.iter().map(answers).collect();
     let ready: Vec<bool> = shares
@@ -238,42 +239,88 @@ pub(crate) fn check(cfg: &Value) {
         .collect();
     let saved = json!({"at": common::now(), "shares": rows, "held": held});
     if let Err(e) = common::atomic_json(&report, &saved) {
-        println!("Shared folders: the report could not be saved ({e})");
+        println!(
+            "{}",
+            filled(
+                "Shared folders: the report couldn't be saved: {error}",
+                &[("error", &e)]
+            )
+        );
     }
 }
 
 /// A share that answers is mounted into the library again when it is not. True when it
-/// answers and is mounted there.
+/// answers and its folder is what is mounted there.
 fn bring_back(s: &Share, answering: bool) -> bool {
     if !answering {
-        println!(
-            "Shared folders: {} ({}) does not answer; the apps that see it stay stopped, and nothing is written in its place",
-            s.share,
-            s.path.display()
-        );
+        println!("{}", filled(
+            "Shared folders: {share} ({folder}) is not responding. The apps that use it stay stopped, so that nothing is saved in its place.",
+            &[
+                ("share", &Technical(&s.share)),
+                ("folder", &Technical(s.path.display())),
+            ],
+        ));
         return false;
     }
     if !bound(&s.point) {
         let shown = s.point.to_string_lossy();
         if !fit_to_mount(&s.point) {
-            println!(
-                "Shared folders: {shown} is not a plain folder (a link?), so {} is not mounted there; run  sudo bash install.sh  to put it right",
-                s.share
-            );
+            println!("{}", filled(
+                "Shared folders: {folder} is not a normal folder (it may be a link), so {share} is not connected there. To correct it, run setup again: sudo bash install.sh",
+                &[
+                    ("folder", &Technical(&shown)),
+                    ("share", &Technical(&s.share)),
+                ],
+            ));
             return false;
         }
         match common::command(&["mount", &shown], 60) {
             Ok((0, _)) => println!(
-                "Shared folders: {} answers again; mounted into {shown}",
-                s.share
+                "{}",
+                filled(
+                    "Shared folders: {share} responds again and is connected at {folder}.",
+                    &[
+                        ("share", &Technical(&s.share)),
+                        ("folder", &Technical(&shown)),
+                    ],
+                )
             ),
-            _ => println!(
-                "Shared folders: {} answers, but {shown} could not be mounted yet",
-                s.share
-            ),
+            _ => println!("{}", filled(
+                "Shared folders: {share} responds, but it couldn't be connected at {folder} yet.",
+                &[
+                    ("share", &Technical(&s.share)),
+                    ("folder", &Technical(&shown)),
+                ],
+            )),
         }
     }
-    bound(&s.point)
+    if !bound(&s.point) {
+        return false;
+    }
+    let chosen = shows(s);
+    if !chosen {
+        println!("{}", filled(
+            "Shared folders: another folder than {folder} is still connected at {place}, so the apps that use it stay stopped. Restart your server to connect the chosen folder there.",
+            &[
+                ("folder", &Technical(s.path.display())),
+                ("place", &Technical(s.point.display())),
+            ],
+        ));
+    }
+    chosen
+}
+
+/// What is mounted at the library's folder is the share's folder itself (the same device
+/// and inode, the rule setup's same_folder uses), not one chosen before. Asked of stat
+/// with a time limit: an old share mounted there may be away, and a look at it would wait.
+fn shows(s: &Share) -> bool {
+    let (point, path) = (s.point.to_string_lossy(), s.path.to_string_lossy());
+    common::command(&["stat", "-L", "-c", "%d:%i", "--", &point, &path], 10).is_ok_and(
+        |(code, out)| {
+            let ids: Vec<&str> = out.lines().collect();
+            code == 0 && ids.len() == 2 && ids[0] == ids[1]
+        },
+    )
 }
 
 /// The library's folder, with nothing mounted on it, is a folder of its own: never a
@@ -283,23 +330,37 @@ fn fit_to_mount(point: &Path) -> bool {
 }
 
 /// The containers of one app (its Compose project neko-<app>), all of them (`-a`) or
-/// only the running ones.
-fn containers(app: &str, all: bool) -> Vec<String> {
+/// only the running ones. None when Docker failed or did not answer in time.
+fn containers(app: &str, all: bool) -> Option<Vec<String>> {
     let label = format!("label=com.docker.compose.project=neko-{app}");
     let mut args = vec!["docker", "ps", "-q", "--filter", label.as_str()];
     if all {
         args.push("-a");
     }
-    common::command(&args, 30)
-        .map(|(_, out)| out.split_whitespace().map(str::to_string).collect())
-        .unwrap_or_default()
+    let found = ids(common::command(&args, 30));
+    if found.is_none() {
+        println!("{}", filled(
+            "Shared folders: Docker did not list the containers of {app}. NekoServer tries again in a minute.",
+            &[("app", &crate::apps::app_name(app))],
+        ));
+    }
+    found
+}
+
+/// The ids `docker ps -q` printed. A failed or timed-out lookup is not "no containers":
+/// it gives None, so the app is tried again in a minute instead of counted as done.
+fn ids(found: common::Result<(i32, String)>) -> Option<Vec<String>> {
+    match found {
+        Ok((0, out)) => Some(out.split_whitespace().map(str::to_string).collect()),
+        _ => None,
+    }
 }
 
 /// Stops the app's running containers. True when it was running (so this holds it
 /// stopped), also when the stop failed and is tried again in a minute; false when it was
-/// not running at all.
+/// not running at all, or Docker could not say (the stop is tried again in a minute).
 fn stop_app(app: &str) -> bool {
-    let running = containers(app, false);
+    let running = containers(app, false).unwrap_or_default();
     if running.is_empty() {
         return false;
     }
@@ -307,9 +368,18 @@ fn stop_app(app: &str) -> bool {
     args.extend(running.iter().map(String::as_str));
     match common::command(&args, 180) {
         Ok((0, _)) => {
-            println!("Shared folders: {app} stopped until the share it sees answers again")
+            println!("{}", filled(
+                "Shared folders: {app} is stopped until the shared folder it uses responds again.",
+                &[("app", &crate::apps::app_name(app))],
+            ))
         }
-        _ => println!("Shared folders: {app} could not be stopped; tried again in a minute"),
+        _ => println!(
+            "{}",
+            filled(
+                "Shared folders: {app} couldn't be stopped. NekoServer tries again in a minute.",
+                &[("app", &crate::apps::app_name(app))]
+            )
+        ),
     }
     true
 }
@@ -317,7 +387,9 @@ fn stop_app(app: &str) -> bool {
 /// Starts the app's containers again. False when that failed (tried again in a minute);
 /// an app with no containers any more has nothing to start.
 fn start_app(app: &str) -> bool {
-    let all = containers(app, true);
+    let Some(all) = containers(app, true) else {
+        return false;
+    };
     if all.is_empty() {
         return true;
     }
@@ -325,9 +397,21 @@ fn start_app(app: &str) -> bool {
     args.extend(all.iter().map(String::as_str));
     let ok = matches!(common::command(&args, 180), Ok((0, _)));
     if ok {
-        println!("Shared folders: {app} started again");
+        println!(
+            "{}",
+            filled(
+                "Shared folders: {app} was started again.",
+                &[("app", &crate::apps::app_name(app))]
+            )
+        );
     } else {
-        println!("Shared folders: {app} could not be started; tried again in a minute");
+        println!(
+            "{}",
+            filled(
+                "Shared folders: {app} couldn't be started. NekoServer tries again in a minute.",
+                &[("app", &crate::apps::app_name(app))]
+            )
+        );
     }
     ok
 }
@@ -370,7 +454,7 @@ mod tests {
             .len(),
             1
         );
-        // 0.52: a second folder of films, under a slot of its own.
+        // A second folder of films, under a slot of its own.
         assert_eq!(
             listed(&settings(
                 "/mnt/nekoserver-media/library/existing/movies-2",
@@ -398,9 +482,9 @@ mod tests {
         assert!(listed(&json!({})).is_empty());
     }
 
-    /// Gate run C8: with the NAS off at the start, every entry was dropped (the share's own
-    /// folders were looked at, and could not be read), so the apps they guard started. The
-    /// share's folders are judged by their words: one that cannot be read is still listed.
+    /// With the NAS off at the start, the share's own folders cannot be read. They are
+    /// judged by their words, so the entry is still listed and the apps it guards are not
+    /// started.
     #[test]
     fn an_entry_whose_share_cannot_be_read_is_still_guarded() {
         let point = "/mnt/nekoserver-media/library/existing/movies";
@@ -420,7 +504,7 @@ mod tests {
     /// and mounted there, that look waits for it), but nothing is mounted on a link.
     #[test]
     fn the_library_folder_is_judged_by_its_words_and_checked_before_a_mount() {
-        let top = std::env::temp_dir().join(format!("neko-sf-point-{}", std::process::id()));
+        let top = crate::testkit::temp_dir().join(format!("neko-sf-point-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         let existing = top.join("library/existing");
         fs::create_dir_all(&existing).unwrap();
@@ -433,7 +517,7 @@ mod tests {
         fs::remove_file(&movies).unwrap();
         fs::create_dir(&movies).unwrap();
         assert!(fit_to_mount(&movies));
-        // A link in the folders around it is refused, as before.
+        // A link in the folders around it is still refused.
         let elsewhere = top.join("elsewhere");
         fs::create_dir_all(elsewhere.join("library/existing")).unwrap();
         let linked = top.join("linked");
@@ -474,7 +558,7 @@ mod tests {
         ));
     }
 
-    /// Gate run C8: with the share away, the apps that see it stop; once it answers and
+    /// With the share away, the apps that see it stop; once it answers and
     /// is mounted into the library again, exactly the ones stopped for it start again.
     #[test]
     fn the_apps_that_see_a_share_that_is_away_stop_and_start_with_it() {
@@ -519,6 +603,40 @@ mod tests {
         assert_eq!((stop, start), (names(&["jellyfin"]), vec![]));
         // Nothing stopped before, all there: nothing to do.
         assert_eq!(decide(&both, &[true, true], &[]), (vec![], vec![]));
+    }
+    /// The share's folder counts as ready only when it is what the library's folder
+    /// shows: a folder chosen before, still mounted there, is not it.
+    #[test]
+    fn only_the_chosen_folder_at_the_library_slot_is_ready() {
+        let top = crate::testkit::temp_dir().join(format!("neko-sf-shows-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&top);
+        let (chosen, old) = (top.join("chosen"), top.join("old"));
+        fs::create_dir_all(&chosen).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        let at = |point: &Path| Share {
+            holds: "movies".into(),
+            path: chosen.clone(),
+            mount: top.clone(),
+            share: "nas:/tank".into(),
+            point: point.to_path_buf(),
+            apps: vec![],
+        };
+        assert!(shows(&at(&chosen)));
+        assert!(!shows(&at(&old)));
+        assert!(!shows(&at(&top.join("gone"))));
+        let _ = fs::remove_dir_all(&top);
+    }
+    /// A Docker that failed or timed out has listed nothing, so the app stays held for
+    /// the next try; only a lookup that worked can say it has no containers.
+    #[test]
+    fn a_failed_container_lookup_is_not_an_empty_one() {
+        assert_eq!(
+            ids(Ok((0, "a1\nb2\n".into()))),
+            Some(vec!["a1".into(), "b2".into()])
+        );
+        assert_eq!(ids(Ok((0, String::new()))), Some(vec![]));
+        assert_eq!(ids(Ok((1, String::new()))), None);
+        assert_eq!(ids(Err(common::Error::new("timed out"))), None);
     }
     /// An app the person had stopped themselves before the share went away is not held, so
     /// it is not started for them when the share answers again; one that failed to start

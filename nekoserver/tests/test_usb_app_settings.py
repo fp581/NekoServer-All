@@ -1,6 +1,7 @@
-"""1.0.0 (T1-R4): the weekly USB copy carries the newest nightly backup of the app settings,
+"""The weekly USB copy carries the newest nightly backup of the app settings,
 sealed for the backup key, and the recovery menu restores it from there when the HDD is lost."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import json
 import os
@@ -164,7 +165,7 @@ class UsbAppSettingsTests(unittest.TestCase):
         archive.write_bytes(bytes(data))
         with self.assertRaises(RuntimeError) as damaged:
             backup_secrets.open_app_settings(self.copy, into, PASSWORD, key_dir=self.root / 'no-key-here')
-        self.assertIn('The copy of the app settings on the USB drive is damaged', str(damaged.exception))
+        self.assertIn('The copy of the app settings on the USB backup drive is damaged', str(damaged.exception))
         self.assertFalse(into.exists())
 
     def restore(self, *typed, password=PASSWORD, usb=True):
@@ -194,7 +195,7 @@ class UsbAppSettingsTests(unittest.TestCase):
         target, calls, seen, asked, where = self.restore('1', 'yes')
         said = '\n'.join(self.out)
         self.assertIn(f'1. {recovery_wizard.when("1792900000000000")}{recovery_wizard.FROM_USB}', said)
-        # T1-R8: on a rebuilt server the copy opens with the old server's password.
+        # On a rebuilt server the copy opens with the old server's password.
         self.assertIn('  Password:     it asks for the backup password of the server that made this backup', said)
         self.assertIn('the old password, not a new one chosen since', said)
         self.assertEqual(where.call_args.args[-1], self.usb)  # never restored onto the USB drive itself
@@ -221,7 +222,7 @@ class UsbAppSettingsTests(unittest.TestCase):
             restored = {p.relative_to(target).as_posix(): p.read_bytes() for p in target.rglob('*') if p.is_file()}
             restored.pop('restore-report.json')
             asked.assert_not_called()
-            results.append((calls, restored, [line for line in self.out if 'USB drive' not in line]))
+            results.append((calls, restored, [line for line in self.out if 'USB backup drive' not in line]))
             shutil.rmtree(target)
         self.assertEqual(results[0], results[1])
         calls, restored, _ = results[0]
@@ -233,7 +234,7 @@ class UsbAppSettingsTests(unittest.TestCase):
         self.restore(usb=True)
         self.assertEqual(
             self.out[-1],
-            'No nightly backup of app settings found on the HDD yet, nor on the USB drive (or it is not plugged in).',
+            'No nightly backup of app settings was found on the media drive yet, nor on the USB backup drive (or it is not plugged in).',
         )
 
 

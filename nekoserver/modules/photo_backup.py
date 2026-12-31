@@ -2,27 +2,28 @@
 or both, whichever is set up), run as root, failing closed if the USB drive is missing."""
 
 import json
-import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 import native_runtime
+from translatable import counted, filled, technical
 from modules.photo_preservation import resume_command, resume_unit
 from neko_common import (
+    not_ours,
     nextcloud_enabled,
     nas_disk_wwn,
     cloud_files,
     MANAGED_UNIT,
     RESUME_TIMEOUT,
     SYSTEMD_UNITS,
-    VERSION,
     atomic_json,
     atomic_write,
     forget_last_run,
     host_timezone,
     immich_wanted,
+    listed,
     mount_path,
     relative_path,
     safe_path,
@@ -33,7 +34,7 @@ from neko_common import (
 # USB copy too, and a photo step that failed doesn't hold back the Nextcloud copy. In a
 # full setup it still runs after the photo steps (the profile's order).
 DEPENDENCIES = ['storage', 'capacity']
-DESCRIPTION = 'Install the weekly add-only USB copy of photos and Nextcloud files (requires --apply and external UUID)'
+DESCRIPTION = 'Copy photos, Nextcloud files and settings to the USB backup drive every week'
 
 SYSTEM_MOUNTS = ('/', '/boot', '/boot/efi', '/efi', '/home', '/var')  # /efi: where Arch often mounts the EFI partition
 BACKUP_FILESYSTEMS = ('ext4', 'xfs', 'btrfs', 'exfat')
@@ -108,9 +109,10 @@ def shared_disk(config, inventory, uuid):
     for row, physical in rows:
         if row.get('uuid') == uuid and physical in busy_disks:
             return (
-                f'The saved USB backup drive (UUID {uuid}) is a partition of /dev/{physical}, which also holds '
-                'the system, the SSD or the media HDD. One disk failure would lose both copies. '
-                'Choose a separate drive: remove "external_backup_uuid" under "photos" in your settings and run setup again.'
+                f'The saved USB backup drive (UUID {uuid}) is a part of the drive /dev/{physical}, which also holds the '
+                'system, the apps or the media. If that drive fails, the files and their backup are both lost, so this part of setup '
+                'stops here. Take "external_backup_uuid" out of "photos" in my-config.json and run setup again to choose '
+                'another drive.'
             )
     return None
 
@@ -132,7 +134,11 @@ def no_backup_drive(config, inventory):
     rows, busy_disks, _ = disk_layout(config, inventory)
     external = {row.get('name') for row, _ in rows if row.get('type') == 'disk' and plugged_in(row)}
     wrong = [
-        f"/dev/{row.get('name')} is formatted {UNSUITABLE[row['fstype']]}"
+        filled(
+            '{drive} is formatted {format}',
+            drive=technical('/dev/' + str(row.get('name'))),
+            format=UNSUITABLE[row['fstype']],
+        )
         for row, physical in rows
         if row.get('type') in ('disk', 'part')
         and row.get('fstype') in UNSUITABLE
@@ -140,15 +146,27 @@ def no_backup_drive(config, inventory):
         and physical not in busy_disks
     ]
     if wrong:
-        return (
-            'No drive can hold the USB backup yet: ' + '; '.join(wrong) + '. A backup drive must be exFAT or ext4 '
-            '(FAT32 cannot hold files over 4 GB, such as videos). Copy off anything you need from it, then format it '
-            'as exFAT or ext4 (this erases it) with the Disks app (GNOME) or KDE Partition Manager, and run setup again'
-        )
-    return (
-        'No drive connected now can be the offline backup: it must be a formatted drive of its own (a USB drive, '
-        'say), not the disk Linux runs from, the apps drive or the media and backups drive. Plug one in first'
-    )
+        return counted(len(wrong), WRONG_FORMAT, drives=listed(wrong))
+    return NO_FITTING_DRIVE
+
+
+# Plugged-in drives whose filesystem cannot hold the USB backup, by their number.
+WRONG_FORMAT = {
+    'one': (
+        'No drive can be the USB backup drive yet: {drives}. It must be exFAT or ext4 (FAT32 cannot hold '
+        'files over 4 GB, such as videos). Copy off anything you need from it, then format it as exFAT or ext4 '
+        '(this erases it) with the Disks app (GNOME) or KDE Partition Manager, and run setup again.'
+    ),
+    'other': (
+        'No drive can be the USB backup drive yet: {drives}. It must be exFAT or ext4 (FAT32 cannot hold '
+        'files over 4 GB, such as videos). Copy off anything you need from the one you want to use, then format it '
+        'as exFAT or ext4 (this erases it) with the Disks app (GNOME) or KDE Partition Manager, and run setup again.'
+    ),
+}
+NO_FITTING_DRIVE = (
+    'No drive connected now can be the USB backup drive: it must be a formatted drive of its own (a USB drive, for '
+    'example), not the system drive, the apps drive or the media drive. Plug one in first.'
+)
 
 
 def select_external(config, inventory, input_fn=None, out_fn=print):
@@ -156,7 +174,10 @@ def select_external(config, inventory, input_fn=None, out_fn=print):
     input_fn = input_fn or input  # looked up now: setup's own, or a test's stand-in
     candidates = eligible(config, inventory)
     if len({v['uuid'] for v in candidates}) != len(candidates):
-        raise RuntimeError('Duplicate external filesystem UUID; identify cloned drives first')
+        raise RuntimeError(
+            'Two connected drives have the same ID (UUID), so one is probably a copy of the other, and setup cannot tell them '
+            'apart. Unplug one, then run setup again.'
+        )
     if not candidates:
         raise RuntimeError(no_backup_drive(config, inventory))
     import drive_table
@@ -175,7 +196,8 @@ def select_external(config, inventory, input_fn=None, out_fn=print):
 
 
 def copies(config):
-    """What the weekly USB copy takes: (Immich's photo archive, Nextcloud's files)."""
+    """What the weekly USB copy takes besides the password list and the app settings,
+    which it always takes: (Immich's photo archive, Nextcloud's files)."""
     return (
         immich_wanted(config),
         nextcloud_enabled(config),
@@ -209,9 +231,16 @@ def check_drive(config, uuid, fstype):
         raise RuntimeError(problem)
     same_nas_disk(config.setdefault('photos', {}), nas_identity(inventory, uuid))
     if fstype not in BACKUP_FILESYSTEMS:
-        raise RuntimeError('Unexpected backup filesystem')
+        raise RuntimeError(
+            f'The saved USB backup drive is formatted {fstype}, and the backup needs ext4, XFS, Btrfs or exFAT. This part of setup stops '
+            'here. Take "external_backup_uuid" out of "photos" in my-config.json and run setup again to choose another drive.'
+        )
     if uuid in {config.get('storage', {}).get(key, {}).get('uuid') for key in ('data_ssd', 'media_hdd')}:
-        raise RuntimeError('USB UUID must differ from SSD/HDD')
+        raise RuntimeError(
+            'my-config.json names the apps drive or the media drive as the USB backup drive too, so the backup would be '
+            'lost with the files. This part of setup stops here. Take "external_backup_uuid" out of "photos" in my-config.json and run '
+            'setup again to choose another drive.'
+        )
 
 
 def shared_backup_folder(config):
@@ -230,7 +259,7 @@ def shared_backup_folder(config):
     export = nfs_exports.checked_record(record, '"external_backup_uuid" (and "external_backup_network") under "photos"')
     if export and record['uuid'] == config.get('storage', {}).get('media_hdd', {}).get('uuid'):
         raise RuntimeError(
-            f'The backup drive and the media drive are the same shared folder ({export}): a backup kept with '
+            f'The USB backup drive and the media drive are the same shared folder ({export}). A backup stored with '
             'what it protects is lost with it. Share a second folder on the NAS for the backup, take "backup" '
             'out of "nfs" under "network_storage" in my-config.json, and run setup again.'
         )
@@ -250,9 +279,9 @@ def nas_identity(inventory, uuid):
 
 
 def same_nas_disk(photos, wwn):
-    """A backup drive on a NAS is the NAS disk it was (the 0.46.1 audit: a restored or copied
-    LUN carries the same filesystem UUID). Saved the first time (also for settings from
-    before 0.46.2), and checked by the weekly copy (backup.rs) through the drives file."""
+    """A backup drive on a NAS is the NAS disk it was: a restored or copied LUN carries the
+    same filesystem UUID, so the UUID alone is not enough. Saved the first time (also for
+    older settings that lack it), and checked by the weekly copy (backup.rs) through the drives file."""
     if wwn is None:
         return
     saved = (photos.get('external_backup_network') or {}).get('wwn')
@@ -268,22 +297,25 @@ def same_nas_disk(photos, wwn):
 def left_out_by_choice(ctx):
     """The weekly copy left out: no removable drive was chosen for it."""
     switch_off(ctx.log)
-    ctx.log('Offline backup: left out by choice (no removable drive was chosen)')
-    return {'status': 'unavailable', 'reason': 'Left out by choice: no removable drive for the weekly copy'}
+    ctx.log('Weekly USB copy: off, as you chose. No drive is set up for it.')
+    return {
+        'status': 'unavailable',
+        'reason': 'Off, as you chose: no USB backup drive is set up.',
+    }
 
 
 NO_DRIVE_YET = {
     'status': 'needs_setup',
     'later': True,  # optional, and nothing else waits for it (installer.outcome)
-    'reason': 'No USB backup drive is chosen yet, so the weekly copy of your photos and Nextcloud files waits for one. '
-    'Connect it and run  sudo bash install.sh  again to choose it',
+    'reason': 'No USB backup drive is chosen yet, so there is no weekly USB copy of {what}. Connect a drive and run  '
+    'sudo bash install.sh  again to choose it.',
 }
 
 
 def the_drive(ctx, opts):
     """(the offline drive's UUID, None), or (None, the step's result) when there is none:
     left out by choice, or not chosen yet. Asked for by name (install.sh --module
-    photo_backup; gate run B4) a drive left out is asked again, and "none for now" again
+    photo_backup) a drive left out is asked again, and "none for now" again
     keeps it left out."""
     left_out = opts.get('external_backup_wanted') is False and not str(opts.get('external_backup_uuid', '')).strip()
     again = left_out and getattr(ctx, 'only', None) == 'photo_backup' and sys.stdin.isatty()
@@ -297,7 +329,7 @@ def the_drive(ctx, opts):
     if again:
         opts['external_backup_wanted'] = False
         return None, left_out_by_choice(ctx)
-    return None, dict(NO_DRIVE_YET)
+    return None, {**NO_DRIVE_YET, 'reason': filled(NO_DRIVE_YET['reason'], what=what_is_copied(*copies(ctx.config)))}
 
 
 def chosen_drive(ctx, opts):
@@ -313,10 +345,14 @@ def chosen_drive(ctx, opts):
     inventory = inventory_now()
     if not eligible(ctx.config, inventory):
         # No drive connected that could be one: nothing to choose, so nothing is asked and
-        # nothing has failed (1.1.0). The step stopped setup here with "did not finish" and
-        # "Retry this step now?", on a server whose owner had just been told, on the page
-        # before, that no drive connected now can be the offline backup.
-        ctx.log('Offline backup drive: ' + no_backup_drive(ctx.config, inventory) + '. The weekly copy waits for it.')
+        # nothing has failed. The page before has told the owner that no drive connected now
+        # can be the offline backup, so the step must not stop setup with "did not finish".
+        ctx.log(
+            filled(
+                'Weekly USB copy: {why} Until then there is no weekly USB copy.',
+                why=no_backup_drive(ctx.config, inventory),
+            )
+        )
         return None
     if select_external(ctx.config, inventory, out_fn=ctx.log) is None:
         return None
@@ -339,14 +375,21 @@ def archive_source(config):
         Path(config['media_mount']) / relative_path(config.get('photos', {}).get('archive_dir', 'photos/archive'))
     )
     if source.is_symlink():
-        raise RuntimeError(f'Archive folder is a link, not a folder: {source}')
+        raise RuntimeError(
+            f'The folder of the weekly photo copies, {source}, is a link to another place, so this part of setup stops here. Replace the '
+            'link with a real folder, then run setup again.'
+        )
     return source
 
 
 def destination(config):
     dest = mount_path(config['external_backup_mount'])
     if not dest.is_absolute() or str(dest) in ('/', '/home', '/mnt', '/srv') or dest.is_symlink():
-        raise RuntimeError('Unsafe USB destination')
+        raise RuntimeError(
+            f'"external_backup_mount" in my-config.json is {dest}, a folder that belongs to Linux, holds other drives or is '
+            'a link. The USB backup drive needs a folder of its own, such as /mnt/nekoserver-photos. Setup stops until '
+            'it is fixed.'
+        )
     return dest
 
 
@@ -376,7 +419,10 @@ def unit_texts(config, cmd, photos, day, when):
         '[Unit]\nDescription=NekoServer add-only USB backup of photos and Nextcloud files\nRequiresMountsFor='
         + config['media_mount']
         + '\n'
-        + ('After=nekoserver-immich-db-backup.service\n' if photos else '')
+        # Docker is up first, for the Nextcloud pause in a run caught up at boot.
+        + 'After=docker.service'
+        + (' nekoserver-immich-db-backup.service' if photos else '')
+        + '\n'
         + '[Service]\nType=oneshot\nExecStart='
         + cmd
         + '\n'
@@ -398,6 +444,11 @@ def unit_texts(config, cmd, photos, day, when):
     return service, schedule
 
 
+# The start of the weekly timer as an older release wrote it: still NekoServer's own. A
+# format, never reworded.
+OLD_TIMER_UNIT = '[Unit]\nDescription=Weekly NekoServer photo backup\n'
+
+
 def install_units(config, cmd, photos, day, when, unit=None, timer=None):
     """Write the weekly service and timer and switch the timer on. Only a unit NekoServer
     wrote is replaced (the timer's older wording included). With Nextcloud, also its
@@ -409,13 +460,11 @@ def install_units(config, cmd, photos, day, when, unit=None, timer=None):
     service, schedule = unit_texts(config, cmd, photos, day, when)
     for path, text in ((unit, service), (timer, schedule)):
         current = path.read_text() if path.exists() else text
-        if current != text and not current.startswith(
-            (MANAGED_UNIT, '[Unit]\nDescription=Weekly NekoServer photo backup\n')
-        ):
-            raise RuntimeError(f'Unmanaged systemd unit preserved: {path}')
+        if current != text and not current.startswith((MANAGED_UNIT, OLD_TIMER_UNIT)):
+            raise RuntimeError(not_ours(path))
     resume = unit.parent / (CLOUD_RESUME + '.service')
     if cloud and resume.exists() and f'Description={CLOUD_RESUME}\n' not in resume.read_text():
-        raise RuntimeError(f'Unmanaged systemd unit preserved: {resume}')
+        raise RuntimeError(not_ours(resume))
     forget_last_run(timer)  # a timer created again must not run every missed week at once
     atomic_write(unit, service, 0o644)
     atomic_write(timer, schedule, 0o644)
@@ -432,27 +481,24 @@ def install_units(config, cmd, photos, day, when, unit=None, timer=None):
 def run(ctx):
     opts = ctx.config.setdefault('photos', {})
     if not ctx.apply:
-        ctx.log('Weekly photo backup available; --apply installs timer with external UUID.')
+        ctx.log('This run only looked: the weekly USB copy was not changed.')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     photos, cloud = copies(ctx.config)
-    if not (photos or cloud):
-        switch_off(ctx.log)
-        ctx.log('USB backup: neither Immich nor Nextcloud is set up, so there is nothing for it to copy')
-        return {'status': 'unavailable', 'reason': 'Nothing to copy: Immich and Nextcloud are both switched off'}
     uuid, waiting = the_drive(ctx, opts)
     if uuid is None:
         return waiting
     if not re.fullmatch(r'[A-Za-z0-9-]{8,80}', uuid):
-        raise RuntimeError('Set photos.external_backup_uuid from lsblk -f')
+        raise RuntimeError(
+            '"external_backup_uuid" under "photos" in my-config.json is not a drive\'s ID, so this part of setup stops here. Take the line '
+            'out and run setup again to choose the drive.'
+        )
     fstype = opts.get('external_backup_fstype', 'ext4')
     known = opts.get('external_backup_network')
     check_drive(ctx.config, uuid, fstype)
     if opts.get('external_backup_network') != known and hasattr(ctx, 'persist_config'):
         # The NAS disk's WWN, learned now, is saved in my-config.json at once: a later setup
-        # must compare against it, never take a replacement disk for a first look (the
-        # review of 0.46.3: it was only in memory and in the runtime's drives file).
+        # must compare against it, never take a replacement disk for a first look. Kept only
+        # in memory and in the runtime's drives file, it would be lost.
         ctx.persist_config()
     source = archive_source(ctx.config) if photos else None
     # The photos step makes this folder; when it could not run (Docker failed, say),
@@ -460,72 +506,47 @@ def run(ctx):
     if photos and not source.is_dir():
         return {
             'status': 'needs_setup',
-            'reason': f'Waiting for the photos (Immich) step, which makes the photo archive {source}: finish that step, then run setup again',
+            'reason': 'Waiting for the Immich step, which makes the folder this copy starts from. Finish that step, then run '
+            'setup again.',
         }
     dest = destination(ctx.config)
     day, when = schedule(ctx.config)
-    binary = native_runtime.deploy(
-        Path(__file__).resolve().parents[1],
-        ctx.config,
-        Path(ctx.config['data_mount']) / 'installer' / 'runtime' / ('v' + VERSION),
-    )
+    binary = native_runtime.deploy_on_ssd(ctx.config)
     cmd = command_line(ctx.config, binary, native_runtime.backup_guard(ctx.config), uuid, fstype, source, dest)
     install_units(ctx.config, cmd, photos, day, when)
-    seal_passwords(binary, native_runtime.backup_guard(ctx.config), ctx.log)
     ctx.log(
-        'Enabled weekly USB copy of '
-        + what_is_copied(photos, cloud)
-        + '; when the USB drive is absent the run fails visibly instead of writing to the OS disk'
+        filled(
+            'The weekly USB copy is on. It copies {what}. When the USB backup drive is not connected, the copy '
+            'fails and says so, instead of writing to the system drive.',
+            what=what_is_copied(photos, cloud),
+        )
     )
 
 
-def seal_passwords(binary, guard, log):
-    """Setup's own encrypted password list on the HDD (backup.rs seal_passwords), made
-    again whenever a password or the backup key changed: the weekly USB copy takes it,
-    so the USB drive holds the app passwords from the first week on, not only after the
-    first monthly snapshot. A failure is said; the USB copy then reports itself
-    incomplete until a list is there."""
-    try:
-        done = subprocess.run(
-            [str(binary), 'seal-passwords', '--config', str(guard)],
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        log(f'Password list: not made ({exc}); the USB copy says it is incomplete until there is one')
-        return
-    said = str(done.stdout or '').strip().splitlines()
-    if done.returncode == 0 and said:
-        log(said[-1])
-    else:
-        why = str(done.stderr or done.stdout or '').strip()[-300:]
-        log(f'Password list: not made ({why}); the USB copy says it is incomplete until there is one')
-
-
-def switch_off(log, unit=None, timer=None, run=None):
-    """Nothing to copy any more (Immich and Nextcloud both switched off): an installed
-    weekly copy is stopped and its schedule switched off, so it no longer runs with the
-    old selection. Its unit files stay (the dashboard shows the job as switched off) and
+def switch_off(log):
+    """No removable drive chosen for the weekly copy: an installed one is stopped and its
+    schedule switched off. Its unit files stay (the dashboard shows the job as switched off) and
     the copies already on the USB drive are kept."""
     from modules._schedules import retire
 
-    units = [unit or SERVICE_UNIT, timer or TIMER_UNIT]
+    units = [SERVICE_UNIT, TIMER_UNIT]
     if any(u.exists() for u in units):
-        retire(units, run or subprocess.run)
-        log('USB backup: switched off (nothing to copy); the copies on the USB drive stay')
+        retire(units, subprocess.run)
+        log('Weekly USB copy: switched off. The copies on the USB backup drive stay.')
 
 
 def what_is_copied(photos, cloud):
-    return ' and '.join(name for name, on in (('Immich photos/videos', photos), ('Nextcloud files', cloud)) if on)
+    """Always the password list and the app settings: the USB drive is their only copy
+    that leaves the house."""
+    names = [name for name, on in (("Immich's photos and videos", photos), ("Nextcloud's files", cloud)) if on]
+    return listed(names + ['the password list', 'the app settings'])
 
 
 def refresh(config, log, unit=None, timer=None):
     """After every setup run: the installed weekly copy takes what is set up now, so
     Nextcloud (or Immich) added later is on the USB drive from the next week on. The
     program the installed job already runs stays; nothing happens when the copy is not
-    installed or has nothing to copy now."""
+    installed."""
     unit = unit or SERVICE_UNIT
     timer = timer or TIMER_UNIT
     if not unit.is_file():
@@ -537,13 +558,12 @@ def refresh(config, log, unit=None, timer=None):
     photos, cloud = copies(config)
     if not found or not re.fullmatch(r'[A-Za-z0-9-]{8,80}', uuid):
         return False
-    if not (photos or cloud):
-        switch_off(log, unit, timer)
-        return False
     try:
         source = archive_source(config) if photos else None
         if source is not None and not source.is_dir():
-            log(f'USB backup: not refreshed yet, the photo archive {source} does not exist')
+            log(
+                'Weekly USB copy: not brought up to date yet, because the photo copy to the media drive has not made its folder.'
+            )
             return False
         cmd = command_line(
             config,
@@ -554,19 +574,17 @@ def refresh(config, log, unit=None, timer=None):
             source,
             destination(config),
         )
-        # After every setup run, which is where passwords are made and changed.
-        seal_passwords(found.group(1), native_runtime.backup_guard(config), log)
         day, when = schedule(config)
         # Current only when both files are as setup would write them now (the copy, and the
-        # day and time) and the timer is on: a copy switched off while no app was set up,
-        # or a new schedule, stayed as it was (the 0.46.0 review).
+        # day and time) and the timer is on. Otherwise a copy switched off while no app was
+        # set up, or a new schedule, would stay as it was.
         service, timer_text = unit_texts(config, cmd, photos, day, when)
         on = subprocess.run(['systemctl', 'is-enabled', '--quiet', timer.name], check=False, timeout=30)
         if current == service and timer.is_file() and timer.read_text() == timer_text and on.returncode == 0:
             return False
         install_units(config, cmd, photos, day, when, unit, timer)
     except (KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        log(f'USB backup: settings not refreshed ({exc})')
+        log(f'Weekly USB copy: not brought up to date, so it goes on as before. {exc}')
         return False
-    log('USB backup: the weekly copy now takes ' + what_is_copied(photos, cloud))
+    log(filled('Weekly USB copy: it now takes {what}.', what=what_is_copied(photos, cloud)))
     return True

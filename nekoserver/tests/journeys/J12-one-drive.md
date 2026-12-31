@@ -1,12 +1,12 @@
-# J12 A PC with one drive
+# J12 A server with one drive
 
 ```
 ID: J12
-Purpose: A PC whose only drive is the disk Linux runs from becomes a working server, and
+Purpose: A server whose only drive is the system drive (the drive Linux runs from) becomes a working server, and
   the uninstaller leaves that disk's own mounts alone
 Preconditions: NekoDebian VM at clean-debian13 (no desktop), no drive besides the system disk
 Actions: sudo bash install.sh in the terminal; Photos alone on the first page; yes; Enter at
-  the storage page (the system disk for both parts, no offline backup); Enter at every other
+  the storage page (the system disk for both parts, no USB backup drive); Enter at every other
   question; restart; upload a photo; fire the nightly backup; sudo bash uninstall.sh
 Expected: see below
 Evidence: the terminal log; /etc/fstab before setup, after setup and after the uninstaller;
@@ -33,9 +33,9 @@ Cleanup: restore the snapshot
 - After a restart the folders are mounted where the apps expect them and a later check
   finds the same folder (`test_a_later_check_must_find_the_same_folder`,
   `test_the_folder_findmnt_shows_is_what_the_record_keeps`, tests/test_system_disk.py).
-- Linux reinstalled, or a settings file from another PC, stops setup with the reason
+- Linux reinstalled, or a settings file from another server, stops setup with the reason
   (`test_linux_reinstalled_or_settings_from_another_pc_stop_setup`, tests/test_system_disk.py).
-- No offline backup: **None for now** is saved, no weekly USB job exists, and nothing asks
+- No USB backup drive: **None for now** is saved, no weekly USB job exists, and nothing asks
   about it again.
 - The uninstaller removes NekoServer's bind lines and folders and never a line of the
   system's own.

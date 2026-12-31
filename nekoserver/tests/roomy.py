@@ -2,7 +2,7 @@
 
 Every restore first checks the drive keeps 5 GB (or 5% of it) free (neko_common.ensure_room).
 The tests write into a temporary folder on this computer, so with less than about 13 GB
-free there, every test of how a restore behaves failed with "not enough free space".
+free there, every test of how a restore behaves would fail with "not enough free space".
 Tests about room itself patch the free space they want inside the test, which wins over this."""
 
 import shutil

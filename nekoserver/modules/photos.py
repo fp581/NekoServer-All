@@ -1,6 +1,8 @@
 """Immich upstream Compose deployment and additive photo archive configuration."""
 
-from neko_common import checked_run, compose_image_override, compose_up, fetch, findmnt
+import immich_copies
+from translatable import counted, filled, listed, technical
+from neko_common import SHARED, checked_run, compose_image_override, compose_up, fetch, findmnt
 import os, re, secrets, stat, subprocess, urllib.request, json, shutil
 from pathlib import Path
 from neko_common import (
@@ -16,17 +18,21 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['docker', 'account_credentials']  # Immich's login is chosen before it first starts
-DESCRIPTION = 'Configure Immich with upstream Compose and separate append-only photo archive'
+DESCRIPTION = 'Install Immich: photos and videos from your phones'
 IMMICH_COMPOSE = 'https://github.com/immich-app/immich/releases/download/{version}/docker-compose.yml'
+IMMICH_MAJOR = SHARED['immich_major']['supported']
 ROOT_UID = 0  # setup files must belong to root (tests run as a normal user)
+
+
+OPEN_THE_DRIVES = 'Check that the drive is connected, then run setup again: its drives step opens it.'
 
 
 def checked_mount(target):
     target = Path(target)
     if not target.is_dir() or target.is_symlink():
-        raise RuntimeError(f'Missing/symlink mount: {target}')
+        raise RuntimeError(f'The folder {target}, where a drive opens, is not there or is a link. {OPEN_THE_DRIVES}')
     if findmnt('TARGET', target) != str(target):
-        raise RuntimeError(f'Expected distinct mounted filesystem: {target}')
+        raise RuntimeError(f'The drive for {target} is not open, so this part of setup stops here. {OPEN_THE_DRIVES}')
     return findmnt('SOURCE', target)
 
 
@@ -34,14 +40,15 @@ def version_ok(value):
     return bool(re.fullmatch(r'v\d+\.\d+\.\d+', value, re.ASCII))
 
 
-def resolve_immich_version(value, opener=urllib.request.urlopen):
-    """Find a release tag once; installed compose/.env remains pinned on reruns."""
-    if value and value != 'auto':
-        if not version_ok(value):
-            raise RuntimeError('Invalid Immich release version')
-        return value
+def major(tag):
+    return int(tag[1:].split('.')[0])
+
+
+def immich_api(path, opener):
+    """GitHub's JSON answer about Immich's releases, or None when the answer is no JSON
+    (a proxy's web page, say, or one cut off)."""
     answer = fetch(
-        'https://api.github.com/repos/immich-app/immich/releases/latest',
+        'https://api.github.com/repos/immich-app/immich/' + path,
         'Finding the current Immich release',
         100000,
         20,
@@ -49,15 +56,55 @@ def resolve_immich_version(value, opener=urllib.request.urlopen):
         {'Accept': 'application/vnd.github+json'},
     )
     try:
-        data = json.loads(answer)
+        return json.loads(answer)
     except ValueError:
-        data = None  # a web page in its place (a proxy's, say), or a cut-off answer
+        return None
+
+
+NO_RELEASE = 'Setup could not find out which Immich release to install, because GitHub gave no usable answer. Run setup again later.'
+
+
+def resolve_immich_version(value, opener=urllib.request.urlopen, log=print):
+    """The release a new install sets up, found once (the installed compose/.env stays
+    pinned on reruns): the newest one of the newest Immich major NekoServer supports
+    (shared.json "immich_major"), as the update check finds it (maintenance.rs immich_target)."""
+    if value and value != 'auto':
+        if not version_ok(value):
+            raise RuntimeError(
+                '"immich_version" under "photos" in my-config.json must be "auto" or a release such as v2.0.1. Setup stops '
+                'until it is fixed.'
+            )
+        if major(value) > IMMICH_MAJOR:
+            raise RuntimeError(
+                f'my-config.json asks for Immich {major(value)} ("immich_version": "{value}"), which this NekoServer '
+                f'release does not support yet. Put "auto" there to install the newest Immich {IMMICH_MAJOR}, then run setup '
+                'again.'
+            )
+        return value
+    data = immich_api('releases/latest', opener)
     # Never a draft or a pre-release, as the monthly update refuses them (immich_next).
     stable = isinstance(data, dict) and data.get('draft') is not True and data.get('prerelease') is not True
     tag = data.get('tag_name') if stable else None
     if not isinstance(tag, str) or not version_ok(tag):
-        raise RuntimeError('GitHub did not answer with a stable Immich release; run setup again later')
-    return tag
+        raise RuntimeError(NO_RELEASE)
+    if major(tag) <= IMMICH_MAJOR:
+        return tag
+    # A newer major is out: the newest release of the supported one, from its tags.
+    refs = immich_api(f'git/matching-refs/tags/v{IMMICH_MAJOR}.', opener)
+    tags = (
+        [r.get('ref', '').removeprefix('refs/tags/') for r in refs if isinstance(r, dict)]
+        if isinstance(refs, list)
+        else []
+    )
+    found = [t for t in tags if version_ok(t) and major(t) == IMMICH_MAJOR]
+    if not found:
+        raise RuntimeError(NO_RELEASE)
+    newest = max(found, key=lambda t: tuple(map(int, t[1:].split('.'))))
+    log(
+        f'Immich {tag} is out, but this NekoServer release supports Immich {IMMICH_MAJOR}, so setup installs {newest}, '
+        f'the newest Immich {IMMICH_MAJOR}. A later NekoServer release brings Immich {major(tag)}.'
+    )
+    return newest
 
 
 def has_files(folder):
@@ -81,7 +128,7 @@ MARKER_MODE = 0o600
 
 
 def immich_folders_back(upload, db, log):
-    """Immich's folders that a new drive lacks, made again (T1-R6). After a dead HDD with
+    """Immich's folders that a new drive lacks, made again. After a dead HDD with
     the photos on it, the database on the SSD still knows every folder, but a photo restore
     brings back only `upload` and `library`: Immich then never starts. Each missing folder
     is made empty, with its marker, owned and with the mode of the first of Immich's folders
@@ -116,8 +163,12 @@ def immich_folders_back(upload, db, log):
                 made.append(f'{name}/{MARKER}')
     if made:
         log(
-            f'Immich: made again in {upload}: ' + ', '.join(made) + '. Immich needs them to start; '
-            'it makes the thumbnails and converted videos again by itself'
+            filled(
+                'Immich: these folders were missing in {upload}, and setup made them again, empty: {folders}. Immich needs '
+                'them to start. It makes the thumbnails and converted videos again by itself.',
+                upload=technical(str(upload)),
+                folders=listed([technical(folder) for folder in made]),
+            )
         )
     return made
 
@@ -129,15 +180,20 @@ def env_value(content, key):
 def checked_env(env, upload, db):
     """Contents of an existing Immich .env after checking it is private and points at this layout."""
     if env.stat().st_uid != ROOT_UID or env.stat().st_mode & 0o077:
-        raise RuntimeError('Existing Immich environment must be root-owned and private; file preserved')
+        raise RuntimeError(
+            filled(
+                "Immich's file with its passwords, {file}, can be read or changed by other accounts, so this part of setup stops here. "
+                'Close it with  sudo chown root:root {file} && sudo chmod 600 {file} , then run setup again.',
+                file=technical(str(env)),
+            )
+        )
     content = env.read_text()
     required = (UPLOAD_KEY + str(upload), 'DB_DATA_LOCATION=' + str(db))
     if any(r not in content.splitlines() for r in required):
         raise RuntimeError(
-            'Existing Immich paths differ: Immich on this server keeps its photos or its database in other folders than '
-            f'these settings name (see {env}), so setup changes nothing rather than start Immich on an empty folder. '
-            'To move them, follow STORAGE.md, "Where each app keeps your files" (stop the apps, copy the folder, '
-            'then change the setting), and run setup again'
+            f'Immich on this server keeps its photos or its database in other folders than my-config.json names (see '
+            f'{env}). This part of setup stops here, because Immich would start with empty folders. Put the folders Immich uses back in '
+            'my-config.json, then run setup again. To move the photos, see "Where each app keeps your files" in STORAGE.md.'
         )
     return content
 
@@ -145,7 +201,7 @@ def checked_env(env, upload, db):
 def follow_drives_move(env, upload, cfg, log):
     """The photos moved from the Drives page (storage_jobs.moved_here): Immich's .env
     still names the folder they left, and setup run again for that move writes the new one
-    instead of refusing (T1-9). Only that line, only from exactly that folder, only in a
+    instead of refusing. Only that line, only from exactly that folder, only in a
     .env checked_env takes; anything else is still refused there. True when written."""
     import storage_jobs
 
@@ -160,23 +216,30 @@ def follow_drives_move(env, upload, cfg, log):
         return False
     new = [UPLOAD_KEY + str(upload) if line == old else line for line in lines]
     atomic_write(env, '\n'.join(new) + '\n', 0o600)
-    log(f'Immich: its photos are in {upload} now (moved from the Drives page); its settings say so')
+    log(f'Immich: its photos are in {upload} now, moved there on the Drives page, and its settings name that folder.')
     return True
 
 
 def follow_timezone(env, content, zone, log):
     """Immich's time zone (TZ in its .env, which its containers are started with) brought
-    to the one the rest of the server uses now. It was written once, at the first setup:
-    after this PC's zone was set right (or "timezone" changed in the settings) the media
-    apps and every schedule followed, and Immich kept the old one, which it uses for the
-    time of photos that carry none of their own. Only that line is changed; the next
+    to the one the rest of the server uses now. It is written at the first setup, so when
+    this PC's zone is set right later (or "timezone" changes in the settings) Immich would
+    otherwise keep the old one, which it uses for the time of photos that carry none of
+    their own. Only that line is changed; the next
     start (compose up) gives it to the containers. True when it changed."""
     if env_value(content, 'TZ') == zone:
         return False
     lines = [line for line in content.splitlines() if not line.startswith('TZ=')]
     atomic_write(env, '\n'.join([*lines, 'TZ=' + zone]) + '\n', 0o600)
-    log(f'Immich: its time zone is now {zone}, as the rest of the server (it was set when Immich was first set up)')
+    log(f'Immich: its time zone is now {zone}, the same as the rest of the server.')
     return True
+
+
+UNKNOWN_FILE = (
+    "The settings file that comes with this Immich release is not laid out as NekoServer expects, so setup cannot install "
+    'Immich safely and this part of setup stops here. Upgrade NekoServer if a newer release is out, then run setup again. If this comes back, '
+    'report it with a bug report.'
+)
 
 
 def localize_manifest(content):
@@ -185,11 +248,24 @@ def localize_manifest(content):
     pattern = r"(?m)^([ \t]*-[ \t]*)(['\"]?)2283:2283\2[ \t]*$"
     text, count = re.subn(pattern, lambda m: m[1] + m[2] + '127.0.0.1:2283:2283' + m[2], text)
     if count != 1:
-        raise RuntimeError('Cannot safely localize upstream Immich port; review official manifest')
+        raise RuntimeError(UNKNOWN_FILE)
     return text
 
 
 GPU_DEVICE = Path('/dev/dri')
+# Immich's own Compose file is used as downloaded; this addition, read with it everywhere
+# (neko_common.compose_image_override, the runtime's update), gives each of its services
+# the setting every other app has: no program in it can gain rights after it starts.
+HARDENING = 'security.yaml'
+IMMICH_SERVICES = ('immich-server', 'immich-machine-learning', 'redis', 'database')
+
+
+def hardening():
+    """The text of Immich's security.yaml."""
+    lines = ['services:']
+    for service in IMMICH_SERVICES:
+        lines += [f'  {service}:', '    security_opt:', '      - no-new-privileges=true']
+    return '\n'.join(lines) + '\n'
 
 
 def usable_additions(compose, log=print, gpu=None):
@@ -204,11 +280,18 @@ def usable_additions(compose, log=print, gpu=None):
     for flag, path in zip(extra[::2], extra[1::2]):
         if Path(path).name == 'hardware.yaml':
             log(
-                'Immich: started without the graphics device, which is not on this PC now (video is converted in software)'
+                'Immich: this server shows no graphics chip now, so Immich starts without it and converts video more slowly, '
+                'on the processor.'
             )
             continue
         kept += [flag, path]
     return kept
+
+
+ASKS_TOO_MUCH = (
+    'This Immich release asks for more access to the server than NekoServer gives Immich, so setup did not start it. Upgrade '
+    'NekoServer if a newer release is out, then run setup again. What it asks for: {why}'
+)
 
 
 def checked_model(model, upload, db, config, ask=None):
@@ -229,18 +312,17 @@ def checked_model(model, upload, db, config, ask=None):
     import native_runtime
     import recovery_tools
 
-    refused = 'The downloaded Immich Compose file asks for more than NekoServer gives Immich ({}); nothing was started'
     with tempfile.TemporaryDirectory(prefix='neko-compose-') as work:
         settings, models = Path(work) / 'settings.json', Path(work) / 'model.json'
         # The drives as the runtime's jobs read them, with the folders setup decided
         # (`paths`): a folder on an Extra drive is only allowed with that drive named in
-        # "storage" (T1-11: paths.library of films moved to an Extra drive was refused).
+        # "storage" (so films moved to an Extra drive are accepted).
         settings.write_text(json.dumps(native_runtime.storage_config(config)))
         models.write_text(json.dumps(model))
         args = ['check-compose', '--config', str(settings), '--app', 'immich', '--model', str(models)]
         code, said = (ask or native_runtime.ask_runtime)(Path(__file__).resolve().parents[1], config, args)
     if code != 0:
-        raise RuntimeError(refused.format(said.splitlines()[-1] if said else f'exit {code}'))
+        raise RuntimeError(filled(ASKS_TOO_MUCH, why=technical(said.splitlines()[-1] if said else f'exit {code}')))
     model = copy.deepcopy(model)
     # The graphics chip, which the runtime's check allows, is no part of the snapshot.
     for service in (model.get('services') or {}).values():
@@ -249,7 +331,20 @@ def checked_model(model, upload, db, config, ask=None):
     try:
         recovery_tools.validate_model(model, upload, db)
     except RuntimeError as exc:
-        raise RuntimeError(refused.format(exc)) from None
+        raise RuntimeError(filled(ASKS_TOO_MUCH, why=technical(exc))) from None
+
+
+# Immich switched off while some of its containers still run, by their number.
+IMMICH_STILL_RUNNING = {
+    'one': (
+        'Immich is switched off in the settings, but {count} of its containers is still running, so this part of setup stops '
+        'here. To see it, run  docker ps , then run setup again.'
+    ),
+    'other': (
+        'Immich is switched off in the settings, but {count} of its containers are still running, so this part of setup stops '
+        'here. To see them, run  docker ps , then run setup again.'
+    ),
+}
 
 
 def switch_off(ctx, folder, run=subprocess.run, journal=None):
@@ -259,16 +354,13 @@ def switch_off(ctx, folder, run=subprocess.run, journal=None):
     setting deploy_immich back to true brings it back as it was."""
     compose, env = folder / 'compose.yaml', folder / '.env'
     if not compose.is_file():
-        ctx.log('Immich: switched off in the settings (or left out with the media apps), not set up')
+        ctx.log('Immich: switched off, and not installed.')
         return
     import neko_common
 
     if (journal or neko_common.MAINTENANCE_JOURNAL).exists():
         # Finishing (or rolling back) that update starts Immich again.
-        raise RuntimeError(
-            'A monthly update did not finish; it is completed (or rolled back) the next time maintenance runs, '
-            'and that starts Immich again. Run  sudo bash install.sh  again after it has finished to switch Immich off.'
-        )
+        raise RuntimeError(filled(neko_common.UPDATE_HALF_WAY, app='Immich'))
     project = [
         'docker',
         'compose',
@@ -280,7 +372,13 @@ def switch_off(ctx, folder, run=subprocess.run, journal=None):
     ]
     result = run([*project, 'down', '--timeout', '60'], check=False, capture_output=True, text=True, timeout=300)
     if result.returncode:
-        raise RuntimeError('Immich (docker compose down) failed: ' + (result.stderr or '').strip()[-500:])
+        raise RuntimeError(
+            filled(
+                'Setup could not stop Immich, so it is not switched off. Run setup again. If this comes back, a helper needs '
+                'what Docker said: {said}',
+                said=technical((result.stderr or '').strip()[-500:]),
+            )
+        )
     left = run(
         ['docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=neko-immich'],
         check=True,
@@ -289,52 +387,76 @@ def switch_off(ctx, folder, run=subprocess.run, journal=None):
         timeout=60,
     ).stdout.split()
     if left:
-        raise RuntimeError(
-            'Immich is switched off in the settings, but '
-            + str(len(left))
-            + ' of its containers are still running; check  docker ps'
-        )
+        raise RuntimeError(counted(len(left), IMMICH_STILL_RUNNING))
     if not neko_common.media_group(ctx.config, 'photos') and ctx.config.get('photos', {}).get('deploy_immich') is True:
         # As every other app says it (media.LEFT_OUT): the Photos switch alone brings it back.
         ctx.log(IMMICH_LEFT_OUT)
     else:
         ctx.log(
-            'Immich switched off: its containers were removed. Its photos, database and settings are kept on the SSD; '
-            'set "deploy_immich": true under "photos" and run setup again to bring it back.'
+            'Immich is switched off and stopped. Its photos, database and settings stay where they are. To bring it back, '
+            'set "deploy_immich" to true under "photos" in my-config.json and run setup again.'
         )
 
 
 # What the log says when Immich is stopped because Photos was switched off.
 IMMICH_LEFT_OUT = (
-    'Immich: stopped and its containers removed, as Photos is switched off; its photos, database and settings '
-    'stay on the SSD. To start it again, run  sudo bash install.sh , answer yes to asking the questions again '
-    'and yes to Photos'
+    'Immich is stopped, because Photos is switched off. Its photos, database and settings stay where they are. To start it '
+    "again, run  sudo bash install.sh  and switch Photos on again on setup's first page."
 )
 
 
 def start_cut_off_setup_again(ctx, compose, db):
-    """Setup stopped between Immich's two files (releases up to 0.24.1 wrote compose.yaml
-    first). Without a database there is nothing the missing .env could unlock, so this
-    step starts again; with one, its password is unknown and a person must look."""
+    """Setup stopped between Immich's two files (old releases wrote compose.yaml first).
+    Without a database there is nothing the missing .env could unlock, so this step
+    starts again; with one, its password is unknown and a person must look."""
     if has_files(db):
-        raise RuntimeError('Immich has a database but its .env file is missing; files preserved for inspection')
-    ctx.log('Finishing an Immich setup that was interrupted')
+        raise RuntimeError(
+            f'Immich has a database in {db}, but its settings file (.env), with the password of that database, is missing, '
+            'so this part of setup stops here and leaves everything as it is. The monthly snapshots hold a copy of that file: run  sudo '
+            'bash install.sh --recover  and choose the settings and databases of every app.'
+        )
+    ctx.log('Immich: an earlier setup stopped half way. Setup finishes it now.')
     compose.unlink()
+
+
+# The version comes from a copy of Immich's database (version_of_copy).
+VERSION_OF_COPY = (
+    'Immich: setup installs {version}, the version that made your newest Immich database copy ({day}), so that you can '
+    'restore that copy. To choose another version, set "immich_version" under "photos" in my-config.json before setup '
+    'installs Immich.'
+)
+
+
+def version_of_copy(ctx, wanted):
+    """On a rebuilt server, the version of the newest copy of Immich's database, said; else
+    None. A version in the settings is the person's own (setup never writes one), and wins."""
+    if wanted != 'auto':
+        return None
+    found = immich_copies.newest(ctx.config, lambda v: version_ok(v) and major(v) <= IMMICH_MAJOR)
+    if found is None:
+        return None
+    version, made = found
+    ctx.log(filled(VERSION_OF_COPY, version=version, day=made.date().isoformat()))
+    return version
 
 
 def immich_release(ctx, env, wanted, places):
     """The Immich release to set up: the one an interrupted setup wrote in `env` already
     (.env is written first and compose.yaml last: its version and database password are
-    kept), else the one `wanted` names. `places`: (the upload folder, the database's)."""
+    kept), else the one a copy of its database needs (version_of_copy), else the one
+    `wanted` names. `places`: (the upload folder, the database's)."""
     if not env.exists():
-        ver = resolve_immich_version(wanted)
-        ctx.log(f'Pinned Immich release: {ver}')
+        ver = version_of_copy(ctx, wanted) or resolve_immich_version(wanted, log=ctx.log)
+        ctx.log(f'Installing Immich {ver}.')
         return ver
     upload, db = places
     ver = env_value(checked_env(env, upload, db), 'IMMICH_VERSION')
     if not version_ok(ver):
-        raise RuntimeError('Existing Immich .env has no valid IMMICH_VERSION; file preserved for inspection')
-    ctx.log(f'Finishing an interrupted Immich setup (release {ver})')
+        raise RuntimeError(
+            f"Immich's settings file, {env}, does not say which release of Immich it is for, so this part of setup stops here. Add the line "
+            'IMMICH_VERSION=v2.0.1 with the release you use, then run setup again.'
+        )
+    ctx.log(f'Immich: an earlier setup stopped half way. Setup finishes it now, with Immich {ver}.')
     return ver
 
 
@@ -349,7 +471,7 @@ def write_immich_files(cfg, ver, files, folders):
     # Network is required to obtain an upstream version-compatible manifest.
     content = fetch(IMMICH_COMPOSE.format(version=ver), f'Downloading Immich {ver}\'s compose file', 200000)
     if b'immich-server' not in content or b'DB_DATA_LOCATION' not in content:
-        raise RuntimeError('Unexpected upstream Immich manifest')
+        raise RuntimeError(UNKNOWN_FILE)
     verify_storage(cfg)
     # Allow storage and port values from a restricted .env; keep upstream manifest unmodified.
     ensure_directory(data / 'appdata', 0o755)
@@ -387,25 +509,29 @@ def _run(ctx):
     cfg = ctx.config
     opts = cfg.get('photos', {})
     if not ctx.apply:
-        ctx.log(
-            'Photo service not changed; use --module photos --apply; configure UUID for weekly external backup separately'
-        )
+        ctx.log('This run only looked: Immich was not changed.')
         return
-    if os.geteuid() != 0:
-        raise RuntimeError('Root required')
     if not immich_wanted(cfg):
         return switch_off(ctx, Path(cfg['data_mount']) / 'compose' / 'immich')
     data = Path(cfg['data_mount'])
     media = Path(cfg['media_mount'])
     if data == media or checked_mount(data) == checked_mount(media):
-        raise RuntimeError('Data SSD and media HDD must be distinct mounts')
+        raise RuntimeError(
+            f'The apps drive and the media drive are open as one and the same ({data} and {media}), so this part of setup '
+            'stops here. Check that both are connected, then run setup again.'
+        )
     verify_storage(cfg)
     ver = opts.get('immich_version', 'auto')
     bind = opts.get('bind_ip', '127.0.0.1')
     if bind != '127.0.0.1':
-        raise RuntimeError('Invalid Immich bind address')
+        raise RuntimeError(
+            '"bind_ip" under "photos" in my-config.json must be 127.0.0.1. Setup stops until it is fixed. (Your phones reach '
+            'Immich through the secure addresses NekoServer makes.)'
+        )
     if not shutil.which('docker'):
-        raise RuntimeError('Docker is not installed')
+        raise RuntimeError(
+            'Docker, which runs the apps, is not installed. Run setup again: its Docker step installs it.'
+        )
     subprocess.run(['docker', 'info'], check=True, stdout=subprocess.DEVNULL, timeout=120)
     compose_dir = data / 'compose' / 'immich'
     db = data / 'appdata' / 'immich' / 'postgres'
@@ -430,6 +556,7 @@ def _run(ctx):
         ensure_directory(target, 0o755)
     verify_storage(cfg)
     immich_folders_back(upload, db, ctx.log)
+    atomic_write(compose_dir / HARDENING, hardening(), 0o600)
     base = [
         'docker',
         'compose',
@@ -445,7 +572,8 @@ def _run(ctx):
     checked_model(json.loads(shown.stdout), upload, db, cfg)
     compose_up(base, 'Immich', ctx.log, 1200)
     ctx.log(
-        'Immich deployed; upload library and permanent photo archive are separate. Configure phone settings and verify no deletion sync before use.'
+        f'Immich is running. It keeps your photos in {upload}. A weekly copy of them goes to {archive}, a separate folder: a '
+        'photo deleted in Immich stays in that copy.'
     )
 
 

@@ -25,10 +25,12 @@ from pathlib import Path
 
 import explanations
 import guided_setup
+import linux_support
 import setup_progress
 import setup_stages
 import neko_common
-from neko_common import VERSION, atomic_json, find_program, settings_path
+from neko_common import JOB_NAMES, VERSION, atomic_json, find_program, settings_path
+from translatable import technical
 
 ROOT = Path(__file__).resolve().parent
 FILES = ROOT / 'setup-gui'
@@ -44,6 +46,12 @@ STATIC = {
     'logo.svg': ('../dashboard/logo.svg', 'image/svg+xml'),
 }
 NOT_FOUND = (404, b'Not found', PLAIN)
+# Every route the window answers under its token's address. Anything else is "not found"
+# before it is looked at, so a new route must be listed here, and the route test
+# (test_every_route_needs_the_cookie_unless_it_is_listed_as_open) then asks it without
+# the cookie.
+GET_ROUTES = ('', INDEX, 'api/state', *('static/' + name for name in STATIC))
+POST_ROUTES = ('api/continue', 'api/back', 'api/start', 'api/choose', 'api/login', 'api/test', 'api/answer')
 
 
 def refusal(title, text):
@@ -63,12 +71,12 @@ def refusal(title, text):
 SPENT = refusal(
     'This setup window is open somewhere else',
     'It was opened again in another browser window, which is the one that works now. Use that one, '
-    'or load this address again from the same account on this PC to use it here instead.',
+    'or load this address again from the same account on this server to use it here instead.',
 )
 # Another account (or one that can't be told) asks for the page before the window does.
 OTHER_ACCOUNT = refusal(
     'Only the account that runs setup can open this window',
-    'Open it from that account\'s desktop on this PC (or as root).',
+    'Open it from that account\'s desktop on this server (or as root).',
 )
 
 
@@ -103,14 +111,14 @@ APP_BROWSERS = (
     'microsoft-edge',
 )
 WINDOW = ('1180', '480')  # the smallest the window is opened at; it is placed low on the screen
-# As tall as this where the screen has room (1.1.0 review: at 480 rows, after the header,
-# the stages and the notice, a page was a box of 150 to 270 rows to scroll in). The window
-# still leaves the top of the screen, and the terminal there, in sight.
+# As tall as this where the screen has room: at 480 rows, after the header, the stages and
+# the notice, a page is a small box to scroll in. The window still leaves the top of the
+# screen, and the terminal there, in sight.
 TALLEST = 820
 LARGEST_BODY = 40_000  # a page of fields, each up to setup_progress.LONGEST_ANSWER
 # Seconds a connection may stay silent while its request comes in. Without a limit, a
-# connection that sent half a request held a thread of setup's own process for good,
-# and enough of them (another account on this PC can open them) left none to start.
+# connection that sent half a request would hold a thread of setup's own process for good,
+# and enough of them (another account on this PC can open them) would leave none to start.
 REQUEST_WAIT = 10
 
 
@@ -120,7 +128,9 @@ STORAGE_AHEAD = 'Where should NekoServer store your apps and files?'
 
 
 def question_shown(question):
-    """The question setup is waiting on, as the window is told it; None when there is none."""
+    """The question setup is waiting on, as the window is told it; None when there is none.
+    `window` is its form and `lines` the lines before it with their kinds (setup_progress);
+    `kind` and `context` say the same for a window of 2.0.0-rc.13 or earlier."""
     if question is None:
         return None
     return {
@@ -129,6 +139,8 @@ def question_shown(question):
         'secret': question['secret'],
         'kind': question.get('form', 'text'),
         'context': question.get('context', []),
+        'window': question.get('window'),
+        'lines': question.get('lines', []),
         'page': question.get('page'),
     }
 
@@ -140,6 +152,11 @@ def save_choices(path, config, changes, settle=False):
     by_id = {e['id']: e for e in explanations.EXTRAS}
     for key, value in changes.items():
         explanations.set_extra(config, by_id[key], value)
+    if 'download_vpn' in changes:
+        # Answered here, the first page's answer counts again over the dashboard's switch.
+        import download_vpn
+
+        download_vpn.forget_dashboard_choice(config)
     if settle:
         explanations.settle(config)
     path = Path(path)
@@ -155,9 +172,14 @@ def log_file():
     return (setup_progress.last('log') or {}).get('path', '')
 
 
+# The titles of steps that are not in wizard.STEPS (a step another one needs, run with it).
+UNLISTED_TITLES = {'music_backup': JOB_NAMES['music']}
+
+
 def step_title(name):
-    """A step's name in words when it has no title of its own (music_backup: Music backup)."""
-    return name.replace('_', ' ').capitalize()
+    """A step's title when wizard.STEPS has none: its own here, else its id as it is (a
+    step of a newer release that this one has no title for)."""
+    return UNLISTED_TITLES.get(name) or technical(name)
 
 
 def family_packages():
@@ -245,12 +267,11 @@ UNREADABLE = object()
 # choose() with start: the choices are not the ones the review on the screen was made from.
 CHANGED = object()
 CHANGED_SAID = (
-    'The choices changed after this review was shown, so setup did not start. Look at the review again, '
-    'then press the button.'
+    "Your choices changed after this review appeared, so setup didn't start. Check the review, then start setup again."
 )
 UNREADABLE_SAID = (
-    'my-config.json can\'t be read right now (a mistake in it, perhaps a comma), so this switch was not '
-    'saved and your file was left as it is. Fix the file, then press the switch again.'
+    'Setup can\'t read your settings file right now. There may be a mistake in it, such as a comma. Your switch '
+    'was not saved, and the file is unchanged. Fix the file (my-config.json), then change the switch again.'
 )
 
 
@@ -281,6 +302,8 @@ class Window:
         self.titles = dict(titles)
         self.plan = [name for name in plan if name in self.titles]
         self.version = version
+        # How well this Linux is supported, on the first page as in the terminal's welcome.
+        self.linux = linux_support.said()
         self.token = secrets.token_urlsafe(24)
         # The address (with the token) is in the browser's command line, which any account
         # on this PC can read. So it works once: the first page load gets this session's
@@ -295,6 +318,11 @@ class Window:
         # address again later, in a new browser window, and that one gets a new session;
         # the old window's cookie stops working then (it says so).
         self.claimant = None
+        # Set by the wizard when setup finishes (wizard.finish_once): makes the finishing
+        # page again with the tests' answers as they are now. The page it made last, with
+        # the "finished" event it belongs to: (its seq, the page).
+        self.answered_page = None
+        self.page_now = (None, None)
         self.owners = expected_owners(config) if owners is None else set(owners)
         self.tables = tables
         self.packages = None  # this Linux's package names (family_packages), once asked
@@ -358,11 +386,10 @@ class Window:
 
     # ----- what the page shows
 
-    def _steps(self):
-        """Every step of the plan with its latest state, packages and notes. Once the
-        installer has said which steps it runs (its plan, with the steps the others need,
-        such as the music backup), those are the list: the same steps the terminal and
-        the log count. A step that did not finish has its card (failure_card.py)."""
+    @staticmethod
+    def _told():
+        """What setup said of its steps so far, each by step: (its latest state, the packages
+        it wanted, its notes, how often it was tried again at the end)."""
         latest, packages, notes, tried_out = {}, {}, {}, {}
         for record in setup_progress.events():
             if record['kind'] == 'step':
@@ -375,13 +402,21 @@ class Window:
                 notes.setdefault(record['step'], []).append(record['text'])
             elif record['kind'] == 'tried_out':
                 tried_out[record['name']] = record.get('times', 0)
+        return latest, packages, notes, tried_out
+
+    def _steps(self):
+        """Every step of the plan with its latest state, packages and notes. Once the
+        installer has said which steps it runs (its plan, with the steps the others need,
+        such as the music backup), those are the list: the same steps the terminal and
+        the log count. A step that did not finish has its card (failure_card.py)."""
+        latest, packages, notes, tried_out = self._told()
         ran = setup_progress.last('plan')
         plan = list(dict.fromkeys([*(ran['steps'] if ran else ()), *self.plan]))
         states = {name: latest.get(name, {'status': 'pending'}) for name in plan}
         steps = [
             {
                 'id': name,
-                'title': self.title(name),
+                'title': self.step_name(name),
                 'explanation': explanations.STEP_EXPLANATIONS.get(name, ''),
                 'status': states[name].get('status', 'pending'),
                 'reason': states[name].get('reason', ''),
@@ -394,9 +429,17 @@ class Window:
         for step in steps:
             if step['status'] in ('failed', 'needs_setup'):
                 step['card'] = self._card(step, states, ran, plan, tried_out.get(step['id'], 0))
+            if step['status'] == 'blocked':
+                step['waiting_for'] = self._waiting_for(states[step['id']])
         return steps
 
-    def title(self, name):
+    def _waiting_for(self, record):
+        """The titles of the steps a waiting step waits for (its "Waiting for ..." in the window)."""
+        from wizard import title, waited_for
+
+        return [title(name) for name in waited_for(record)]
+
+    def step_name(self, name):
         return self.titles.get(name) or step_title(name)
 
     def _card(self, step, states, ran, plan, tried_out):
@@ -408,7 +451,7 @@ class Window:
             step['id'],
             states[step['id']],
             states,
-            self.title,
+            self.step_name,
             needs=(ran or {}).get('needs') or {},
             plan=plan,
             log_path=log_file(),
@@ -427,6 +470,7 @@ class Window:
                     'on': explanations.extra_state(self.config, e),
                     'part': dict(explanations.PARTS)[e['part']],
                     'needs': list(e.get('needs', ())),
+                    'needs_said': e.get('needs_said', ''),
                     'under': e.get('under', ''),
                     'small': e.get('small', ''),
                 }
@@ -444,7 +488,7 @@ class Window:
                 'intro': explanations.REVIEW_INTRO_AGAIN if again else explanations.REVIEW_INTRO,
                 'note': explanations.CHOOSE_NOTE_AGAIN if again else explanations.CHOOSE_NOTE,
                 # Where the files go first: the one choice on the review that is about the
-                # person's own drives (1.1.0 review: it was the last card, below the fold).
+                # person's own drives, so it comes first rather than below the fold.
                 'sections': (
                     [{'title': explanations.STORAGE_HEADING, 'lines': self.storage_lines, 'wide': True}]
                     if self.storage_lines
@@ -524,6 +568,7 @@ class Window:
         session = self.menu or (STORAGE_AHEAD if ahead else None)
         return {
             'version': self.version,
+            'linux': self.linux,
             'phase': phase,
             'stage': self.stage,
             'extras': self._extras(),
@@ -539,7 +584,7 @@ class Window:
             'question': question,
             # A menu of its own: its name and the terminal's last lines.
             'session': {'title': session, 'lines': setup_progress.recent_lines(30)} if session else None,
-            **finished_fields(finished),
+            **finished_fields(finished, self._finish_page(finished)),
         }
 
     def show(self, stage, storage_lines=()):
@@ -627,6 +672,7 @@ class Window:
     def get(self, route):
         """(status, body, content type) for a GET inside the token's path."""
         if route in ('', INDEX):
+            self._make_page_again()  # opened again, or reloaded: answers given since show
             return 200, (FILES / INDEX).read_bytes(), HTML
         if route.startswith('static/') and route[7:] in STATIC:
             name, kind = STATIC[route[7:]]
@@ -709,7 +755,7 @@ class Window:
             entry = None
         if not entry:
             return 404, b'{"ok": false, "reason": "That login is not saved on this server."}', JSON
-        # No QR code of the password (1.0.1): the codes on the page are for the phone's
+        # No QR code of the password: the codes on the page are for the phone's
         # apps and the server's address; the name and the password are shown far apart,
         # for the phone's camera to copy one at a time.
         shown = {'ok': True, 'username': entry['username'], 'password': entry['password']}
@@ -734,7 +780,28 @@ class Window:
             finish_states.record_test(self._saved() or self.config, test, word)
         except (ValueError, RuntimeError, OSError) as problem:
             return 409, json.dumps({'ok': False, 'reason': str(problem)}).encode(), JSON
+        self._make_page_again()
         return 200, b'{"ok": true}', JSON
+
+    def _make_page_again(self):
+        """The finishing page made again with the answers given since (answered_page), for
+        the "finished" event it belongs to; kept as it was when it cannot be made."""
+        if not callable(self.answered_page):
+            return
+        finished = last_finished()
+        page = self.answered_page() if finished else None
+        if page:
+            with self.lock:
+                self.page_now = (finished['seq'], page)
+
+    def _finish_page(self, finished):
+        """The finishing page to show: the one made again since, while it belongs to this
+        "finished" event, else the one setup made when it finished."""
+        with self.lock:
+            seq, page = self.page_now
+        if not finished:
+            return None
+        return page if seq == finished['seq'] else finished.get('page')
 
     @staticmethod
     def _fixed_or_ok(taken):
@@ -759,7 +826,8 @@ class Window:
             def log_message(self, *args):  # nothing on the terminal, nothing in a log
                 pass
 
-            def route(self):
+            def route(self, listed):
+                """The route asked for, after the token; None when it is not one of `listed`."""
                 prefix = '/t/' + window.token + '/'
                 port = str(window.server.server_address[1])
                 # Only this PC's own address: a web page elsewhere can't reach it by a
@@ -768,7 +836,8 @@ class Window:
                     return None
                 if not self.path.startswith(prefix):
                     return None
-                return self.path[len(prefix) :].split('?', 1)[0]
+                route = self.path[len(prefix) :].split('?', 1)[0]
+                return route if route in listed else None
 
             def handle_one_request(self):
                 # A window closed in the middle of a reply is not an error to print on
@@ -802,38 +871,46 @@ class Window:
                 self.wfile.write(body)
 
             def do_GET(self):
-                route = self.route()
+                route = self.route(GET_ROUTES)
                 if route is None:
                     return self.reply(NOT_FOUND)
                 self.reply(window.get(route) if self.admitted(route) else self.refusal)
 
             def do_POST(self):
-                route = self.route()
+                route = self.route(POST_ROUTES)
                 if route is None:
                     return self.reply(NOT_FOUND)
                 # A change comes from this window's own page only: the browser sends the
                 # window's cookie to a page on another port of this PC too (the same site
-                # for a cookie), so the cookie alone let such a page press Start (deep
-                # check 236). Browsers always send Origin with a POST.
+                # for a cookie), so the cookie alone would let such a page press Start.
+                # Browsers always send Origin with a POST.
                 if not own_origin(self.headers.get_all('Origin'), self.headers.get('Host')):
                     return self.reply(ANOTHER_PAGE)
                 if not self.admitted(route):
                     return self.reply(self.refusal)
-                try:
-                    length = int(self.headers.get('Content-Length') or 0)
-                except ValueError:
-                    return self.reply((400, b'Bad length', PLAIN))
-                if length < 0:
-                    return self.reply((400, b'Bad length', PLAIN))
-                if length > LARGEST_BODY:
-                    return self.reply((413, b'Too large', PLAIN))
-                try:
-                    body = json.loads(self.rfile.read(length) or b'{}')
-                except ValueError:
-                    return self.reply((400, b'Bad JSON', PLAIN))
+                body, refusal = json_body(self.headers, self.rfile)
+                if refusal is not None:
+                    return self.reply(refusal)
                 self.reply(window.post(route, body))
 
         return Handler
+
+
+def json_body(headers, rfile):
+    """(body, None) for a POST's JSON body, or (None, answer) for one too large, of a bad
+    length or not JSON (an empty body is {})."""
+    try:
+        length = int(headers.get('Content-Length') or 0)
+    except ValueError:
+        return None, (400, b'Bad length', PLAIN)
+    if length < 0:
+        return None, (400, b'Bad length', PLAIN)
+    if length > LARGEST_BODY:
+        return None, (413, b'Too large', PLAIN)
+    try:
+        return json.loads(rfile.read(length) or b'{}'), None
+    except ValueError:
+        return None, (400, b'Bad JSON', PLAIN)
 
 
 SCREEN = re.compile(r'current (\d+) x (\d+)')  # xrandr's line for the whole screen
@@ -869,13 +946,16 @@ def last_finished():
     return finished
 
 
-def finished_fields(finished):
-    """The window's state fields about the finished run (empty ones while it runs)."""
+def finished_fields(finished, page=None):
+    """The window's state fields about the finished run (empty ones while it runs).
+    `page`: the finishing page to show (Window._finish_page)."""
     finished = finished or {}
     return {
         'finish': finished.get('lines', []),
+        # The kind of each of those lines (setup_progress.lines_as), where setup said them.
+        'finish_kinds': finished.get('kinds'),
         # The finishing page (finish_page.py); without one the window shows the lines.
-        'finish_page': finished.get('page'),
+        'finish_page': page,
         'title': finished.get('title') or '',
         'stopped': finished.get('stopped') is True,
         'complete': finished.get('complete') is True,
@@ -937,7 +1017,7 @@ def session(title, config, output=print, opener=None):
     has the setup window too, when there is a desktop: it shows what the terminal says
     and asks every question the menu asks, and either place answers. Without a desktop,
     or when the window cannot be served or opened, the menu runs in the terminal alone,
-    exactly as before: recovery is used when things are broken, so nothing here may
+    exactly as without it: recovery is used when things are broken, so nothing here may
     stop it. Yields the window, or None."""
     setup_progress.enable()
     window = None
@@ -967,14 +1047,16 @@ def session(title, config, output=print, opener=None):
 
 STOPPED_TITLE = 'Setup stopped before it began'
 STOP_WAIT = 30  # seconds the window may take to open and show it
-NOTHING_TOUCHED = 'Nothing on your drives was touched.'
-AGAIN = 'Once that is fixed, run  sudo bash install.sh  again.'
+NOTHING_TOUCHED = 'Nothing on your drives was changed.'
+# The command that runs setup, as the reasons quote it: a command, never reworded or translated.
+SETUP_COMMAND = 'install.sh'
+AGAIN = f'Once that is fixed, run  sudo bash {SETUP_COMMAND}  again.'
 
 
 def stop_lines(reason):
     """The stopped window's words: the reason once, and what to do once (the reason
-    usually says it already: "…then run  sudo bash install.sh  again")."""
-    return [reason, '', NOTHING_TOUCHED + ('' if 'install.sh' in reason else ' ' + AGAIN)]
+    usually says it already, naming the command: "…then run  sudo bash install.sh  again")."""
+    return [reason, '', NOTHING_TOUCHED + ('' if SETUP_COMMAND in reason else ' ' + AGAIN)]
 
 
 def _settings(path):

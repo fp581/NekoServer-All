@@ -11,12 +11,22 @@ services:
       - "${NEKO_DATA}/appdata/prowlarr:/config"
     restart: unless-stopped
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     networks:
       - neko-media
+      - byparr
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
   # Byparr opens pages of download sites that Cloudflare guards, as a browser would, for
-  # Prowlarr (its "FlareSolverr" proxy: media-connect.py). Only Prowlarr reaches it, on the
-  # apps' own network; nothing is published. Its browser works in memory (/tmp, shared
+  # Prowlarr (its "FlareSolverr" proxy: media-connect.py). Only Prowlarr reaches it, on a
+  # network of their own; nothing is published. Its browser works in memory (/tmp, shared
   # memory), so it does not wear the SSD, and it keeps nothing.
   byparr:
     image: ghcr.io/thephaseless/byparr:latest
@@ -30,17 +40,28 @@ services:
     # a start, before it is ready: it then stayed "starting" for 15 minutes after every
     # restart, and the monthly check and the update night, which wait 5 minutes for every
     # container to be healthy, failed on it every time (and undid the night's work).
+    # Its /health opens a browser and loads google.com at every look: all the time, that is
+    # heavy work on a slow server. Its first page ("/", which only sends on to its API page)
+    # is answered by the same program, and only once it has started.
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8191/health"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8191/"]
       interval: 30s
       timeout: 20s
       start_period: 2m
       retries: 3
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     networks:
-      - neko-media
+      - byparr
+      - byparr-internet
+    cap_drop:
+      - ALL
 networks:
   neko-media:
     external: true
     name: nekoserver-media
+  # Prowlarr and Byparr only, with no way out: no other app can send pages through Byparr.
+  byparr:
+    internal: true
+  # Byparr's own way out to the sites it opens; no other container is on it.
+  byparr-internet: {}

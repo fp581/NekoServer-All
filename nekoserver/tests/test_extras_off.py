@@ -2,6 +2,7 @@
 false) are switched off for real: the installed timer is stopped and disabled before
 the saved destination is read, and no timer is enabled again."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest
@@ -50,16 +51,15 @@ class SwitchedOffTests(unittest.TestCase):
     def test_the_outage_monitor_off_stops_its_timer_and_says_to_pause_the_monitor(self):
         said = self.ran(heartbeat, 'heartbeat')
         self.assertIn(['systemctl', 'disable', '--now', 'nekoserver-heartbeat.timer'], self.calls)
-        self.assertIn('pause (or delete) the check at your outside monitor', said)
+        self.assertIn('pause or delete its check at the outside service', said)
 
     def test_an_outage_monitor_never_set_up_is_not_said_to_need_pausing(self):
-        """Seen on a VM upgraded from 0.47.6: outage alerts were skipped at setup, and the
-        upgrade said "pause (or delete) the check at your outside monitor" for a monitor
-        that was never made."""
+        """Outage alerts skipped at setup: no run says "pause (or delete) the check at your
+        outside monitor" for a monitor that was never made."""
         for path in self.units.iterdir():
             path.unlink()
         said = self.ran(heartbeat, 'heartbeat')
-        self.assertEqual(said, 'Outage monitor: skipped by choice')
+        self.assertEqual(said, 'Outage warnings: not set up, as you chose.')
         self.assertEqual(self.calls, [])
 
     def test_never_set_up_and_off_does_nothing(self):

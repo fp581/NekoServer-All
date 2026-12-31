@@ -1,10 +1,10 @@
-"""0.50.0, item 11: the person is an administrator in every app. Navidrome was the one
-exception: the login the guides gave for it was the non-admin "listener". On a server
-whose Navidrome logins are made by 0.50.0 or later the person's login is the
-administrator; the listener stays NekoServer's own account for checking the music
-library. A server set up before keeps the listener on its phones and is told of both
+"""The person is an administrator in every app, Navidrome too: on a server whose Navidrome
+logins are made the current way the person's login is the administrator, and the
+non-admin "listener" stays NekoServer's own account for checking the music library. An
+older server keeps the listener on its phones and is told of both
 (tests/test_phone_guide.py, tests/test_show_login.py)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest
@@ -43,7 +43,6 @@ class MusicLoginTests(unittest.TestCase):
 
         with (
             mock.patch.object(account_credentials, 'verify_storage'),
-            mock.patch.object(account_credentials, 'lock'),
             mock.patch.object(account_credentials.sys.stdin, 'isatty', return_value=True),
             mock.patch.object(account_store, 'load', return_value={'apps': dict.fromkeys(saved, {})}),
             mock.patch.object(account_store, 'collect', side_effect=collect),
@@ -58,6 +57,12 @@ class MusicLoginTests(unittest.TestCase):
         self.assertEqual(neko_common.navidrome_login(self.config), 'navidrome')
         # The listener is still made: it is the account the music check signs in with.
         self.assertEqual(apps, ['jellyfin', 'navidrome', 'navidrome_listener'])
+
+    def test_the_logins_are_asked_while_a_backup_holds_the_lock(self):
+        Path(self.tmp.name, 'installer').mkdir()
+        with mock.patch('recovery_tools.wait_for', side_effect=RuntimeError('a backup holds the lock')):
+            (_, _, apps), _ = self.step(saved=())
+        self.assertIn('jellyfin', apps)
 
     def test_a_server_that_has_its_navidrome_logins_is_left_as_it_is(self):
         (yours, saved_before, _), _ = self.step(saved=('jellyfin', 'navidrome', 'navidrome_listener'))
@@ -80,7 +85,7 @@ class MusicLoginTests(unittest.TestCase):
         self.addCleanup(outside.cleanup)
         Path(self.tmp.name, 'appdata').mkdir()
         Path(self.tmp.name, 'appdata', 'navidrome').symlink_to(outside.name)
-        with self.assertRaisesRegex(RuntimeError, 'must lie on the app SSD'):
+        with self.assertRaisesRegex(RuntimeError, 'must be on the apps drive'):
             account_credentials.navidrome_is_new(self.config)
 
     def test_the_music_check_still_signs_in_as_a_non_administrator(self):

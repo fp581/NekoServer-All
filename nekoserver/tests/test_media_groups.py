@@ -1,9 +1,10 @@
-"""0.50.0: the media apps in three groups, each chosen on its own (the user, 2026-11-11):
-Photos (Immich); Movies and shows (Jellyfin, Seerr and the download apps); Music
+"""The media apps in three groups, each chosen on its own:
+Photos (Immich); Films and shows (Jellyfin, Seerr and the download apps); Music
 (Navidrome). Any combination is allowed, none and photos alone included. A group
 switched off on a server that has it is stopped and keeps everything; a question that
-belongs to a group that is off is not asked (the setup review, S2, S6 and S7)."""
+belongs to a group that is off is not asked."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import itertools
 import sys
 import tempfile
@@ -33,11 +34,10 @@ from modules import (  # noqa: E402
     onboarding,
     samba,
     storage,
-    tv,
 )
 
-SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
-MOVIES = ['jellyfin', 'sonarr', 'radarr', 'prowlarr', 'seerr', 'qbittorrent']
+SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'bazarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
+MOVIES = ['jellyfin', 'sonarr', 'radarr', 'bazarr', 'prowlarr', 'seerr', 'qbittorrent']
 MUSIC = ['navidrome', 'lidarr', 'prowlarr', 'qbittorrent']
 GROUPS = neko_common.MEDIA_GROUPS
 
@@ -84,7 +84,7 @@ class MembershipTests(unittest.TestCase):
         # Prowlarr and qBittorrent, which both use, with either.
         groups = neko_common.APP_GROUPS
         self.assertEqual((groups['prowlarr'], groups['qbittorrent']), (('downloads',), ('downloads',)))
-        for app in ('sonarr', 'radarr', 'seerr'):
+        for app in ('sonarr', 'radarr', 'bazarr', 'seerr'):
             self.assertEqual(groups[app], ('movies', 'movies_downloads'))
         self.assertEqual(groups['lidarr'], ('music', 'music_downloads'))
         # Nextcloud is in no group: it has its own switch, as before.
@@ -101,7 +101,7 @@ class MembershipTests(unittest.TestCase):
                 expected = [
                     app
                     for app in SERVICES
-                    if (app in MOVIES[:1] + ['sonarr', 'radarr', 'seerr'] and answers['movies'])
+                    if (app in MOVIES[:1] + ['sonarr', 'radarr', 'bazarr', 'seerr'] and answers['movies'])
                     or (app in ('navidrome', 'lidarr') and answers['music'])
                     or (app in ('prowlarr', 'qbittorrent') and (answers['movies'] or answers['music']))
                 ]
@@ -157,10 +157,12 @@ class MembershipTests(unittest.TestCase):
         left = neko_common.media_steps_left_out
         self.assertEqual(left(settings()), set())
         self.assertEqual(left(settings(**only('movies', 'music'))), {'photos', 'photo_preservation'})
-        self.assertEqual(left(settings(**only('photos', 'music'))), {'tv'})  # Lidarr is still connected
+        # Lidarr is still connected; Steam on your TV needs none of the apps.
+        self.assertEqual(left(settings(**only('photos', 'music'))), set())
         self.assertEqual(
-            left(settings(**only('photos', 'music'), music_downloads=False)), {'onboarding', 'media_monitor', 'tv'}
+            left(settings(**only('photos', 'music'), music_downloads=False)), {'onboarding', 'media_monitor'}
         )
+        self.assertNotIn('tv', left(settings(**only())))
         self.assertEqual(left(settings(**only('photos', 'movies'))), {'music', 'music_backup'})
         self.assertEqual(left(settings(**only())), set(neko_common.MEDIA_STEPS))
 
@@ -208,7 +210,7 @@ class QuestionTests(unittest.TestCase):
                     self.assertIn(f'Install {name}?', question)
                 ctx.persist_config.assert_called_once()
         said = '\n'.join(shown)
-        self.assertIn('each can be left out', said)
+        self.assertIn('you can leave out any of them', said)
         self.assertIn('never deletes anything', said)
 
     def test_a_group_chosen_in_the_window_is_not_asked_again(self):
@@ -279,7 +281,7 @@ class TurnedOffLaterTests(unittest.TestCase):
         before = sorted(str(p.relative_to(folder)) for p in folder.rglob('*') if p.is_file())
         self.assertEqual(guided_setup.settle_no_with_apps(ctx), ['navidrome', 'lidarr'])
         said = '\n'.join(ctx.logs)
-        self.assertIn('a group this server already has (Navidrome, Lidarr). They are stopped in this run', said)
+        self.assertIn('a group this server already has (Navidrome and Lidarr). They are stopped in this run', said)
         self.assertIn('Nothing is deleted', said)
         # The media step then stops exactly those, and never removes a volume or a file.
         run = mock.Mock()
@@ -316,7 +318,7 @@ class WindowTests(unittest.TestCase):
                 shown,
                 {
                     'media_photos': ('Photos and phone backup - Immich', True, 'Apps'),
-                    'media_movies': ('Movies and shows - Jellyfin', True, 'Apps'),
+                    'media_movies': ('Films and shows - Jellyfin', True, 'Apps'),
                     'media_music': ('Music - Navidrome', True, 'Apps'),
                 },
             )
@@ -345,10 +347,16 @@ class StepTests(unittest.TestCase):
         root = mock.patch('os.geteuid', return_value=0)
         root.start()
         self.addCleanup(root.stop)
+        # This computer's systemd units are not the test's: onboarding looks for its
+        # schedules in an empty folder.
+        units = tempfile.TemporaryDirectory()
+        self.addCleanup(units.cleanup)
+        schedules = mock.patch.object(onboarding, 'SYSTEMD_UNITS', Path(units.name))
+        schedules.start()
+        self.addCleanup(schedules.stop)
 
     def test_the_media_step_takes_an_empty_list_of_apps(self):
-        """The backend refused an empty media-app list ("must be a nonempty list"), which
-        blocked a photos-only server."""
+        """An empty media-app list is accepted, so a photos-only server can be set up."""
         for config in (settings(**only('photos')), {**settings(), 'media': {'services': []}}):
             ctx = context(config)
             with mock.patch.object(media, 'left_out') as left_out, mock.patch.object(media, 'check_mount') as mounts:
@@ -357,19 +365,48 @@ class StepTests(unittest.TestCase):
             mounts.assert_not_called()
         # A list that names something else is still refused.
         wrong = context({**settings(), 'media': {'services': ['plex']}})
-        with self.assertRaisesRegex(RuntimeError, 'media.services must be a list of known services'):
+        with self.assertRaisesRegex(RuntimeError, '"services" under "media" in my-config.json must be a list'):
             media._run(wrong)
 
+    def test_only_the_logins_it_signs_in_with_hold_up_connecting(self):
+        # "Try this step again" on "Connecting the apps" runs that step alone.
+        ctx = SimpleNamespace(config={}, plan=['onboarding'])
+        apps = ['jellyfin', 'qbittorrent', 'seerr', 'navidrome', 'navidrome_listener']
+        store = {app: {'state': 'verified', 'allow_create': False} for app in apps}
+
+        def get(config, app, verified=False):
+            return store[app] if not verified or store[app]['state'] == 'verified' else None
+
+        with (
+            mock.patch.object(account_store, 'enabled', return_value=True),
+            mock.patch.object(account_store, 'selected', return_value=apps),
+            mock.patch.object(account_store, 'get', side_effect=get),
+        ):
+            store['seerr'] = {'state': 'needs_setup', 'allow_create': False}
+            self.assertFalse(onboarding.logins_not_verified(ctx))  # Seerr's password changed in Seerr
+            # Seerr's account still to be made by setup (Seerr did not answer in time).
+            store['seerr'] = {'state': 'planned', 'allow_create': True}
+            self.assertTrue(onboarding.logins_not_verified(ctx))
+            store['seerr'] = store['jellyfin']
+            # The music listener still to be made is the Music step's, not this one's.
+            store['navidrome_listener'] = {'state': 'planned', 'allow_create': True}
+            self.assertFalse(onboarding.logins_not_verified(ctx))
+            import onboard
+
+            self.assertEqual(onboard.readiness_exit([{'check': 'navidrome:catalogue', 'status': 'needs_setup'}]), 0)
+            store['navidrome_listener'] = store['jellyfin']
+            store['qbittorrent'] = {'state': 'needs_setup', 'allow_create': False}
+            self.assertTrue(onboarding.logins_not_verified(ctx))
+
     def test_music_alone_asks_nothing_about_jellyfin(self):
-        """S6: a music-only setup still asked for a playback test in Jellyfin."""
+        """A music-only setup asks for no playback test in Jellyfin."""
         config = settings(**only('music'), music_downloads=False)  # Navidrome alone
         ctx = context(config)
         self.assertIsNone(onboarding.run(ctx))
         self.assertIn(
-            'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',
+            'Connecting the apps: films and shows and the downloads are switched off, so there is nothing to connect.',
             ctx.logs,
         )
-        self.assertIsNone(tv.run(context(config)))
         with mock.patch('modules._schedules.retire') as retire:
             media_monitor.run(context(config))
         self.assertIn('nekoserver-media-health.timer', [Path(p).name for p in retire.call_args.args[0]])
@@ -381,7 +418,7 @@ class StepTests(unittest.TestCase):
             quiet = context(by_hand)
             onboarding.witness_playback(quiet)
             self.assertNotIn(onboarding.PLAYBACK_LATER, quiet.logs)
-            # With Jellyfin it is noted as still to try (never asked during the run, 1.1.0).
+            # With Jellyfin it is noted as still to try (never asked during the run).
             with_jellyfin = context({**settings(folder), 'media_apps': only('movies')})
             onboarding.witness_playback(with_jellyfin)
             self.assertIn(onboarding.PLAYBACK_LATER, with_jellyfin.logs)
@@ -390,7 +427,7 @@ class StepTests(unittest.TestCase):
         off = settings(**only('photos', 'movies'))
         ctx = context(off)
         self.assertIsNone(music.run(ctx))
-        self.assertIn('Music: switched off (Music (Navidrome) in setup); no music player to set up', ctx.logs)
+        self.assertIn('Music: switched off, so there is no music player to set up.', ctx.logs)
         with mock.patch('modules._schedules.retire') as retire:
             music_backup.run(context(off))
         self.assertIn('nekoserver-music-backup.timer', [Path(p).name for p in retire.call_args.args[0]])
@@ -400,7 +437,7 @@ class StepTests(unittest.TestCase):
         self.assertEqual(kept['media'], {'services': MUSIC})
 
     def test_no_place_is_asked_for_files_no_app_here_keeps(self):
-        """S7: apps that are off still produced storage questions (photos, cloud storage)."""
+        """Apps that are off cause no storage questions (photos, cloud storage)."""
 
         def asked(config):
             with tempfile.TemporaryDirectory() as folder:

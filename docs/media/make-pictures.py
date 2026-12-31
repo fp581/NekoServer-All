@@ -6,7 +6,6 @@ done, backup cards in):
   looks-side-by-side.gif  Moonlit Neko beside Professional on the same pages, dark then light (animated)
   setup-window.webp    The setup window: apps, review, progress, a question, finish (animated)
   setup-terminal.webp  The terminal setup's first page
-  dashboard-tour.webp  Home, drives, backups, backup cards, media folders, Ask Neko, updates (animated)
 
 nekoserver-overview.webp is drawn by hand and is not made here.
 
@@ -27,7 +26,7 @@ Needs:
 
 Run (from the repository):
   python3 docs/media/make-pictures.py                    # capture + assemble, every picture
-  python3 docs/media/make-pictures.py --only looks       # one of them (terminal, setup, tour, looks)
+  python3 docs/media/make-pictures.py --only looks       # one of them (terminal, setup, looks)
   python3 docs/media/make-pictures.py --step capture --work /tmp/neko-pics
   python3 docs/media/make-pictures.py --step assemble --work /tmp/neko-pics
 The two steps can run on different computers (ffmpeg on one, Linux and Chromium on the
@@ -53,7 +52,6 @@ SERVER = REPO / 'nekoserver'
 DRIVER = HERE / 'make-pictures.mjs'
 VERSION = '0.52.3'
 
-MOVING = {'width': 1000, 'height': 680}  # the animations' frames
 SIDE = {'width': 800, 'height': 620}  # each look of looks-side-by-side, shown at 640 px wide
 PANEL = 640
 MOST_BYTES = 3 * 1024 * 1024 - 64 * 1024  # each animation stays under 3 MB
@@ -109,15 +107,15 @@ def healthy_status(now):
 
     storage = [
         {
-            'id': 'os', 'name': 'OS SSD', 'mount': '/', 'status': 'mounted',
+            'id': 'os', 'name': 'System drive', 'mount': '/', 'status': 'mounted',
             'total': 0.5 * tb, 'used': 0.06 * tb, 'used_percent': 12, 'smart': smart(36, 3),
         },
         {
-            'id': 'data_ssd', 'name': 'Application SSD', 'mount': '/srv/nekoserver', 'status': 'mounted',
+            'id': 'data_ssd', 'name': 'Apps drive', 'mount': '/srv/nekoserver', 'status': 'mounted',
             'photos': True, 'total': 1 * tb, 'used': 0.38 * tb, 'used_percent': 38, 'smart': smart(39, 6),
         },
         {
-            'id': 'media_hdd', 'name': 'Media HDD', 'mount': '/mnt/nekoserver-media', 'status': 'mounted',
+            'id': 'media_hdd', 'name': 'Media drive', 'mount': '/mnt/nekoserver-media', 'status': 'mounted',
             'total': 8 * tb, 'used': 4.2 * tb, 'used_percent': 52, 'smart': smart(34),
         },
     ]  # fmt: skip
@@ -146,20 +144,20 @@ def healthy_status(now):
         }
 
     backups = [
-        job('applications', 'Nightly app snapshot (media apps and Nextcloud)', 'nekoserver-app-backup.service',
+        job('applications', 'Nightly app backup', 'nekoserver-app-backup.service',
             now - 9 * hour, tonight(2, 15), ['app_restore']),
-        job('host', 'Host and user snapshot', 'nekoserver-host-backup.service',
+        job('host', 'Server settings backup', 'nekoserver-host-backup.service',
             now - 8 * hour, tonight(3, 15), ['host_restore']),
-        job('database', 'Immich database', 'nekoserver-immich-db-backup.service',
+        job('database', 'Immich database backup', 'nekoserver-immich-db-backup.service',
             now - 10 * hour, tonight(1, 15), ['independent_restore']),
-        job('archive', 'Photo archive', 'nekoserver-immich-db-backup.service',
+        job('archive', 'Photo copy to the media drive', 'nekoserver-immich-db-backup.service',
             now - 10 * hour, tonight(1, 15), ['independent_restore']),
-        job('external', 'USB copy (photos and files)', 'nekoserver-photo-backup.service',
+        job('external', 'Weekly USB copy', 'nekoserver-photo-backup.service',
             now - 7 * hour, tonight(4, 0), ['independent_restore', 'cloud_restore']),
-        job('music', 'Music library backup', 'nekoserver-music-backup.service',
+        job('music', 'Music backup', 'nekoserver-music-backup.service',
             now - 9 * hour, tonight(2, 45), ['independent_restore']),
         job('cards', 'Backup cards', 'nekoserver-cards.service', now - 20 * hour, tonight(5, 0)),
-        job('maintenance', 'Monthly check and snapshot', 'nekoserver-maintenance.service',
+        job('maintenance', 'Monthly check', 'nekoserver-maintenance.service',
             now - 12 * day, now + 18 * day),
         job('update_check', 'Daily update check', 'nekoserver-update-check.service',
             now - 5 * hour, tonight(6, 0)),
@@ -188,8 +186,8 @@ def healthy_status(now):
         ('Shared folders (Samba)', 'smbd.service'),
         ('Home network gateway (HTTPS)', 'nekoserver-gateway-lan.service'),
         ('Nightly app backup', 'nekoserver-app-backup.timer'),
-        ('Nightly host backup', 'nekoserver-host-backup.timer'),
-        ('USB photo backup', 'nekoserver-photo-backup.timer'),
+        ('Server settings backup', 'nekoserver-host-backup.timer'),
+        ('Weekly USB copy', 'nekoserver-photo-backup.timer'),
         ('Monthly check', 'nekoserver-maintenance.timer'),
     ]
     status.update(
@@ -220,7 +218,7 @@ def healthy_status(now):
             'integrity': [
                 {
                     'id': 'photos',
-                    'name': 'Photo archive',
+                    'name': 'Photo copy on the media drive',
                     'at': now - 10 * hour,
                     'full_at': now - 12 * day,
                     'files': 48_211,
@@ -240,12 +238,7 @@ def healthy_status(now):
                     'unverified': 0,
                 },
             ],
-            'recovery': {
-                'status': 'pass',
-                'checkpoint': True,
-                'reason': None,
-                'latest_rehearsal': {'at': now - 6 * day, 'status': 'pass'},
-            },
+            'recovery': {'latest_rehearsal': {'at': now - 6 * day}},
             'heartbeat': {
                 'status': 'pass',
                 'last_attempt': now - 240,
@@ -365,7 +358,7 @@ def live_readings(now):
 
 
 def media_answer():
-    """The Media folders page's answer: the library on the Media HDD, and an older drive's
+    """The Media folders page's answer: the library on the Media drive, and an older drive's
     films and music used where they are, all connected."""
     kinds = []
     older = {'movies': '/mnt/old-drive/Films', 'music': '/mnt/old-drive/Music'}
@@ -442,18 +435,6 @@ def dashboard(runtime, folder):
         control.server.close()
 
 
-TOUR = [
-    ('home', 'Home', None),
-    ('health', 'Server health: drives', None),
-    ('backups', 'Backups', None),
-    ('backups', 'Backups: checksums and backup cards', 'scroll:#integrity'),
-    ('cards', 'Backup cards', None),
-    ('media', 'Media folders', None),
-    ('ask', 'Ask Neko', 'ask'),
-    ('updates', 'Updates', None),
-]
-
-
 def drive(job):
     """Runs make-pictures.mjs with one job; returns what it printed (JSON)."""
     done = subprocess.run(
@@ -480,20 +461,9 @@ SIDE_LOOKS = [('neko', 'Moonlit Neko'), ('professional', 'Professional')]
 SIDE_THEMES = ('dark', 'light')
 
 
-def tour_frame(n):
-    return f'tour-{n:02d}.png'
-
-
 def side_frame(theme, n, look=None):
     """One frame of looks-side-by-side, or (with `look`) one of its two halves."""
     return f'side-{theme}-{n}-{look}.png' if look else f'side-{theme}-{n}.png'
-
-
-def tour_shots(work):
-    return [
-        {'route': route, 'look': 'neko', 'theme': 'dark', **MOVING, 'action': action, 'out': str(work / tour_frame(n))}
-        for n, (route, _, action) in enumerate(TOUR)
-    ]
 
 
 def side_shots(work):
@@ -527,16 +497,14 @@ def put_side_by_side(work):
     drive({'kind': 'pages', 'pages': pages, 'width': 2 * PANEL + 3 * 12, 'height': 200, 'full': True})
 
 
-def capture_dashboard(runtime, work, parts):
-    """The dashboard's pictures: the tour and/or the two looks side by side. Returns what
-    the browser found on each page."""
+def capture_dashboard(runtime, work):
+    """The dashboard's picture: the two looks side by side. Returns what the browser
+    found on each page."""
     with tempfile.TemporaryDirectory() as folder, dashboard(runtime, Path(folder)) as address:
-        shots = (tour_shots(work) if 'tour' in parts else []) + (side_shots(work) if 'looks' in parts else [])
         found = drive({'kind': 'dashboard', 'address': address, 'live': live_readings(time.time()), 'ask': ASK,
-                       'shots': shots})  # fmt: skip
+                       'shots': side_shots(work)})  # fmt: skip
     warn_spoiled(found)
-    if 'looks' in parts:
-        put_side_by_side(work)
+    put_side_by_side(work)
     return found
 
 
@@ -644,9 +612,9 @@ def capture_setup(work):
             window.show(
                 'review',
                 [
-                    'NekoServer and your apps: drive 2 (Samsung SSD 870, 1 TB, about 5 % full)',
-                    'Backups: drive 3 (WDC WD80EFZZ, 8 TB, about 40 % full, holds files)',
-                    'Offline backup on a removable drive (optional): drive 4 (SanDisk USB, 64 GB, empty)',
+                    'Apps drive: drive 2 (Samsung SSD 870, 1 TB, about 5 % full)',
+                    'Media drive: drive 3 (WDC WD80EFZZ, 8 TB, about 40 % full, holds files)',
+                    'USB backup drive: drive 4 (SanDisk USB, 64 GB, empty)',
                 ],
             )
             shoot('review')
@@ -773,8 +741,6 @@ def animations(parts):
     made = []
     if 'setup' in parts:
         made.append(('setup-window', [(setup_frame(name), 2.0) for name in SETUP_FRAMES], False))
-    if 'tour' in parts:
-        made.append(('dashboard-tour', [(tour_frame(n), 1.8) for n in range(len(TOUR))], False))
     if 'looks' in parts:
         frames = [(side_frame(theme, n), 2.0) for theme in SIDE_THEMES for n in range(len(SIDE_PAGES))]
         made.append(('looks-side-by-side', frames, True))
@@ -856,7 +822,7 @@ def assemble(work):
         print(f'{out.relative_to(REPO)}: {out.stat().st_size // 1024} KB')
 
 
-PARTS = ('terminal', 'setup', 'tour', 'looks')
+PARTS = ('terminal', 'setup', 'looks')
 
 
 def check_capture(args):
@@ -879,8 +845,8 @@ def capture(args, work):
         capture_terminal(work)
     if 'setup' in parts:
         capture_setup(work)
-    if 'tour' in parts or 'looks' in parts:
-        plan['dashboard'] = capture_dashboard(args.runtime, work, parts)
+    if 'looks' in parts:
+        plan['dashboard'] = capture_dashboard(args.runtime, work)
     (work / 'plan.json').write_text(json.dumps(plan, indent=1), encoding='utf-8')
     print('Frames in', work)
 

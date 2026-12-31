@@ -3,6 +3,79 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
+
+  /* ---------- words for people ----------
+   * So that every sentence can be translated as one whole (WRITING.md, "Writing for
+   * translation", which shows each helper with an example). The
+   * page's language and writing direction are set here and nowhere else. This block is in
+   * dashboard/app.js and in setup-gui/setup.js, word for word (the two pages share no file):
+   * tests/test_translatable.py checks that the two copies match. */
+  const LOCALE = 'en-GB';
+  const DIRECTION = 'ltr';
+  const PLURALS = new Intl.PluralRules(LOCALE);
+  const LISTS = {
+    and: { type: 'conjunction', style: 'long' },
+    or: { type: 'disjunction', style: 'long' },
+    plain: { type: 'unit', style: 'short' }
+  };
+  // A value's place in a sentence: '{name}'.
+  const MARK = /\{(\w+)\}/g;
+  // Unicode's invisible isolates, which keep a value's own direction inside a sentence that
+  // reads the other way: left to right for a technical value, its own for a given name.
+  const ISOLATES = { technical: ['\u2066', '\u2069'], given: ['\u2068', '\u2069'] };
+
+  /* The page's language and direction, on its root element (<html>). */
+  function showLanguage(root) {
+    root.lang = LOCALE;
+    root.dir = DIRECTION;
+  }
+  /* A value that is never translated and always reads left to right: a command, a path, an
+   * address, a serial number, a setting's name, an error code. */
+  function technical(value) {
+    return Object.freeze({ isolated: 'technical', value: String(value) });
+  }
+  /* A name a person or another app gave (a drive's label, a folder, an app's own name, a
+   * family member): shown as it was given, in the direction it is written in. */
+  function asGiven(value) {
+    return Object.freeze({ isolated: 'given', value: String(value) });
+  }
+  function isMarked(value) {
+    return value !== null && typeof value === 'object' && Object.hasOwn(ISOLATES, value.isolated);
+  }
+  /* A value as text in a sentence. A marked one is set apart by the isolates only on a page
+   * that reads right to left: left to right, it needs none. */
+  function plainValue(value) {
+    if (!isMarked(value)) {
+      return String(value);
+    }
+    if (DIRECTION === 'ltr') {
+      return value.value;
+    }
+    const [start, end] = ISOLATES[value.isolated];
+    return start + value.value + end;
+  }
+  /* A sentence with its named values put in: filled('Back up {folder}', { folder: 'Photos' }).
+   * A mark that `named` does not name stays as it is. */
+  function filled(sentence, named) {
+    return sentence.replace(MARK, (mark, key) => (Object.hasOwn(named, key) ? plainValue(named[key]) : mark));
+  }
+  /* A sentence about a number, in the form the language's plural rules choose for it. Each
+   * form is a whole sentence, '{count}' standing for the number: counted(2, { one: '{count}
+   * backup failed', other: '{count} backups failed' }). English has `one` and `other`; a
+   * language with more forms (`two`, `few`, `many`) adds them, and `other` stands in for any
+   * form not given. `named`: the sentence's other values, and `count` too, to show the number
+   * some other way than as it is. */
+  function counted(n, forms, named) {
+    return filled(forms[PLURALS.select(n)] ?? forms.other, { count: n, ...named });
+  }
+  /* A list as the language says it: listed(['A', 'B', 'C']) is "A, B and C"; with 'or',
+   * "A, B or C"; 'plain' is a list that is not part of a sentence: "A, B, C". */
+  function listed(items, how = 'and') {
+    return new Intl.ListFormat(LOCALE, LISTS[how]).format(items.map(plainValue));
+  }
+  /* ---------- end of words for people ---------- */
+
+  showLanguage(document.documentElement);
   // A step waiting for another one has not failed: it runs once that one is done.
   const MARKS = {
     success: '✓',
@@ -13,26 +86,42 @@
     blocked: '…',
     pending: '·'
   };
-  // The same words for a step and for a group of steps (setup_stages.WORDS).
+  // The words for a step and for a group of steps, by the state setup sends
+  // (setup_stages.STATES). "Action required": the person must do something; "Waiting":
+  // another step must finish first (a step says which, WAITING_FOR).
   const WORDS = {
-    success: 'completed',
-    running: 'running',
-    needs_setup: 'needs you',
-    unavailable: 'not on this PC',
-    failed: 'failed',
-    blocked: 'waiting',
-    pending: 'waiting'
+    success: 'Completed',
+    running: 'Running',
+    needs_setup: 'Action required',
+    unavailable: 'Not used on this server',
+    failed: 'Failed',
+    blocked: 'Waiting',
+    pending: 'Waiting'
   };
-  // A group's status as a class, for its mark and colour.
-  const GROUP_CLASS = {
+  // A step that waits for others, named.
+  const WAITING_FOR = 'Waiting for {steps}';
+  // The steps done so far, of all the run has.
+  const STEPS_DONE = { one: '{done} of {count} step done', other: '{done} of {count} steps done' };
+  // Said when the window's answer did not reach setup's own server.
+  const NOT_RECEIVED = 'Setup didn’t receive your answer. Try again here or answer in the terminal.';
+  // A skip button with no label of its own (a setup of an earlier release sends none).
+  const SKIP_FOR_NOW = 'Skip for now';
+  // A group's words as setup 2.0.0-rc.13 and earlier sent them, with no state beside them:
+  // what a window of this release shows such a group by (an upgrade, or its way back).
+  // Frozen: never reworded or translated with the words above.
+  const OLD_GROUP_WORDS = {
     completed: 'success',
     running: 'running',
     'needs you': 'needs_setup',
+    'not on this PC': 'unavailable',
     failed: 'failed',
-    waiting: 'pending',
-    'not on this PC': 'unavailable'
+    waiting: 'pending'
   };
   const HEADERS = { 'Content-Type': 'application/json' };
+  // What this window's buttons send, as setup reads them (setup_progress.ANSWER_*): tokens of
+  // the protocol between the window and setup, never words for people. Never reword or
+  // translate them: a setup of another release reads the same.
+  const ANSWER = Object.freeze({ yes: 'yes', no: 'no', open: 'open', check: 'check' });
   const chosen = {}; // the switches pressed here that are not saved yet
   let switches = {}; // every switch as it stands: {id: on}
   let cards = []; // the cards of the first page
@@ -105,7 +194,7 @@
         )
       );
     const count = extra.installs.length;
-    const words = 'Installs ' + count + (count === 1 ? ' package' : ' packages');
+    const words = counted(count, { one: 'Installs {count} package', other: 'Installs {count} packages' });
     const toggle = el('button', {
       type: 'button',
       class: 'packages-toggle',
@@ -125,10 +214,32 @@
      shows, or music) is off and cannot be pressed while none of those is on. The
      caption always says yes or no, in a fixed width, so nothing moves. */
   let moreSummary = null; // the heading of the first page's folded "More options"
+  // What is under "More options", by the names its cards have (explanations.EXTRAS).
+  // The terminal lists the same (wizard.show_first_page).
+  const MORE_OPTIONS = [
+    'Steam on your TV',
+    'phone alerts',
+    'outage warnings',
+    'an AI assistant',
+    'downloads through a VPN',
+    'a Family Nest',
+    'a NAS',
+    'backup cards'
+  ];
+  const MORE_SWITCHED_ON = {
+    one: 'More options: {options} ({count} switched on)',
+    other: 'More options: {options} ({count} switched on)'
+  };
   function showCards() {
+    // A card counts as on for another that needs it only while what it needs is on too
+    // (finding and downloading films, with Movies and shows switched off, does not).
+    const counts = id => {
+      const needs = cards.find(card => card.extra.id === id)?.extra.needs || [];
+      return switches[id] && (!needs.length || needs.some(counts));
+    };
     for (const card of cards) {
       const needs = card.extra.needs || [];
-      const offered = !needs.length || needs.some(id => switches[id]);
+      const offered = !needs.length || needs.some(counts);
       const on = switches[card.extra.id] && offered;
       card.input.checked = on;
       card.input.disabled = !offered;
@@ -137,9 +248,10 @@
     }
     if (moreSummary) {
       const on = cards.filter(card => card.more && card.input.checked).length;
-      moreSummary.textContent =
-        'More options: a TV, phone alerts, an AI assistant, a NAS, backup cards' +
-        (on ? ' (' + on + ' switched on)' : ' (none switched on)');
+      const options = listed(MORE_OPTIONS, 'plain');
+      moreSummary.textContent = on
+        ? counted(on, MORE_SWITCHED_ON, { options })
+        : filled('More options: {options} (none switched on)', { options });
     }
   }
 
@@ -177,7 +289,7 @@
   /* Why a card cannot be switched on now: the cards it needs, by their titles. */
   function needsSaid(extra, extras) {
     const titles = extras.filter(other => extra.needs.includes(other.id)).map(other => other.title);
-    return 'Needs ' + titles.join(' or ') + ' switched on.';
+    return filled('Needs {cards} switched on.', { cards: extra.needs_said || listed(titles, 'or') });
   }
 
   /* One choice's card: its switch (saved when pressed), what it needs and installs, and
@@ -196,7 +308,7 @@
       const change = { [extra.id]: input.checked };
       saving = saving.then(() => save(change));
     });
-    // A card of its own that needs another says so (the TV mode opens Jellyfin), always,
+    // A card of its own that needs another says so, always,
     // so it reads before the card goes grey and nothing moves when it does; a switch
     // inside its card needs no words, the card it is in says it.
     if (!parent && extra.needs?.length)
@@ -267,7 +379,7 @@
       const answer = await post(route, {});
       $(note).textContent = answer.ok === false && answer.reason ? answer.reason : '';
     } catch {
-      $(note).textContent = 'That did not reach setup. Press it once more.';
+      $(note).textContent = 'Setup didn’t receive that. Try again.';
     }
   }
 
@@ -323,20 +435,20 @@
   /* `fields`: the other answers of a page (the backup times, a password's second entry), sent with the one asked. */
   async function answer(seq, text, skip = false, fields = null, again = false) {
     askControls(false);
-    $('ask-note').textContent = skip ? 'Left for now. Setup goes on in a moment…' : 'Sent. Setup goes on in a moment…';
-    if (again) $('ask-note').textContent = 'Looking at the drives again…';
+    $('ask-note').textContent = skip ? 'Skipped. Setup continues in a moment…' : 'Sent. Setup continues in a moment…';
+    if (again) $('ask-note').textContent = 'Scanning for drives…';
     try {
       let body = { seq, text };
       if (again) body = { seq, text: '', again: true };
       else if (skip) body = { seq, text: '', skip: true };
       else if (fields) body = { seq, text, fields };
       const { ok } = await post('api/answer', body);
-      if (!ok) $('ask-note').textContent = 'That question was already answered in the terminal.';
+      if (!ok) $('ask-note').textContent = 'This question was already answered in the terminal.';
     } catch {
       // Not sent: the question is still waiting, so the ways to answer come back on
       // (they stayed off, and the same question on the next poll did not bring them back).
       askControls(true);
-      $('ask-note').textContent = 'Could not reach setup, so that was not sent. Try again, or answer in the terminal.';
+      $('ask-note').textContent = NOT_RECEIVED;
     }
   }
 
@@ -348,7 +460,8 @@
   });
   for (const b of askButtons())
     b.addEventListener('click', () => {
-      if (askedSeq != null) void answer(askedSeq, b.dataset.answer, b.id === 'ask-skip');
+      // Yes and No name their token (index.html data-answer); Skip for now sends none.
+      if (askedSeq != null) void answer(askedSeq, ANSWER[b.dataset.answer] ?? '', b.id === 'ask-skip');
     });
   $('ask-page-skip').addEventListener('click', () => {
     if (askedSeq == null) return;
@@ -372,26 +485,28 @@
   const PAGES = {
     // When the backups run: three rows.
     backup_times: {
-      prompt: () => 'When should the backups run? Times are on this PC’s clock.',
+      prompt: () => 'When should backups run? Times use your server’s clock.',
       build: buildBackupTimes,
       values: inputValues,
       problem: backupTimesProblem,
-      send: () => 'Save these times',
+      send: () => 'Save schedule',
       skip: true,
-      // Most people keep the times shown: said first (1.1.0 review: the note was about the terminal).
-      note: () => 'The times shown are good for most homes: Skip for now keeps them. Change a time, then Save.'
+      // Most people keep the times shown, so the note says that first. The skip button
+      // (its label from guided_setup.choose_backup_times) keeps the page as it opened.
+      note: page =>
+        filled(page.kept === 'current' ? KEEP_CURRENT_NOTE : KEEP_SUGGESTED_NOTE, {
+          button: skipLabel(page)
+        })
     },
     // A password or PIN chosen now: two hidden fields that must match.
     new_password: {
-      prompt: page => page.what + ': choose one, and fill it in in both boxes.',
+      prompt: page => (page.digits ? 'Create a PIN' : 'Choose a password'),
       build: buildNewPassword,
       values: inputValues,
       problem: newPasswordProblem,
-      send: () => 'Save',
+      send: page => (page.digits ? 'Save PIN' : 'Save password'),
       skip: false,
-      note: page =>
-        (page.optional ? 'Leave both empty to go on without one. ' : '') +
-        'Hidden here and in the terminal, and written to no log.'
+      note: passwordNote
     },
     // One or several of a long list (the download sources): a search box and a list that scrolls.
     pick: {
@@ -399,12 +514,12 @@
       build: buildPick,
       values: pickValues,
       problem: pickProblem,
-      send: page => (page.multiple ? 'Add the selected ones' : 'Choose this one'),
+      send: page => (page.multiple ? 'Add selected sources' : 'Use selected source'),
       skip: true,
       note: page =>
-        page.multiple
-          ? 'Tick as many as you like. Skip for now adds none.'
-          : 'Skip for now chooses none; you can add one later.'
+        filled(page.multiple ? 'Select as many as you like, or press {button}.' : 'Select one, or press {button}.', {
+          button: skipLabel(page)
+        })
     }
   };
 
@@ -412,14 +527,15 @@
   PAGES.retry = {
     prompt: page =>
       page.steps.length === 1
-        ? page.steps[0].title + ' did not finish.'
-        : 'These steps are not finished. Each can be tried now.',
+        ? filled('Couldn’t finish {step}', { step: page.steps[0].title })
+        : 'Some steps couldn’t finish. You can retry each one now.',
     build: buildRetry,
     values: page => ({ answer: page.leave }),
     problem: () => '',
-    send: page => (page.leave === 'no' ? 'Not now' : 'Finish'),
+    send: page => (page.leave === ANSWER.no ? 'Continue without retrying' : 'Finish setup'),
     skip: false,
-    note: () => 'A retry runs that step again, then the steps that waited for it. What is done stays done.'
+    note: () =>
+      'Retry this step runs that step again, then the steps that were waiting for it. Steps that already finished stay finished.'
   };
 
   // A step that asks you to sign in to apps: each saved login, shown only when asked for.
@@ -428,10 +544,10 @@
     build: buildLogins,
     values: () => ({ answer: '' }),
     problem: () => '',
-    send: () => 'Go on',
+    send: () => 'Continue',
     skip: false,
     note: () =>
-      'A login is fetched from this PC when you press Show login, and is in no log. Check that nobody else can see your screen.'
+      'Show login fetches a login from your server. Setup never writes it to a log. Make sure nobody else can see your screen.'
   };
 
   // A few named values asked together (what one download source needs to sign in).
@@ -440,11 +556,13 @@
     build: buildFields,
     values: inputValues,
     problem: () => '',
-    send: () => 'Save',
+    send: () => 'Save these details',
     skip: true,
     note: page =>
       page.note ||
-      'Leave a field empty to keep its default. Skip for now leaves this one out; the others are not affected.'
+      filled('Leave a field empty to keep its default. {button} leaves this one out. The others stay as they are.', {
+        button: skipLabel(page)
+      })
   };
 
   // A question in its own words (questions.py): a short question, a line under it, and
@@ -470,7 +588,8 @@
     problem: () => '',
     send: () => 'Continue',
     skip: false,
-    note: () => 'Slide each step to yes once it is done. Steps you leave off are kept for next time.'
+    note: () =>
+      'Slide each step to “done” once you have done it. Steps left on “not yet” come back the next time you run setup.'
   };
 
   // The drives connected to this PC: one is chosen by clicking it (its number is what the
@@ -479,7 +598,7 @@
     prompt: page => page.what,
     build: buildDrives,
     values: pickValues,
-    problem: (page, values) => (values.choice ? '' : 'Choose a drive in the list first.'),
+    problem: (page, values) => (values.choice ? '' : 'Select a drive in the list first.'),
     send: () => 'Use this drive',
     skip: page => page.skippable,
     note: page => page.names
@@ -495,7 +614,7 @@
     send: () => 'Save these logins',
     skip: false,
     note: () =>
-      'Hidden here and in the terminal, and written to no log. Wherever setup asks you to sign in, Show login shows the saved login.'
+      'Passwords stay hidden here and in the terminal, and setup never writes them to a log. Wherever setup asks you to sign in, Show login shows the saved login.'
   };
 
   // Where everything is stored: a line for each role with the drives to choose from, a
@@ -514,12 +633,38 @@
     return q.page && Object.hasOwn(PAGES, q.page.form) ? q.page : null;
   }
 
+  /* The label of a page's skip button: the page's own, which says what skipping does there
+     (questions.py, guided_setup, media-connect.py), or the general one. */
+  function skipLabel(page) {
+    return page?.skip_label || SKIP_FOR_NOW;
+  }
+
+  // The backup times page's note, by what its skip button keeps (page.kept): the times
+  // setup suggests on a first run, or the ones the server has now on a later run.
+  const KEEP_SUGGESTED_NOTE =
+    'These times suit most homes. {button} keeps the times and numbers this page opened with and ignores any changes you make here. To use your changes, press Save schedule.';
+  const KEEP_CURRENT_NOTE =
+    'These are the times your server uses now. {button} keeps them and ignores any changes you make here. To use your changes, press Save schedule.';
+
+  // What a new password's page says under its boxes: a PIN's length, whether both boxes
+  // may be left empty, and that it is never logged.
+  const PASSWORD_NOTES = {
+    password: 'It stays hidden here and in the terminal, and setup never writes it to a log.',
+    pin: 'Use {least} to {most} digits. It stays hidden here and in the terminal, and setup never writes it to a log.',
+    optional_pin:
+      'Use {least} to {most} digits, or leave both boxes empty to continue without a PIN. It stays hidden here and in the terminal, and setup never writes it to a log.'
+  };
+  function passwordNote(page) {
+    if (!page.digits) return PASSWORD_NOTES.password;
+    return filled(PASSWORD_NOTES[page.optional ? 'optional_pin' : 'pin'], { least: page.least, most: page.most });
+  }
+
   function inputValues() {
     return Object.fromEntries(Object.entries(pageInputs).map(([key, input]) => [key, input.value]));
   }
 
   function nightEnd(page) {
-    return String(page.night_end ?? 6).padStart(2, '0') + ':00';
+    return String(page.night_end).padStart(2, '0') + ':00';
   }
 
   function timeInput(key, value, label) {
@@ -528,29 +673,26 @@
     return input;
   }
 
+  /* A row of a page: its title, its inputs, and the lines under them (`note`: one line, or
+     a list of whole sentences, each its own line). */
   function row(title, inputs, note) {
+    const notes = (Array.isArray(note) ? note : [note]).filter(Boolean);
     return el(
       'div',
       { class: 'row' },
       el('span', { class: 'row-title', text: title }),
       el('span', { class: 'row-inputs' }, ...inputs),
-      note ? el('small', { text: note }) : null
+      ...notes.map(text => el('small', { text }))
     );
   }
 
-  function capital(text) {
-    return text.charAt(0).toUpperCase() + text.slice(1);
-  }
-
-  /* Each row says what runs at its time (the same words setup says in the terminal). */
-  /* The weekly USB copy's row: only on a server that has the weekly copy (gate run B4);
-     its inputs keep their times. */
+  /* Each row says what runs at its time, in the words setup says in the terminal
+     (guided_setup: daily_said, weekly_said, monthly_said). */
+  /* The weekly USB copy's row: only on a server that has the weekly copy, so nobody is
+     asked the time of a job that never runs; its inputs keep their times. */
   function weeklyRow(page, day) {
     if (page.weekly_copy === false) return null;
-    const said = page.weekly_words
-      ? capital(page.weekly_words) + ', onto the USB drive.'
-      : "Your photos and Nextcloud files onto the USB drive, with Immich's database copy 45 minutes before it.";
-    return row('Weekly USB copy', [day, pageInputs.weekly], said);
+    return row(page.weekly_name, [day, pageInputs.weekly], page.weekly_said);
   }
 
   function buildBackupTimes(page) {
@@ -573,23 +715,14 @@
         max: String(count.most),
         step: '1',
         inputmode: 'numeric',
-        'aria-label': 'How many ' + count.what + ' are kept'
+        'aria-label': filled('Number of {what} to keep', { what: count.what })
       });
       input.value = f['keep_' + count.group] ?? '';
       pageInputs['keep_' + count.group] = input;
-      return row(
-        'Keep the latest ' + count.what,
-        [input],
-        'From ' +
-          count.least +
-          ' to ' +
-          count.most +
-          '. ' +
-          // When an older one goes, exceptions included: setup's own sentence (backup_plan.rule).
-          count.rule +
-          ' This never deletes your photos, films or music.' +
-          (count.review ? ' ' + count.review + ' Leave it empty to leave them as they are.' : '')
-      );
+      // What the number does, exceptions included: setup's own sentences (guided_setup.count_said),
+      // and for an earlier number outside the limits, its review.
+      const review = count.review ? [count.review, 'Leave it empty to keep them as they are.'] : [];
+      return row(filled('Keep the latest {what}', { what: count.what }), [input], [...count.said, ...review]);
     });
     // What is backed up, where it goes and when: read, not changed here.
     const table = el('div', { class: 'backup-table', id: 'ask-page-backups' });
@@ -602,28 +735,16 @@
           el('span', { text: [line.when, line.kept, line.covers].filter(Boolean).join(' · ') }),
           line.same_drive
             ? el('small', {
-                text: 'This backup is on the same drive as what it protects. If that drive fails, both are gone.'
+                text: 'This backup is on the same drive as the files it protects. If that drive fails, you lose both.'
               })
             : null,
           line.note ? el('small', { text: line.note }) : null
         )
       );
     $('ask-page').replaceChildren(
-      row(
-        'Daily backups',
-        [pageInputs.daily],
-        page.daily_words
-          ? capital(page.daily_words) + '.'
-          : "The media apps' snapshot at this time, the music copy 30 minutes before it and the copy of this PC's own settings an hour after it."
-      ),
+      row('Daily backups', [pageInputs.daily], page.daily_said),
       weeklyRow(page, day),
-      row(
-        'Monthly check and updates',
-        [pageInputs.monthly],
-        'On the 1st: every backup copy checked, a snapshot of every app and a restore test; the weekly app updates start at this time too. It must start at night, before ' +
-          nightEnd(page) +
-          '.'
-      ),
+      row('Monthly check and updates', [pageInputs.monthly], page.monthly_said),
       ...counts,
       table
     );
@@ -631,15 +752,19 @@
 
   function backupTimesProblem(page, values) {
     for (const key of ['daily', 'weekly', 'monthly'])
-      if (!/^\d\d:\d\d$/.test(values[key])) return 'Every time needs hours and minutes, as HH:MM.';
-    if (Number(values.monthly.slice(0, 2)) >= (page.night_end ?? 6))
-      return 'The monthly check must start at night, before ' + nightEnd(page) + '.';
+      if (!/^\d\d:\d\d$/.test(values[key])) return 'Enter each time in hours and minutes, as HH:MM.';
+    if (Number(values.monthly.slice(0, 2)) >= page.night_end)
+      return filled('The monthly check must start at night, before {end}.', { end: nightEnd(page) });
     for (const count of page.counts || []) {
       const kept = (values['keep_' + count.group] ?? '').trim();
       // Empty is an answer only where a count from before stays as it is.
       if (kept === '' && count.review) continue;
       if (!/^\d+$/.test(kept) || Number(kept) < count.least || Number(kept) > count.most)
-        return 'Keep the latest ' + count.what + ': from ' + count.least + ' to ' + count.most + '.';
+        return filled('Keep the latest {what}: enter a number from {least} to {most}.', {
+          what: count.what,
+          least: count.least,
+          most: count.most
+        });
     }
     return '';
   }
@@ -648,27 +773,44 @@
     return el('input', { type: 'password', id: 'ask-page-' + key, autocomplete: 'new-password', 'aria-label': label });
   }
 
-  /* Both fields, or only "the same again" when the first was typed in the terminal. */
+  /* Both fields, or only the second when the first was typed in the terminal. */
   function buildNewPassword(page) {
-    const again = hiddenInput('again', 'The same again');
+    const first = page.digits ? 'New PIN' : page.what;
+    const second = page.again_label || (page.digits ? 'Confirm PIN' : 'Confirm password');
+    const again = hiddenInput('again', second);
     if (page.asking === 'again') {
       pageInputs = { again };
-      $('ask-page').replaceChildren(row('The same again', [again], 'The first one was given in the terminal.'));
+      $('ask-page').replaceChildren(row(second, [again], 'You entered the first one in the terminal.'));
       return;
     }
-    pageInputs = { password: hiddenInput('password', page.what), again };
-    $('ask-page').replaceChildren(row(page.what, [pageInputs.password]), row('The same again', [again]));
+    pageInputs = { password: hiddenInput('password', first), again };
+    $('ask-page').replaceChildren(row(first, [pageInputs.password]), row(second, [again]));
   }
 
+  // Why a new password or PIN cannot be sent yet, for each of the two.
+  const PASSWORD_PROBLEMS = {
+    again: { password: 'Type the same password to confirm it.', pin: 'Type the same PIN to confirm it.' },
+    empty: { password: 'Enter the password in both boxes.', pin: 'Enter the PIN in both boxes.' },
+    short: {
+      password: { one: 'Use at least {count} character.', other: 'Use at least {count} characters.' },
+      pin: { one: 'Use at least {count} digit.', other: 'Use at least {count} digits.' }
+    },
+    long: { one: 'Use at most {count} digit.', other: 'Use at most {count} digits.' },
+    differ: {
+      password: 'The passwords don’t match. Enter it in both boxes again.',
+      pin: 'The PINs don’t match. Enter it in both boxes again.'
+    }
+  };
+
   function newPasswordProblem(page, values) {
-    if (page.asking === 'again') return values.again ? '' : 'Fill it in once more.';
+    const kind = page.digits ? 'pin' : 'password';
+    if (page.asking === 'again') return values.again ? '' : PASSWORD_PROBLEMS.again[kind];
     if (page.optional && !values.password && !values.again) return '';
-    if (!values.password) return 'Fill it in in both boxes.';
-    if (page.digits && !/^\d+$/.test(values.password)) return 'Use digits only (0-9).';
-    if (values.password.length < (page.least ?? 1))
-      return 'Use at least ' + page.least + (page.digits ? ' digits.' : ' characters.');
-    if (page.most && values.password.length > page.most) return 'Use at most ' + page.most + ' digits.';
-    if (values.password !== values.again) return 'The two do not match. Fill in both again.';
+    if (!values.password) return PASSWORD_PROBLEMS.empty[kind];
+    if (page.digits && !/^\d+$/.test(values.password)) return 'Use digits only (0 to 9).';
+    if (values.password.length < (page.least ?? 1)) return counted(page.least, PASSWORD_PROBLEMS.short[kind]);
+    if (page.most && values.password.length > page.most) return counted(page.most, PASSWORD_PROBLEMS.long);
+    if (values.password !== values.again) return PASSWORD_PROBLEMS.differ[kind];
     return '';
   }
 
@@ -694,12 +836,15 @@
     const search = el('input', {
       type: 'search',
       id: 'ask-pick-search',
-      placeholder: 'Search the ' + (page.items || []).length + ' in the list',
+      placeholder: counted((page.items || []).length, {
+        one: 'Search {count} source',
+        other: 'Search {count} sources'
+      }),
       'aria-label': 'Search the list'
     });
-    const counted = () => {
+    const showCount = () => {
       const ticked = pickInputs.filter(input => input.checked).length;
-      count.textContent = page.multiple ? ticked + ' selected' : '';
+      count.textContent = page.multiple ? counted(ticked, { one: '{count} selected', other: '{count} selected' }) : '';
     };
     // The recommended ones, ticked with one press (a list of row numbers, when there is one).
     const recommended = (page.recommended || []).filter(n => n >= 1 && n <= pickInputs.length);
@@ -707,12 +852,15 @@
       type: 'button',
       class: 'secondary',
       id: 'ask-pick-recommended',
-      text: 'Tick the ' + recommended.length + ' recommended'
+      text: counted(recommended.length, {
+        one: 'Select the recommended source',
+        other: 'Select the {count} recommended sources'
+      })
     });
     tickRecommended.hidden = !page.multiple || !recommended.length;
     tickRecommended.addEventListener('click', () => {
       for (const n of recommended) pickInputs[n - 1].checked = true;
-      counted();
+      showCount();
     });
     search.addEventListener('input', () => {
       const wanted = search.value.trim().toLowerCase();
@@ -721,8 +869,8 @@
     // Ticked when the list opens: the recommended ones and those already set up, so
     // pressing the button alone accepts them.
     for (const n of page.ticked || []) if (n >= 1 && n <= pickInputs.length) pickInputs[n - 1].checked = true;
-    list.addEventListener('change', counted);
-    counted();
+    list.addEventListener('change', showCount);
+    showCount();
     pageInputs = { search };
     const advice = page.advice ? el('small', { class: 'muted', id: 'ask-pick-advice', text: page.advice }) : null;
     const top = el('div', { class: 'pick-top' }, search, tickRecommended, count);
@@ -740,7 +888,13 @@
   }
 
   function pickProblem(page, values) {
-    return values.choice ? '' : 'Tick one in the list first, or press Skip for now.';
+    if (values.choice) return '';
+    return filled(
+      page.multiple ? 'Select at least one source, or press {button}.' : 'Select a source, or press {button}.',
+      {
+        button: skipLabel(page)
+      }
+    );
   }
 
   /* A question's answers: a button for each choice (the first of a yes or no stands
@@ -782,18 +936,39 @@
     $('ask-page').replaceChildren(choices);
   }
 
-  /* What the person marked on a part's page, kept for a reload of the window (only
-     where the browser allows it; without it the switches simply start off). */
+  /* What the person marked on a part's page, kept for a reload of the window by the
+     part's id (only where the browser allows it; without it the switches simply start off). */
   function marked(page, step, value) {
-    const key = 'neko-part:' + page.title + ':' + step.id;
+    const key = 'neko-part:' + (page.id ?? page.title) + ':' + step.id;
     try {
-      if (value === undefined) return sessionStorage.getItem(key) === 'yes';
+      if (value === undefined) return (sessionStorage.getItem(key) ?? keptByTitle(page, step, key)) === 'yes';
       sessionStorage.setItem(key, value ? 'yes' : 'no');
     } catch {
       /* no storage here: nothing is remembered */
     }
     return value === true;
   }
+
+  /* A mark a window of 2.0.0-rc.13 or earlier kept under the part's title (a page of that
+     setup has no id): moved over to the part's id, and its value. */
+  function keptByTitle(page, step, key) {
+    if (page.id == null) return null;
+    const old = 'neko-part:' + page.title + ':' + step.id;
+    const value = sessionStorage.getItem(old);
+    if (value != null) {
+      sessionStorage.setItem(key, value);
+      sessionStorage.removeItem(old);
+    }
+    return value;
+  }
+
+  // Each QR code on a phone step says what scanning it does.
+  const STORE_CAPTIONS = {
+    iphone: 'Install {app} on an iPhone',
+    android: 'Install {app} on an Android phone',
+    other: 'Install {app} ({phone})'
+  };
+  const SERVER_ADDRESS_CODE = 'Scan to open the server address';
 
   /* One card for each step of a part: its title, what to do, and its switch. The caption
      beside the switch has a fixed box (setup.css), so sliding it moves nothing. */
@@ -809,21 +984,15 @@
         el(
           'div',
           { class: 'step-stores' },
-          el('small', { class: 'muted', text: 'Get the app: scan the code for your phone with its camera.' }),
+          el('small', { class: 'muted', text: 'To install the app, scan the code for your phone with its camera.' }),
           ...stores.map(store => {
-            const code = el('img', {
-              class: 'login-qr',
-              alt: store.app + ' for ' + store.phone + ' as a QR code',
-              width: '120',
-              height: '120'
+            const caption = filled(STORE_CAPTIONS[store.phone_id] ?? STORE_CAPTIONS.other, {
+              app: store.app,
+              phone: store.phone
             });
+            const code = el('img', { class: 'login-qr', alt: caption, width: '120', height: '120' });
             code.src = qrPicture(store.qr);
-            return el(
-              'figure',
-              { class: 'step-store' },
-              code,
-              el('figcaption', { text: store.phone + ': ' + store.app })
-            );
+            return el('figure', { class: 'step-store' }, code, el('figcaption', { text: caption }));
           })
         )
       );
@@ -832,20 +1001,19 @@
       const address = el(
         'div',
         { class: 'step-address' },
-        el('small', { class: 'muted', text: 'The address to enter in the app:' }),
+        el('small', { class: 'muted', text: 'Server address to enter in the app:' }),
         el('code', { text: step.address })
       );
       if (qrPicture(step.qr)) {
-        const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '120', height: '120' });
+        const code = el('img', { class: 'login-qr', alt: SERVER_ADDRESS_CODE, width: '120', height: '120' });
         code.src = qrPicture(step.qr);
-        address.append(code);
+        address.append(el('figure', { class: 'step-store' }, code, el('figcaption', { text: SERVER_ADDRESS_CODE })));
       }
       parts.push(address);
     }
     if (step.login) {
-      // The username and the password are on the step's own card from the start (1.0.1:
-      // the page that says which app to install and its address shows what to sign in
-      // with too); Hide takes them away.
+      // The username and the password are on the step's own card from the start, beside
+      // the app and its address, so the person sees what to sign in with; Hide takes them away.
       const { shown, button, note, show } = loginParts(step.login);
       parts.push(el('div', { class: 'row-inputs' }, button, note), shown);
       void show();
@@ -862,13 +1030,13 @@
         type: 'checkbox',
         role: 'switch',
         id: 'part-' + step.id,
-        'aria-label': 'Done: ' + step.title
+        'aria-label': filled('Done: {step}', { step: step.title })
       });
       input.value = step.id;
       input.checked = step.done || marked(page, step);
-      const caption = el('span', { class: 'caption', text: input.checked ? 'yes' : 'not yet' });
+      const caption = el('span', { class: 'caption', text: input.checked ? 'done' : 'not yet' });
       input.addEventListener('change', () => {
-        caption.textContent = input.checked ? 'yes' : 'not yet';
+        caption.textContent = input.checked ? 'done' : 'not yet';
         marked(page, step, input.checked);
       });
       if (step.done) input.disabled = true;
@@ -877,7 +1045,13 @@
       return el(
         'div',
         { class: 'retry part-step' },
-        el('div', { class: 'row-title', text: index + 1 + '. ' + step.title + (step.done ? ' (done last time)' : '') }),
+        el('div', {
+          class: 'row-title',
+          text: filled(step.done ? '{number}. {step} (done last time)' : '{number}. {step}', {
+            number: index + 1,
+            step: step.title
+          })
+        }),
         step.done ? null : el('ul', {}, ...step.lines.map(line => el('li', { text: line }))),
         ...(step.done ? [] : stepExtras(step)),
         el('div', { class: 'choice' }, caption, el('label', { class: 'switch' }, input, el('span')))
@@ -904,7 +1078,7 @@
   /* Yes when every switch is on; the steps marked go along either way. */
   function partValues() {
     return {
-      answer: partSwitches.every(input => input.checked) ? 'yes' : 'no',
+      answer: partSwitches.every(input => input.checked) ? ANSWER.yes : ANSWER.no,
       done: partSwitches
         .filter(input => input.checked)
         .map(input => input.value)
@@ -924,13 +1098,19 @@
       // Only the ones that can be chosen are switched off and on again around an answer.
       if (!drive.why) pickInputs.push(input);
       // In plain words: what it is and how it stands; its filesystem and ID are in its details.
-      const facts = [drive.why ? 'Not this one: ' + drive.why : drive.state, drive.caution].filter(Boolean);
+      const facts = [
+        drive.why ? filled('Can’t be used for this: {why}', { why: drive.why }) : drive.state,
+        drive.caution
+      ].filter(Boolean);
       list.append(
         el(
           'label',
           { class: drive.why ? 'pick-row drive off' : 'pick-row drive' },
           input,
-          el('span', { class: 'pick-name', text: drive.number + ' · ' + drive.what }),
+          el('span', {
+            class: 'pick-name',
+            text: filled('{number} · {drive}', { number: drive.number, drive: drive.what })
+          }),
           ...facts.map(text => el('small', { text })),
           driveDetails(drive)
         )
@@ -957,8 +1137,8 @@
       choice.append(el('label', { class: 'pick-row' }, input, el('span', { class: 'pick-name', text: label })));
     }
     // The rows to fill in first (the backup password, an app with data already): with
-    // strong passwords made for you, the rest are one line under them, not a row each
-    // (1.1.0 review: the one box to fill came after thirteen rows that said the same).
+    // strong passwords made for you, the rest are one line under them, not a row each, so
+    // the one box to fill is not buried under rows that all say the same.
     const typedFirst = app => (app.always || app.existing ? 0 : 1);
     const apps = [...page.apps].sort((a, b) => typedFirst(a) - typedFirst(b));
     const rows = el('div', { class: 'storage accounts', id: 'ask-page-accounts' });
@@ -971,8 +1151,8 @@
 
   // What a password box asks for: a PIN, a password of at least n characters, or a password.
   function passwordHint(app) {
-    if (app.pin) return 'PIN (6 to 8 digits)';
-    return app.least ? 'Password (at least ' + app.least + ' characters)' : 'Password';
+    if (app.pin) return 'New PIN (6 to 8 digits)';
+    return app.least ? filled('Password (at least {least} characters)', { least: app.least }) : 'Password';
   }
 
   /* One app's row of the accounts page: its user name (or none, for a secret of the server
@@ -983,19 +1163,25 @@
       id: 'ask-page-user:' + app.id,
       autocomplete: 'off',
       spellcheck: 'false',
-      placeholder: app.email ? 'Email used to sign in to ' + app.name : 'User name',
-      'aria-label': (app.email ? 'Email used to sign in to ' : 'User name for ') + app.name
+      placeholder: app.email ? filled('Email to sign in to {app}', { app: app.name }) : 'Username',
+      'aria-label': filled(app.email ? 'Email to sign in to {app}' : 'Username for {app}', { app: app.name })
     });
     user.value = page.fields['user:' + app.id] || '';
-    const password = hiddenInput('pass:' + app.id, 'Password for ' + app.name);
-    const again = hiddenInput('again:' + app.id, 'The same password again for ' + app.name);
+    const password = hiddenInput(
+      'pass:' + app.id,
+      filled(app.pin ? 'New PIN for {app}' : 'Password for {app}', { app: app.name })
+    );
+    const again = hiddenInput(
+      'again:' + app.id,
+      filled(app.pin ? 'Confirm PIN for {app}' : 'Confirm password for {app}', { app: app.name })
+    );
     password.placeholder = passwordHint(app);
-    again.placeholder = 'The same again';
+    again.placeholder = app.pin ? 'Confirm PIN' : 'Confirm password';
     // A secret of the server itself (the dashboard PIN, the shared folders' password): no user name.
     if (app.secret_only) user.hidden = true;
     const madeWords = app.pin
-      ? 'A PIN is made for you. It lets you restart apps from the dashboard; Show login shows it at the end.'
-      : 'A strong password is made and saved for you.';
+      ? 'Setup creates a PIN for you. It lets you restart apps from the dashboard. Show login shows it at the end of setup.'
+      : 'Setup creates a strong password and saves it for you.';
     const made = el('small', { text: madeWords });
     const typed = el('span', { class: 'row-inputs account-inputs' }, user, password, again);
     const node = el(
@@ -1032,9 +1218,10 @@
     const made = $('ask-page-made');
     made.hidden = !madeFor.length;
     made.textContent = madeFor.length
-      ? 'Made and saved for you: ' +
-        madeFor.join(', ') +
-        '. Nothing to type for these; Show login shows each one when you need it.'
+      ? filled(
+          'Setup creates and saves these for you: {apps}. You don’t need to enter anything for them. Show login shows each one when you need it.',
+          { apps: listed(madeFor, 'plain') }
+        )
       : '';
   }
 
@@ -1049,7 +1236,7 @@
   }
 
   function accountsProblem(page, values) {
-    if (!values.mode) return 'Choose one of the two first.';
+    if (!values.mode) return 'Choose one of the two options first.';
     for (const row of accountRows) {
       const problem = row.typed.hidden ? '' : accountRowProblem(row.app, values);
       if (problem) return problem;
@@ -1062,13 +1249,15 @@
     const user = values['user:' + app.id];
     const password = values['pass:' + app.id];
     const again = values['again:' + app.id];
+    const named = { app: asGiven(app.name), least: app.least };
     if (!app.secret_only && !user.trim())
-      return app.name + ': fill in the ' + (app.email ? 'email' : 'user name') + '.';
+      return filled(app.email ? '{app}: enter the email.' : '{app}: enter the username.', named);
     // No PIN is a choice: phones can then only look at the dashboard.
     if (app.pin && !password && !again) return '';
-    if (!password) return app.name + ': fill in a ' + (app.pin ? 'PIN' : 'password') + '.';
-    if (app.least && password.length < app.least) return app.name + ': use at least ' + app.least + ' characters.';
-    if (password !== again) return app.name + ': the two passwords are not the same.';
+    if (!password) return filled(app.pin ? '{app}: enter a PIN.' : '{app}: enter a password.', named);
+    if (app.least && password.length < app.least) return filled('{app}: use at least {least} characters.', named);
+    if (password !== again)
+      return filled(app.pin ? '{app}: the PINs don’t match.' : '{app}: the passwords don’t match.', named);
     return '';
   }
 
@@ -1085,35 +1274,45 @@
     return select;
   }
 
-  /* A drive's details (Linux's name for it, its filesystem and ID), folded away under its line. */
+  /* A drive's details (Linux's name for it, its filesystem and ID), folded away under its
+     line. A setup of 2.0.0-rc.13 or earlier sends them with the terminal's heading only. */
   function driveDetails(drive) {
     return el(
       'details',
       { class: 'drive-details' },
-      el('summary', { text: 'Details' }),
-      el('small', { text: drive.details.replace(/^Details: /, '') })
+      el('summary', { text: 'Technical details' }),
+      el('small', { text: drive.about ?? drive.details.replace(/^Details: /, '') })
     );
   }
 
-  // Said after the drive a role recommends: the one chosen before, or the recommended one.
-  function recommendedWord(role) {
-    return role.before ? ' (chosen before)' : ' (recommended)';
+  /* A drive as a line of the storage page lists it: why it cannot have the role, or that it
+     is the one chosen before or recommended. */
+  function driveOption(drive, role) {
+    if (drive.why) return '{number} · {drive} (can’t be used: {why})';
+    if (String(drive.number) !== role.recommended) return '{number} · {drive}';
+    return role.before ? '{number} · {drive} (chosen before)' : '{number} · {drive} (recommended)';
   }
 
   /* How the chosen drive stands, under its line (it changes with the choice). */
   function driveFacts(role, select, facts) {
     const drive = role.rows.find(row => String(row.number) === select.value);
-    // A caution that begins by saying what the drive is says it once ("the disk Linux runs
-    // from · It is the disk Linux runs from: …" was said twice).
-    const said = drive?.state && drive.caution?.includes(drive.state) ? '' : drive?.state;
+    // When the caution already names the drive's state, the state is not said again before it.
+    const said = drive && stateInCaution(drive) ? '' : drive?.state;
     facts.textContent = drive ? [said, drive.caution].filter(Boolean).join(' · ') : '';
     if (drive) facts.append(driveDetails(drive));
   }
 
+  /* Whether a drive's caution says how it stands already (setup says so; a setup of
+     2.0.0-rc.13 or earlier does not, and its words are compared). */
+  function stateInCaution(drive) {
+    if (typeof drive.state_in_caution === 'boolean') return drive.state_in_caution;
+    return !!(drive.state && drive.caution?.includes(drive.state));
+  }
+
   /* The drives no line of the storage page can use, each with why and how to make it
      usable (a new disk with no filesystem: the command to format it). The lists name such
-     a drive with the first sentence of why only, and it cannot be chosen there, so the way
-     to make it usable was said nowhere on the page but in the terminal's text above it. */
+     a drive with the first sentence of why only, and it cannot be chosen there, so this is
+     where the page says how to make it usable. */
   function unusableDrives(page) {
     const seen = new Map();
     for (const role of page.roles) {
@@ -1144,23 +1343,21 @@
     for (const role of page.roles) {
       const options = role.rows.map(drive => ({
         value: String(drive.number),
-        text:
-          drive.number +
-          ' · ' +
-          drive.what +
-          (drive.why ? ' (not this one: ' + drive.why.split('. ')[0] + ')' : '') +
-          (String(drive.number) === role.recommended ? recommendedWord(role) : ''),
+        text: filled(driveOption(drive, role), {
+          number: drive.number,
+          drive: drive.what,
+          why: drive.why_short ?? drive.why
+        }),
         off: drive.why
       }));
-      options.unshift({ value: '', text: role.optional ? 'None for now' : 'Choose a drive…' });
+      options.unshift({ value: '', text: role.optional ? 'None for now' : 'Select a drive…' });
       // The recommended drive is chosen already: a person who changes nothing gets a sensible layout.
       const select = chooser(role.key, role.title, options, page.fields[role.key] || role.recommended || '');
       const facts = el('small', { class: 'drive-facts', id: 'ask-page-' + role.key + '-facts' });
       select.addEventListener('change', () => driveFacts(role, select, facts));
       driveFacts(role, select, facts);
-      // How the drive stands, inside its line (1.1.0 review: "ready to use" and Details
-      // stood under the line's box, apart from it).
-      const line = row(role.title, [select], 'For ' + role.holds + '. ' + role.needs);
+      // How the drive stands ("ready to use", Details) goes inside its line, not apart under it.
+      const line = row(role.title, [select], [role.said, role.needs]);
       line.append(facts);
       rows.push(line);
       select.addEventListener('change', () => offTaken(page));
@@ -1169,7 +1366,7 @@
       rows.push(
         el('p', {
           class: 'drives-needs',
-          text: 'Where each app keeps its files. The recommended place is chosen already; change it only if you want to.'
+          text: 'Where each app stores its files. The recommended place is already selected. Change it only if you want to.'
         })
       );
     for (const place of page.places) {
@@ -1188,7 +1385,7 @@
         const options = place.install.options.map(([value, text]) => ({ value, text }));
         const installed = chooser(
           place.install.key,
-          place.group + ': installed on',
+          filled('{group}: installed on', { group: place.group }),
           options,
           page.fields[place.install.key]
         );
@@ -1198,7 +1395,7 @@
             [
               el('span', { class: 'pair-title', text: 'Installed on' }),
               installed,
-              el('span', { class: 'pair-title', text: place.title + ' on' }),
+              el('span', { class: 'pair-title', text: 'Files on' }),
               select
             ],
             ''
@@ -1212,9 +1409,9 @@
     offTaken(page);
   }
 
-  /* "On a drive of their own: 2 · ..." is not on offer while drive 2 has a line of its own
-     above (the apps drive, say): it is said so, and cannot be chosen (1.1.0 review: it read
-     as a third drive beside the two already chosen). */
+  /* "On a separate drive: 2 · ..." is not on offer while drive 2 has a line of its own
+     above (the apps drive, say): it is said so, and cannot be chosen, so it does not read
+     as a third drive beside the two already chosen. */
   function offTaken(page) {
     const taken = takenDrives(page);
     for (const place of page.places) {
@@ -1224,12 +1421,13 @@
     }
   }
 
-  // Each drive chosen for a role, by its number: the role's name ("the apps drive").
+  // Each drive chosen for a role, by its number: the role as a sentence names it ("the apps
+  // drive", modules/storage.py PAGE_ROLES_IN_SENTENCE).
   function takenDrives(page) {
     const taken = {};
     for (const role of page.roles) {
       const value = pageInputs[role.key]?.value;
-      if (value && !taken[value]) taken[value] = role.title.toLowerCase();
+      if (value && !taken[value]) taken[value] = role.in_sentence;
     }
     return taken;
   }
@@ -1241,7 +1439,7 @@
     const role = taken[value.slice('drive:'.length)];
     option.base ??= option.textContent;
     option.disabled = !!role;
-    option.textContent = role ? option.base + ' (already the ' + role + ')' : option.base;
+    option.textContent = role ? filled('{option} (already {role})', { option: option.base, role }) : option.base;
   }
 
   /* A role without a drive is said before anything is sent, and so is the offline backup on
@@ -1251,17 +1449,20 @@
     const chosen = {};
     for (const role of page.roles) {
       const value = values[role.key];
-      if (!value && !role.optional) return 'Choose a drive for “' + role.title + '” first.';
+      if (!value && !role.optional) return filled('Select a drive for “{line}” first.', { line: role.title });
       const shareable = role.key === 'media_hdd' && chosen[value]?.key === 'data_ssd';
       if (value && chosen[value] && !shareable)
-        return 'One drive cannot be both “' + chosen[value].title + '” and “' + role.title + '”.';
+        return filled('One drive can’t be both “{first}” and “{second}”.', {
+          first: chosen[value].title,
+          second: role.title
+        });
       if (value && !chosen[value]) chosen[value] = role;
     }
-    // A drive of its own for an app's files cannot be the removable drive of the offline backup.
+    // A drive of its own for an app's files cannot be the USB backup drive.
     for (const place of page.places) {
       const value = values[place.key] || '';
       if (value.startsWith('drive:') && values.usb && value.slice(6) === values.usb)
-        return 'The drive for “' + place.title + '” cannot also be the offline backup.';
+        return filled('The drive for “{place}” can’t also be the USB backup drive.', { place: place.title });
     }
     return '';
   }
@@ -1289,7 +1490,7 @@
         ? el(
             'div',
             { class: 'retry-fix' },
-            el('b', { text: 'What usually fixes it: ' + step.fix.title }),
+            el('b', { text: filled('What usually fixes it: {fix}', { fix: step.fix.title }) }),
             el('ol', {}, ...step.fix.steps.map(line => el('li', { text: line })))
           )
         : null;
@@ -1326,7 +1527,7 @@
         /* said below */
       }
       if (!login?.ok) {
-        note.textContent = login?.reason || 'Could not fetch the login; the terminal can show it too.';
+        note.textContent = login?.reason || 'Setup couldn’t fetch the login. Try again, or show it in the terminal.';
         return;
       }
       showLogin(shown, login);
@@ -1357,10 +1558,8 @@
     $('ask-page').replaceChildren(...page.apps.map(loginCard));
   }
 
-  /* A step that sends you to a page in your browser (guided_setup.handoff). Before 1.1.0
-     the window showed only its yes or no, the steps and the link were in the terminal
-     alone, and every "Not yet" opened the page again in a new tab. Now the page has, in
-     one place: what to do and why (the Tailscale steps), the address as a link to click
+  /* A step that sends you to a page in your browser (guided_setup.handoff). The window
+     shows, in one place: what to do and why (the Tailscale steps), the address as a link to click
      or copy (with its QR code there), "Open again", which asks setup to open it once
      more, "Check again", which runs the step's check without opening anything, and
      "Show login" for the step's saved login. Setup knows only that it opened the page,
@@ -1384,8 +1583,8 @@
     parts.push(...links.map(handoffLink));
     if (steps.length && !links.length && shown.missing) parts.push(el('p', { class: 'muted', text: shown.missing }));
     const buttons = [];
-    if (shown.open) buttons.push(handoffButton('open', 'Open again', 'Opening the page again…'));
-    if (shown.check) buttons.push(handoffButton('check', 'Check again', 'Checking again…'));
+    if (shown.open) buttons.push(handoffButton(ANSWER.open, 'Open page again', 'Opening the page again…'));
+    if (shown.check) buttons.push(handoffButton(ANSWER.check, 'Check again', 'Checking again…'));
     if (buttons.length) parts.push(el('div', { class: 'row-inputs' }, ...buttons));
     parts.push(...(shown.logins || []).map(loginCard));
     target.replaceChildren(...parts);
@@ -1405,7 +1604,7 @@
     const box = el(
       'div',
       { class: 'step-address' },
-      loginValue('The page for this step: copy it into your browser', String(link.url || ''), 'step-url')
+      loginValue('The page for this step. Copy it into your browser.', String(link.url || ''), 'step-url')
     );
     if (qrPicture(link.qr)) {
       const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '140', height: '140' });
@@ -1415,7 +1614,7 @@
     return box;
   }
 
-  /* "Open again" and "Check again": the word the terminal takes for each, sent as the answer. */
+  /* "Open again" and "Check again": the answer each stands for (ANSWER), sent as it is. */
   function handoffButton(word, label, note) {
     const button = el('button', { type: 'button', class: 'secondary', id: 'ask-handoff-' + word, text: label });
     button.addEventListener('click', () => {
@@ -1439,7 +1638,7 @@
         copy.textContent = 'Copied';
       } catch {
         field.select?.();
-        copy.textContent = 'Select and copy it';
+        copy.textContent = 'Select and copy it yourself';
       }
     });
     return el(
@@ -1456,7 +1655,9 @@
   function showLogin(target, login) {
     // The line of help is first: nothing else stands near the password.
     target.replaceChildren(
-      el('small', { text: 'Point the phone camera at one, hold on the text and copy it. Capital letters matter.' }),
+      el('small', {
+        text: 'To copy one to a phone, point its camera at the text, hold on it and copy it. Capital letters matter.'
+      }),
       loginValue('Username', login.username),
       el('div', { class: 'login-apart', 'aria-hidden': 'true' }),
       loginValue('Password', login.password)
@@ -1476,7 +1677,7 @@
         'aria-label': field.label
       });
       pageInputs[field.key] = input;
-      return row(field.label, [input], field.secret ? 'Hidden, and written to no log.' : '');
+      return row(field.label, [input], field.secret ? 'Hidden, and setup never writes it to a log.' : '');
     });
     // What to do first (the steps of a form), above its boxes.
     const steps = (page.lines || []).length
@@ -1501,63 +1702,64 @@
 
   /* A step you confirm yourself (the phone, a TV test) can be left for later: the
      window's "Skip for now" does what Ctrl+D in the terminal does. */
-  function canSkip(q) {
-    return q.kind === 'yesno' && q.page?.form === 'confirm_step';
+  function canSkip(q, form) {
+    return form.kind === 'yesno' && q.page?.form === 'confirm_step';
   }
 
   function askNote(q, yesno) {
-    if (q.secret) return 'Not shown in the terminal either.';
+    if (q.secret) return 'The terminal doesn’t show it either.';
     if (yesno) return '';
-    return "Sending it empty keeps setup's suggestion, where it has one.";
+    return 'If you leave it empty, setup uses its suggestion, where it has one.';
   }
 
-  /* What Enter alone keeps, when the question names it: "[admin]", "(Enter for 04:15)". */
-  function defaultOf(text) {
-    const named = /\bEnter (?:for|alone:) ([^)]+)\)/.exec(text);
-    if (named) return named[1].trim();
-    return (bracketedDefault(text) ?? '').trim();
+  /* ---- a question as setup says it: no terminal text in the window.
+     The terminal's words are for typing: how to answer there ("[yes/no]", "Enter alone
+     skips"), its headings, its echo of the window's answers, its numbered lists and Linux's
+     device details. Setup says what a question is (setup_progress.asked_as: its kind, its
+     words for the window, its choices, what an empty answer takes) and the kind of each
+     line before it (setup_progress.lines_as), so the window draws its own buttons and
+     lists and leaves the terminal's own lines out. What setup says nothing about is read
+     from its words, as the window of 2.0.0-rc.13 read them (unsaidForm, unsaidLineKind). */
+
+  // The kinds of line that are about the terminal alone. A numbered choice is one too,
+  // where the window shows it as a button.
+  const TERMINAL_KINDS = new Set(['echo', 'heading', 'rule', 'title', 'details', 'terminal']);
+
+  // The question's form: {kind, text, choices: [{answer, label}], default}.
+  function formOf(q) {
+    return q.window ?? unsaidForm(q);
   }
 
-  /* The value in brackets at the very end of a question ("User name [admin]: "): what
-     /\[([^\]/]+)\]:?\s*$/ found, step by step, so a long line never takes long. The
-     brackets hold at least one character and no "]" or "/". */
-  function bracketedDefault(text) {
-    let end = text.trimEnd();
-    if (end.endsWith(':')) end = end.slice(0, -1);
-    if (!end.endsWith(']')) return null;
-    const close = end.length - 1;
-    const after = Math.max(end.lastIndexOf(']', close - 1), end.lastIndexOf('/', close - 1));
-    const open = end.indexOf('[', after + 1);
-    return open !== -1 && open < close - 1 ? end.slice(open + 1, close) : null;
+  // The lines the terminal printed before the question, each {text, kind}.
+  function linesOf(q) {
+    const lines = Array.isArray(q.lines) ? q.lines : (q.context || []).map(text => ({ text, kind: null }));
+    return lines.map(line => ({ text: String(line.text ?? ''), kind: line.kind || unsaidLineKind(line.text) }));
   }
 
-  /* The numbered lines the terminal printed just before a question that asks for a
-     number ("  1) sdb 256 GB", " 2. Radarr", "[1] ...", "1 = ..."): each can be clicked
-     instead of typed. */
-  function numberedChoices(q) {
-    if (q.secret || !/number|which one|choose|type 1 or 2|\[1\]/i.test(q.text)) return [];
-    const found = [];
-    for (const line of q.context) {
-      const numbered = /^\s*\[?(\d{1,3})\s?[\]).:=]\s+(\S.*)$/.exec(line);
-      if (numbered) found.push({ number: numbered[1], label: numbered[2] });
-    }
-    return found.length >= 2 ? found : [];
+  // The words of the lines a person reads here. `buttons`: the numbered choices are the
+  // window's buttons, so not said again as lines.
+  function plainLines(lines, buttons = false) {
+    return lines
+      .filter(line => !TERMINAL_KINDS.has(line.kind) && !(buttons && line.kind === 'choice'))
+      .map(line => line.text.trim())
+      .filter(Boolean);
   }
 
-  function showChoices(q) {
+  /* The choices of a question that are pressed instead of typed (the drives, a menu's
+     lines): each puts its answer in the field, ready to send. */
+  function showChoices(choices) {
     const target = $('ask-options');
-    const choices = numberedChoices(q);
     target.hidden = !choices.length;
     target.replaceChildren();
     for (const choice of choices) {
       const button = el(
         'button',
         { type: 'button', class: 'option' },
-        el('b', { text: choice.number }),
+        el('b', { text: choice.answer }),
         el('span', { text: choice.label })
       );
       button.addEventListener('click', () => {
-        $('ask-input').value = choice.number;
+        $('ask-input').value = choice.answer;
         for (const other of target.children) other.className = other === button ? 'option picked' : 'option';
         $('ask-send').focus();
       });
@@ -1581,68 +1783,22 @@
     $('ask-page-send').textContent = kind.send(page);
     $('ask-page-send').hidden = kind.sends ? !kind.sends(page) : false;
     $('ask-page-skip').hidden = !(typeof kind.skip === 'function' ? kind.skip(page) : kind.skip);
-    $('ask-page-skip').textContent = page.skip_label || 'Skip for now';
+    $('ask-page-skip').textContent = skipLabel(page);
     $('ask-page-again').hidden = page.again !== true;
   }
 
-  const ECHO = /\(from the setup window\)\s*$/;
-
-  /* ---- no terminal text in the window (1.1.0, from the person: "no spillage of CLI text").
-     The terminal's words are for typing: how to answer there ("[yes/no]", "Enter alone
-     skips", "Type 1 or 2, then press Enter"), its headings ("=== ... ==="), its echo of the
-     window's answers, its numbered lists and Linux's device details. The window has its own
-     buttons and lists for all of these, so they are taken out of everything it shows from
-     the terminal: a question's words, the lines above it, and the reply to an answer. */
-  // The parts of a question that only say how to answer in the terminal.
-  const ANSWER_KEYS = /\[(?:yes\/no[^\]]*|[yY]\/[nN]|\d+\/\d+)\]/g; // [yes/no], [yes/no, Enter = no], [1/2]
-  const BRACKET = /\([^()]*\)/g; // taken out only when it names a key: "(Enter for 04:15)", not "(the apps drive)"
-  const KEYS = /\b(?:Enter|press|type)\b/i;
-  const HOW_TO_TYPE = [
-    /,? or (?:press )?Enter(?: alone)? to [^:.;]*/gi, // ", or Enter to go on"
-    /Type (?:yes|no|1 or 2|its number|a number|their numbers|the folder|the number)\b[^.:]*[.:]?/gi // "Type yes to go on"
-  ];
-  // A whole line that is about the terminal alone.
-  const TERMINAL_LINE = [
-    ECHO,
-    /^(?:={3}|-{3}|─{3})/, // a heading or a ruled line
-    /\b(?:press Enter|Enter alone|Enter for|Ctrl\+[A-Z])\b/i,
-    /^Details: /, // Linux's own names for a drive (the window's lists have Details)
-    /^Tip: .*\btype r\b/i,
-    /^\[?\d{1,3} ?[\]).:=] / // a numbered line of a list: the window shows its own buttons
-  ];
-
-  // `whole`: false keeps a sentence such as "Type a number to show that login" when it is the
-  // whole question, less its keys.
-  function plainPrompt(text, whole = true) {
-    let plain = String(text || '')
-      .replace(ANSWER_KEYS, '')
-      .replace(BRACKET, words => (KEYS.test(words) ? '' : words));
-    if (whole) for (const pattern of HOW_TO_TYPE) plain = plain.replace(pattern, '');
-    // "Press Enter when the drive is ready…": the window's button is Send.
-    plain = plain.replace(/\bpress Enter\b/gi, words => (words.startsWith('P') ? 'Press Send' : 'press Send'));
-    plain = plain.replace(/\s+/g, ' ').trim();
-    while (/[:,;]$/.test(plain)) plain = plain.slice(0, -1).trimEnd();
-    if (!plain && whole) return plainPrompt(text, false);
-    return plain || 'Your answer';
-  }
-
-  // `buttons`: the numbered lines are the window's buttons, so not said again as lines.
-  function plainLines(lines, buttons = false) {
-    const rules = buttons ? TERMINAL_LINE : TERMINAL_LINE.slice(0, -1);
-    return lines.map(line => line.trim()).filter(line => line && !rules.some(pattern => pattern.test(line)));
-  }
   const SAID_LINES = 3; // more than this since the last answer is a listing, not a reply to it
 
   /* A question in its own words (an 'ask' page) hides the terminal's text above it. What the
      terminal said back to the last answer is shown, though: why it was not taken ("D:/Movies
      is not a folder on this PC"), or why the next question comes ("... may read /srv/films
-     but not write there"). Before 1.1.0's review the window only emptied the box. Only the
-     lines after the window's last answer, and only a few: a list is not a reply. */
-  function showSaid(page, context) {
+     but not write there"). Only the lines after the window's last answer, and only a few:
+     a list is not a reply. */
+  function showSaid(page, lines) {
     let said = [];
     if (page?.form === 'ask' && !page.above) {
-      const echoed = context.map(line => ECHO.test(line)).lastIndexOf(true);
-      said = plainLines(context.slice(echoed + 1));
+      const echoed = lines.map(line => line.kind === 'echo').lastIndexOf(true);
+      said = plainLines(lines.slice(echoed + 1));
       if (said.length > SAID_LINES) said = [];
     }
     $('ask-said').textContent = said.join(' ');
@@ -1663,21 +1819,24 @@
     askedSeq = q.seq;
     askedQuestion = q;
     const page = pageOf(q);
-    showContext(q, page);
-    const label = page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION';
-    $('ask-label').textContent = current ? label + ' · ' + current.title : label;
-    $('ask-prompt').textContent = promptOf(q, page);
-    const yesno = q.kind === 'yesno' && !page; // a page has its own buttons
+    const asked = formOf(q);
+    showContext(page, asked, linesOf(q));
+    const label = page?.form === 'storage' ? 'Your drives' : 'Question';
+    $('ask-label').textContent = current ? filled('{label} · {step}', { label, step: current.title }) : label;
+    $('ask-prompt').textContent = promptOf(q, page, asked);
+    const yesno = asked.kind === 'yesno' && !page; // a page has its own buttons
     $('ask-answer').hidden = yesno || !!page;
     $('ask-yesno').hidden = !yesno;
-    $('ask-skip').hidden = !canSkip(q);
+    $('ask-skip').hidden = !canSkip(q, asked);
+    $('ask-skip').textContent = skipLabel(q.page);
     showPage(q, page);
     buildHandoff(q.page);
-    showChoices(page || yesno ? { ...q, context: [] } : q);
+    showChoices(page || yesno ? [] : asked.choices);
     const input = $('ask-input');
     input.type = q.secret ? 'password' : 'text';
     input.value = '';
-    input.placeholder = q.secret || !defaultOf(q.text) ? '' : 'Left empty, it keeps: ' + defaultOf(q.text);
+    input.placeholder =
+      q.secret || !asked.default ? '' : filled('Leave it empty to use {value}', { value: asked.default });
     input.disabled = false;
     askControls(true);
     $('ask-note').textContent = page ? PAGES[page.form].note(page) : askNote(q, yesno);
@@ -1686,15 +1845,15 @@
     else if (!yesno) input.focus();
   }
 
-  // What the terminal said before the question, in plain words, where it is about the question.
-  function showContext(q, page) {
+  // What the terminal said before the question, where it is about the question.
+  function showContext(page, asked, lines) {
     const context = $('ask-context');
     // The terminal's echo of answers the window gave ("... 03:00  (from the setup window)") is
-    // the terminal's record, not news: a page answered all at once left a block of them above
-    // the next question (1.1.0 review: the accounts page under the backup times' echo).
-    const buttons = !page && q.kind !== 'yesno' && numberedChoices(q).length > 0;
-    const lines = plainLines(q.context, buttons);
-    context.textContent = lines.join('\n');
+    // the terminal's record, not news, so it is left out: a page answered all at once would
+    // otherwise leave a block of them above the next question.
+    const buttons = !page && asked.kind !== 'yesno' && asked.choices.length > 0;
+    const shown = plainLines(lines, buttons);
+    context.textContent = shown.join('\n');
     // A list to pick from shows every row itself (the terminal's last lines are its tail),
     // and the retry cards say what the terminal said.
     // A question in its own words shows what came before it only when it is about that.
@@ -1702,17 +1861,106 @@
     const alone =
       ['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form) ||
       (page?.form === 'ask' && !page.above);
-    context.hidden = !lines.length || alone;
-    showSaid(page, q.context);
+    context.hidden = !shown.length || alone;
+    showSaid(page, lines);
     context.scrollTop = context.scrollHeight; // the last lines matter most
   }
 
-  // How the terminal is answered ("[yes/no]:", "(Enter alone skips)") is not the question.
-  // The storage page is a page of choices, so its label says so (1.1.0 review).
-  function promptOf(q, page) {
+  // The question in the window's words. The storage page is a page of choices, so its label says so.
+  function promptOf(q, page, asked) {
     if (page) return PAGES[page.form].prompt(page);
-    if (q.secret) return plainPrompt(q.text) + ' (hidden while you fill it in, here or in the terminal)';
-    return plainPrompt(q.text);
+    const text = asked.text || 'Your answer';
+    return q.secret ? filled('{question} (hidden here and in the terminal)', { question: text }) : text;
+  }
+
+  /* ---- a question setup says nothing about: read from the terminal's words, exactly as
+     the window of 2.0.0-rc.13 read them. Asked by setup of that release or earlier (an
+     upgrade, or its way back), or by a program that does not say its questions' form.
+     Frozen: these follow the terminal's English of that release, never a later wording. */
+  const OLD_ECHO = /\(from the setup window\)\s*$/;
+  // The parts of a question that only say how to answer in the terminal.
+  const OLD_ANSWER_KEYS = /\[(?:yes\/no[^\]]*|[yY]\/[nN]|\d+\/\d+)\]/g; // [yes/no], [yes/no, Enter = no], [1/2]
+  const OLD_BRACKET = /\([^()]*\)/g; // taken out only when it names a key: "(Enter for 04:15)", not "(the apps drive)"
+  const OLD_KEYS = /\b(?:Enter|press|type)\b/i;
+  const OLD_HOW_TO_TYPE = [
+    /,? or (?:press )?Enter(?: alone)? to [^:.;]*/gi, // ", or Enter to go on"
+    /Type (?:yes|no|1 or 2|its number|a number|their numbers|the folder|the number)\b[^.:]*[.:]?/gi // "Type yes to go on"
+  ];
+  // A whole line that is about the terminal alone, and its kind.
+  const OLD_LINE_KINDS = [
+    { pattern: OLD_ECHO, kind: 'echo' },
+    { pattern: /^(?:={3}|-{3}|─{3})/, kind: 'heading' }, // a heading or a ruled line
+    { pattern: /\b(?:press Enter|Enter alone|Enter for|Ctrl\+[A-Z])\b/i, kind: 'terminal' },
+    { pattern: /^Details: /, kind: 'details' }, // Linux's own names for a drive (the window's lists have Details)
+    { pattern: /^Tip: .*\btype r\b/i, kind: 'terminal' },
+    { pattern: /^\[?\d{1,3} ?[\]).:=] /, kind: 'choice' } // a numbered line of a list: the window shows its own buttons
+  ];
+
+  function unsaidQuestionKind(q) {
+    if (q.secret) return 'secret';
+    return q.kind === 'yesno' ? 'yesno' : 'text';
+  }
+
+  function unsaidForm(q) {
+    return {
+      kind: unsaidQuestionKind(q),
+      text: oldPlainPrompt(q.text),
+      choices: oldNumberedChoices(q),
+      default: oldDefaultOf(q.text)
+    };
+  }
+
+  function unsaidLineKind(text) {
+    const line = String(text ?? '').trim();
+    return OLD_LINE_KINDS.find(({ pattern }) => pattern.test(line))?.kind ?? 'said';
+  }
+
+  // `whole`: false keeps a sentence such as "Type a number to show that login" when it is the
+  // whole question, less its keys.
+  function oldPlainPrompt(text, whole = true) {
+    let plain = String(text || '')
+      .replace(OLD_ANSWER_KEYS, '')
+      .replace(OLD_BRACKET, words => (OLD_KEYS.test(words) ? '' : words));
+    if (whole) for (const pattern of OLD_HOW_TO_TYPE) plain = plain.replace(pattern, '');
+    // "Press Enter when the drive is ready…": the window's button is Send.
+    plain = plain.replace(/\bpress Enter\b/gi, words => (words.startsWith('P') ? 'Press Send' : 'press Send'));
+    plain = plain.replace(/\s+/g, ' ').trim();
+    while (/[:,;]$/.test(plain)) plain = plain.slice(0, -1).trimEnd();
+    if (!plain && whole) return oldPlainPrompt(text, false);
+    return plain || 'Your answer';
+  }
+
+  /* What Enter alone keeps, when the question names it: "[admin]", "(Enter for 04:15)". */
+  function oldDefaultOf(text) {
+    const named = /\bEnter (?:for|alone:) ([^)]+)\)/.exec(text);
+    if (named) return named[1].trim();
+    return (oldBracketedDefault(text) ?? '').trim();
+  }
+
+  /* The value in brackets at the very end of a question ("User name [admin]: "): what
+     /\[([^\]/]+)\]:?\s*$/ found, step by step, so a long line never takes long. The
+     brackets hold at least one character and no "]" or "/". */
+  function oldBracketedDefault(text) {
+    let end = String(text || '').trimEnd();
+    if (end.endsWith(':')) end = end.slice(0, -1);
+    if (!end.endsWith(']')) return null;
+    const close = end.length - 1;
+    const after = Math.max(end.lastIndexOf(']', close - 1), end.lastIndexOf('/', close - 1));
+    const open = end.indexOf('[', after + 1);
+    return open !== -1 && open < close - 1 ? end.slice(open + 1, close) : null;
+  }
+
+  /* The numbered lines the terminal printed just before a question that asks for a
+     number ("  1) sdb 256 GB", " 2. Radarr", "[1] ...", "1 = ..."): each can be clicked
+     instead of typed. */
+  function oldNumberedChoices(q) {
+    if (q.secret || !/number|which one|choose|type 1 or 2|\[1\]/i.test(q.text)) return [];
+    const found = [];
+    for (const line of q.context || []) {
+      const numbered = /^\s*\[?(\d{1,3})\s?[\]).:=]\s+(\S.*)$/.exec(line);
+      if (numbered) found.push({ answer: numbered[1], label: numbered[2] });
+    }
+    return found.length >= 2 ? found : [];
   }
 
   /* ---- while it runs */
@@ -1768,21 +2016,33 @@
   }
 
   function stepTitle(s) {
-    return s.title + (s.optional ? ' (optional)' : '');
+    return s.optional ? filled('{step} (optional)', { step: s.title }) : s.title;
+  }
+
+  /* A step's status in words, from its state: a step that waits for others names them
+     (setup_gui sends their titles as `waiting_for`). */
+  function stepWord(s) {
+    if (s.status === 'blocked' && s.waiting_for?.length) return filled(WAITING_FOR, { steps: listed(s.waiting_for) });
+    return WORDS[s.status] ?? '';
   }
 
   /* One step's row: its mark, its title and status, and under it its reason, or the
      whole card when it did not finish. */
   function stepRow(s, current) {
-    const word = s.status in WORDS ? WORDS[s.status] : s.status;
     const said = s.card
       ? cardParts(s.card, s.id)
-      : [s.reason && s.status !== 'success' ? el('small', { text: s.reason }) : null];
+      : [s.reason && !['success', 'blocked'].includes(s.status) ? el('small', { text: s.reason }) : null];
     const item = el(
       'li',
       { class: s.status + (s.optional ? ' optional' : '') },
       el('span', { class: 'mark', 'aria-hidden': 'true', text: MARKS[s.status] || '·' }),
-      el('div', {}, stepTitle(s) + (word ? ': ' + word : ''), ...said)
+      el(
+        'div',
+        {},
+        el('span', { class: 'step-title', text: stepTitle(s) }),
+        el('span', { class: 'step-status', text: stepWord(s) }),
+        ...said
+      )
     );
     if (s.status === 'running') item.setAttribute('aria-current', 'step');
     // Keep the step under way in view as the list moves on (not on every poll).
@@ -1793,14 +2053,22 @@
     return item;
   }
 
-  const opened = {}; // the groups opened or closed here by the person, by title: kept over each poll
+  const opened = {}; // the groups opened or closed here by the person, by id: kept over each poll
+
+  /* A group's state, for its mark and colour: the key setup sends (setup_stages.grouped),
+     or the words alone from a setup of 2.0.0-rc.13 or earlier. */
+  function groupState(group) {
+    if (Object.hasOwn(MARKS, group.state ?? '')) return group.state;
+    return OLD_GROUP_WORDS[group.status] || 'pending';
+  }
 
   /* A heading with its status, folded open on its steps. It is open at first while one of
      them runs or needs the person (setup says which); once the person opens or closes
      it, it stays as they left it. */
   function groupItem(group, rows) {
-    const open = group.title in opened ? opened[group.title] : group.open;
-    const kind = GROUP_CLASS[group.status] || 'pending';
+    const key = group.id ?? group.title; // an earlier setup's group has no id: its title is the key
+    const open = key in opened ? opened[key] : group.open;
+    const kind = groupState(group);
     const node = el(
       'details',
       // Its own name for the status: "running" alone is the class of the window's two-column
@@ -1811,13 +2079,13 @@
         {},
         el('span', { class: 'mark', 'aria-hidden': 'true', text: MARKS[kind] || '·' }),
         el('span', { class: 'group-title', text: group.title }),
-        el('span', { class: 'group-status', text: group.status })
+        el('span', { class: 'group-status', text: WORDS[kind] })
       ),
       el('ol', { class: 'group-steps' }, ...rows)
     );
     node.open = open;
     node.addEventListener('toggle', () => {
-      if (node.open !== open) opened[group.title] = node.open;
+      if (node.open !== open) opened[key] = node.open;
     });
     return el('li', { class: 'group-row' }, node);
   }
@@ -1839,7 +2107,10 @@
   }
 
   function showCurrent(state, current) {
-    $('now-label').textContent = 'Step ' + (state.steps.indexOf(current) + 1) + ' of ' + state.steps.length;
+    $('now-label').textContent = filled('Step {number} of {total}', {
+      number: state.steps.indexOf(current) + 1,
+      total: state.steps.length
+    });
     $('now-title').textContent = current.title;
     $('now-text').textContent = current.explanation;
     const box = $('now-packages');
@@ -1859,7 +2130,7 @@
   function showDetails(notes, log) {
     $('now-details').hidden = !notes.length && !log;
     $('now-notes').replaceChildren(...notes.map(n => el('li', { text: n })));
-    $('now-log').textContent = log ? 'The full log is in ' + log : '';
+    $('now-log').textContent = log ? filled('The full log is in {path}', { path: technical(log) }) : '';
   }
 
   // "Show details" stays open once the person opens it, also after a reload of the window.
@@ -1879,7 +2150,7 @@
 
   /* A menu of its own: its name, and what the terminal said last (the same words). */
   function showSession(session) {
-    $('now-label').textContent = 'IN THE TERMINAL TOO';
+    $('now-label').textContent = 'Also in the terminal';
     $('now-title').textContent = session.title;
     $('now-text').textContent = session.lines.join('\n');
     $('now-packages').replaceChildren();
@@ -1888,9 +2159,11 @@
 
   function showBetween(state) {
     const waiting = state.steps.filter(s => s.status === 'needs_setup');
-    $('now-label').textContent = 'BETWEEN STEPS';
+    $('now-label').textContent = 'Between steps';
     $('now-title').textContent = 'Getting the next step ready…';
-    $('now-text').textContent = waiting.length ? 'Still needs you: ' + waiting.map(s => s.title).join(', ') : '';
+    $('now-text').textContent = waiting.length
+      ? filled('Left for you to finish: {steps}', { steps: listed(waiting.map(s => s.title)) })
+      : '';
     $('now-packages').replaceChildren();
     showDetails([], state.log);
   }
@@ -1898,19 +2171,24 @@
   function progress(state) {
     const pct = state.total ? Math.round((100 * state.done) / state.total) : 0;
     $('fill').style.width = pct + '%';
-    $('count').textContent = state.done + ' of ' + state.total + ' steps done';
+    $('count').textContent = counted(state.total, STEPS_DONE, { done: state.done });
   }
 
-  function badge(text, kind) {
+  /* The badge at the top: its words, its look, and the fixed name of the state it shows
+     (data-state), which tests read instead of the words. */
+  function badge(text, kind, shows) {
     const node = $('phase-badge');
+    node.hidden = !text;
     node.textContent = text;
     node.className = 'badge' + (kind ? ' ' + kind : '');
+    node.dataset.state = shows;
   }
 
   /* The switches follow setup's server (one switched in the terminal shows here too),
      except one pressed here that is still on its way. */
   function renderChoose(state) {
-    badge('Ready when you are', '');
+    badge('Not started', '', 'choose');
+    $('linux').textContent = state.linux;
     if (!built) buildChoices(state.extras);
     for (const extra of state.extras) if (!(extra.id in chosen)) switches[extra.id] = extra.on;
     showCards();
@@ -1925,7 +2203,8 @@
   function renderRunning(state) {
     progress(state);
     const waiting = state.question;
-    badge(waiting ? 'Waiting for you' : 'Working…', waiting ? 'waiting' : '');
+    // The badge says how setup stands; the notice under it, only what to do (index.html).
+    badge(waiting ? 'Action required' : 'Working…', waiting ? 'waiting' : '', waiting ? 'waiting' : 'working');
     // A menu of its own (the recovery menu, the uninstaller) has a name, no steps.
     const current = state.session ? { title: state.session.title } : state.steps.find(s => s.id === state.current);
     // Asked before anything is installed (the storage page): the page's own title is its heading.
@@ -1940,23 +2219,35 @@
     stepList($('steps'), state.steps, state.current, state.groups);
   }
 
-  /* How one thing stands: its label, a mark for its state, and the words for it. */
+  /* How one thing stands: its label, a mark for its state, and the words for it (none for
+     a label that says it all: "Account available"). */
   function stateChip(found) {
     const marks = { done: '✓', failed: '✕', waiting: '…', not_tested: '?' };
     return el(
       'span',
       { class: 'finish-state ' + (marks[found.state] ? found.state : 'not_tested') },
       el('b', { text: (marks[found.state] || '?') + ' ' + found.label }),
-      ': ' + found.words
+      found.words ? ': ' + found.words : null
     );
   }
 
-  /* A test a person can try, with its three answers; "Test later" keeps nothing waiting. */
+  // What the page says once an answer to a test is kept: what was recorded. "Test later"
+  // records nothing new: an earlier answer still counts (finish_states.answered).
+  const TEST_RECORDED = {
+    seen: 'Recorded: it worked.',
+    not_working: 'Recorded: it didn’t work.',
+    later: 'Not tested yet.',
+    later_answered: 'Not tested again. Your earlier answer still counts.'
+  };
+
+  /* A test a person can try: its question and three answers, each saying what it records
+     (wizard.TEST_ASKED); "Test later" keeps nothing waiting and never replaces an earlier
+     answer (finish_states.answered). */
   function testRow(test) {
     const said = el('small', { class: 'muted', text: test.words });
     const answers = [
-      ['seen', 'It worked'],
-      ['not_working', 'It did not work'],
+      ['seen', test.yes],
+      ['not_working', test.no],
       ['later', 'Test later']
     ].map(([word, label]) => {
       const button = el('button', { type: 'button', class: 'secondary', text: label });
@@ -1967,16 +2258,18 @@
         } catch {
           /* said below */
         }
-        said.textContent = answer?.ok
-          ? { seen: 'You said it worked.', not_working: 'You said it did not work.', later: 'Left for later.' }[word]
-          : answer?.reason || 'That did not reach setup; the dashboard has the same tests.';
+        const answeredBefore = word === 'later' && ['done', 'failed'].includes(test.state);
+        const recorded = TEST_RECORDED[answeredBefore ? 'later_answered' : word];
+        const notReceived =
+          answer?.reason || 'Setup didn’t receive your answer. You can answer the same tests on the dashboard.';
+        said.textContent = answer?.ok ? recorded : notReceived;
       });
       return button;
     });
     return el(
       'div',
       { class: 'finish-test' },
-      el('span', { text: 'Try it: ' + test.title }),
+      el('span', { text: test.question }),
       el('div', { class: 'row-inputs' }, ...answers),
       said
     );
@@ -2003,6 +2296,9 @@
     return el('div', { class: 'finish-signin' }, ...parts);
   }
 
+  // The label of the address an app with neither address set up opens at (appCard).
+  const ON_THIS_SERVER = 'On this server: ';
+
   /* An app's card: its states, its addresses, how signing in stands, its buttons and its test. */
   function appCard(app) {
     const parts = [
@@ -2012,13 +2308,17 @@
     const addresses = app.addresses || [];
     parts.push(...addresses.map(addressRow));
     const buttons = [];
-    // An app with neither address set up opens on this PC only.
+    // An app with neither address set up opens on this server only. Seen on another computer,
+    // the page says how to reach it from there instead (finish_page.opened_here).
     if (app.url && !addresses.some(address => address.url)) {
-      parts.push(el('code', { text: app.url }));
+      parts.push(
+        el('div', { class: 'finish-address' }, el('b', { text: ON_THIS_SERVER }), el('code', { text: app.url }))
+      );
       buttons.push(
         el('a', { class: 'secondary button', href: app.url, target: '_blank', rel: 'noopener', text: 'Open' })
       );
     }
+    if (app.reach) parts.push(el('small', { text: app.reach }));
     const signin = signinPart(app.signin);
     if (signin) parts.push(signin);
     let shown = null;
@@ -2036,12 +2336,17 @@
   /* "Try this step again" on the finishing page: setup is waiting on its last question
      (press Enter in the terminal), and this button answers it with the step to run. */
   function retryButton(step) {
-    const button = el('button', { type: 'button', class: 'primary', text: 'Try this step again' });
+    const button = el('button', {
+      type: 'button',
+      class: 'primary',
+      'data-action': 'retry',
+      text: 'Try this step again'
+    });
     const note = el('small', { class: 'muted' });
     button.addEventListener('click', async () => {
       const seq = finishQuestion?.seq;
       if (seq == null) {
-        note.textContent = 'Setup is not waiting for this window any more. Run setup again to try this step.';
+        note.textContent = 'Setup isn’t waiting for this window any more. Run setup again to try this step.';
         return;
       }
       button.disabled = true;
@@ -2053,7 +2358,7 @@
       }
       if (!sent?.ok) {
         button.disabled = false;
-        note.textContent = 'That did not reach setup. Try again, or run setup again later.';
+        note.textContent = 'Setup didn’t receive that. Try again, or run setup again later.';
       }
     });
     return [button, note];
@@ -2088,14 +2393,18 @@
       ? el(
           'div',
           { class: 'retry' },
-          el('div', { class: 'row-title', text: 'Your apps at home (the app menu)' }),
+          el('div', { class: 'row-title', text: 'App menu at home' }),
           addressRow({ label: 'At home', ...page.portal })
         )
       : null;
     const note = page.reach_note && cards.length ? el('small', { class: 'muted', text: page.reach_note }) : null;
-    // What needs fixing or waits for you comes first, above the apps' cards (1.1.0 review:
-    // "Setup needs attention" was followed by every app before the thing to fix).
-    const first = [itemList('Needs fixing', page.attention), itemList('Still waiting for you', page.waiting)];
+    // What needs fixing or waits for you comes first, above the apps' cards, so it is not
+    // buried under every app.
+    const first = [
+      itemList('Failed', page.attention, page.attention_note),
+      itemList('Action required', page.waiting, page.waiting_note),
+      itemList('Still in progress', page.running, 'These finish without you.')
+    ];
     const more = [
       portal,
       el(
@@ -2104,12 +2413,12 @@
         el('div', { class: 'row-title', text: 'Backups' }),
         el('div', { class: 'finish-states' }, ...page.backups.map(stateChip))
       ),
-      itemList('Optional', page.optional, 'Nothing else waits for these.'),
+      itemList('Optional, to finish later', page.optional, 'Nothing else waits for these.'),
       page.tests.length
         ? el(
             'div',
             { class: 'retry' },
-            el('div', { class: 'row-title', text: 'More to try' }),
+            el('div', { class: 'row-title', text: 'More tests' }),
             ...page.tests.map(testRow)
           )
         : null
@@ -2134,9 +2443,20 @@
         el(
           'div',
           { class: 'retry' },
-          el('div', { class: 'row-title', text: 'The dashboard' }),
-          el('a', { href: page.dashboard.url, target: '_blank', rel: 'noopener', text: page.dashboard.url }),
-          el('small', { text: 'It opens on this PC. ' + page.dashboard.pin })
+          el('div', { class: 'row-title', text: 'Dashboard' }),
+          ...(page.dashboard.url
+            ? [
+                el('code', { text: page.dashboard.url }),
+                el('a', {
+                  class: 'secondary button',
+                  href: page.dashboard.url,
+                  target: '_blank',
+                  rel: 'noopener',
+                  text: 'Open dashboard'
+                })
+              ]
+            : []),
+          el('small', { text: page.dashboard.where + ' ' + page.dashboard.pin })
         )
       );
     }
@@ -2158,41 +2478,59 @@
     );
   }
 
+  /* The finishing screen's lines, each {text, kind}: the kinds setup says (finish_kinds).
+     From a setup of 2.0.0-rc.13 or earlier, which says none, its ruled lines and its title
+     are read from their words, as that release's window read them. */
+  function finishLines(state, title) {
+    const kinds = state.finish_kinds;
+    if (Array.isArray(kinds) && kinds.length === state.finish.length)
+      return state.finish.map((text, i) => ({ text, kind: kinds[i] || unsaidLineKind(text) }));
+    return state.finish.map(text => ({ text, kind: oldFinishKind(text, title) }));
+  }
+
+  function oldFinishKind(text, title) {
+    const line = text.trim();
+    if (/^=+$/.test(line)) return 'rule';
+    if (line.replace(/!$/, '') === title.replace(/!$/, '')) return 'title';
+    return unsaidLineKind(text);
+  }
+
   function renderFinished(state) {
     progress(state);
-    // The run's one outcome (wizard.judge): the terminal's headline, this heading, the
-    // badge and the label all say it. Without it, setup's own verdict as before.
+    // The run's one outcome (wizard.judge): the terminal's headline, this heading and the
+    // badge all say it. Without it, setup's own verdict is used.
     const outcome = state.outcome;
     const ready = outcome ? outcome.outcome === 'ready' : state.complete === true;
-    const title = state.title || (ready ? 'NekoServer is ready' : 'NekoServer is almost ready');
+    const title = state.title || (ready ? 'Setup complete' : "Setup isn't finished yet");
     // The finishing page's own heading (finish_page: what was checked) when setup made one,
     // on every render: the terminal's title is only for a setup without that page.
     $('finish-title').textContent = state.finish_page ? state.finish_page.heading : title;
+    // Only what the heading does not say already (none: no badge).
+    let word = outcome?.badge || '';
+    let shows = outcome?.outcome || (ready ? 'ready' : 'pending');
     // Stopped before the steps began (a site that could not be reached, say): not "finished".
-    let label = outcome?.label || (ready ? 'FINISHED' : 'NOT FINISHED YET');
-    let word = outcome?.badge || (ready ? 'Ready' : 'Needs you');
     if (state.stopped) {
-      label = 'STOPPED';
       word = 'Stopped';
+      shows = 'stopped';
     }
-    $('finish-label').textContent = label;
-    badge(word, ready && !state.stopped ? 'done' : 'waiting');
+    badge(word, ready && !state.stopped ? 'done' : 'waiting', shows);
     // The question setup waits on while the page is open ("Try this step again" answers it).
     finishQuestion = state.question;
     // The finishing page, when setup made one: cards and buttons, no command lines. Made
-    // again only when it is a new one (after a step tried again), so a login shown stays.
+    // again only for a new page or a new question (after a step was tried again, or its
+    // try was refused), so a login shown stays and "Try this step again" works again.
     const page = state.finish_page;
     $('finish-page').hidden = !page;
     $('finish-lines').hidden = !!page;
-    const built = page ? JSON.stringify(page) : null;
+    const built = page ? JSON.stringify([page, finishQuestion?.seq]) : null;
     if (page && finishBuilt !== built) {
       buildFinish(page);
       finishBuilt = built;
     }
     // The terminal's ruled lines and its own title are the card's title here.
-    $('finish-lines').textContent = state.finish
-      .filter(l => !/^=+$/.test(l.trim()) && l.trim().replace(/!$/, '') !== title.replace(/!$/, ''))
-      .filter(l => !l.trim() || plainLines([l]).length)
+    $('finish-lines').textContent = finishLines(state, title)
+      .filter(line => !line.text.trim() || !TERMINAL_KINDS.has(line.kind))
+      .map(line => line.text)
       .join('\n')
       .trim();
     $('steps-final').hidden = !state.steps.length;
@@ -2223,13 +2561,13 @@
     if (finishedShown && why !== 'moved') {
       // The finishing screen is what the person needs (addresses, what is left): it stays.
       $('finish-closed').hidden = false;
-      badge('Setup closed', 'off');
+      badge('Setup closed', 'off', 'closed');
       return;
     }
     $('stages').hidden = true;
     const shown = why === 'moved' ? 'moved' : 'gone';
     for (const id of ['choose', 'running', 'finished', 'gone', 'moved']) $(id).hidden = id !== shown;
-    badge(why === 'moved' ? 'Opened elsewhere' : 'Setup ended', 'off');
+    badge(why === 'moved' ? 'Opened elsewhere' : 'Setup ended', 'off', why === 'moved' ? 'moved' : 'ended');
   }
 
   async function poll() {

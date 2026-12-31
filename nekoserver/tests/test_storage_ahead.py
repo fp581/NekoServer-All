@@ -1,7 +1,8 @@
-"""The storage page before the approval (0.50.0, modules/storage.choose_ahead): the drives
+"""The storage page before the approval (modules/storage.choose_ahead): the drives
 are chosen on a copy of the settings before anything is installed, written only once the
 person approves, and the storage step of the same run then asks nothing again."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import copy
 import sys
 import tempfile
@@ -31,16 +32,15 @@ def settings(**more):
 
 class ChangesTests(unittest.TestCase):
     def test_the_windows_drives_page_has_no_terminal_text_above_it(self):
-        """1.1.0, from the person: the window's drives page stood under "A QUESTION" with
-        the terminal's whole drive list above its own lists ("there is no question there").
-        The page has its own heading, and says itself which drives cannot be used and how
-        to make them usable (the one thing only the terminal's text had said)."""
+        """The window's drives page has its own heading, not "A QUESTION" with the
+        terminal's whole drive list above its own lists. It says itself which drives cannot
+        be used and how to make them usable."""
         page = (ROOT / 'setup-gui/setup.js').read_text()
         self.assertIn(
             "['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form)",
             page,
         )
-        self.assertIn("page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION'", page)
+        self.assertIn("page?.form === 'storage' ? 'Your drives' : 'Question'", page)
         self.assertIn('rows.push(...unusableDrives(page), ', page)
         self.assertIn("text: 'Cannot be used yet:'", page)
 
@@ -89,8 +89,8 @@ class ChangesTests(unittest.TestCase):
         self.assertEqual(drive_table.PLACES_AHEAD, {'photos': 'ssd'})
 
     def test_a_drive_chosen_in_this_run_is_not_said_as_chosen_last_time(self):
-        # A first install's storage step said "Last time you chose drive 2 ... as the app
-        # SSD. It is used again." of the drive picked a minute before (the Ubuntu lab).
+        # A first install's storage step must not say "Last time you chose drive 2 ... as the
+        # app SSD. It is used again." of the drive picked a minute before.
         self.addCleanup(drive_table.ROLES_AHEAD.clear)
         table = [{'number': 2, 'uuid': 'u1'}]
         now = settings()
@@ -118,7 +118,7 @@ class AskedAheadTests(unittest.TestCase):
         self.addCleanup(existing.stop)
 
     def test_with_the_drives_known_the_films_question_is_still_before_the_approval(self):
-        # Gate run D (an update from 0.48.2): "Do you already have films...?" came after it.
+        # On an update too, "Do you already have films...?" is asked before the approval.
         with (
             mock.patch.object(storage.sys.stdin, 'isatty', return_value=True),
             mock.patch.object(storage, 'page_fields', return_value={}),
@@ -183,16 +183,16 @@ class AskedAheadTests(unittest.TestCase):
             chosen['lines'],
             [
                 'Apps drive: the drive chosen before',
-                'Media and backups drive: the drive chosen before',
-                "Immich's photos and videos: on the media and backups drive. " + storage.SAME_DRIVE_AS_BACKUP,
-                'Offline backup: none for now',
+                'Media drive: the drive chosen before',
+                "Immich's photos and videos: on the media drive. " + storage.SAME_DRIVE_AS_BACKUP,
+                'USB backup drive: none for now',
             ],
         )
 
     def test_the_page_is_made_again_from_the_drives_as_they_are_when_asked_to_look_again(self):
-        """1.1.0, a real install: a drive formatted while the storage page was open was not
-        seen until the whole of setup was run again. r in the terminal (Look again in the
-        window) drops what the page had asked and makes it again from a new look."""
+        """A drive formatted while the storage page is open is seen without running setup
+        again: r in the terminal (Look again in the window) drops what the page had asked and
+        makes it again from a new look."""
         import setup_progress
 
         config = settings()
@@ -219,8 +219,11 @@ class AskedAheadTests(unittest.TestCase):
             mock.patch.object(storage, 'choose_usb'),
             mock.patch.object(existing_page, 'ask', return_value=False),
             mock.patch.object(drive_table, 'forget_shown') as forgotten,
+            mock.patch.object(drive_table, 'say_look_again', wraps=drive_table.say_look_again) as tip,
         ):
             chosen = storage.choose_ahead(config, said.append)
+        # The tip is said as a terminal line (the window has its own button for it).
+        tip.assert_called_once_with(said.append)
         # Asked twice: the second time from the new look, and from the settings as they
         # were (nothing the first page had chosen is left in them).
         self.assertEqual(seen, [(looks[0], {}), (looks[1], {})])
@@ -230,8 +233,30 @@ class AskedAheadTests(unittest.TestCase):
         self.assertIn(drive_table.LOOK_AGAIN_SAID, said)
         self.assertIn('\nLooking at the drives again...', said)
 
+    def test_after_an_hour_without_an_answer_the_page_is_not_made_again_for_ever(self):
+        """The 'Drive space' question left at once gives LookAgain each time: setup stops."""
+        import setup_progress
+
+        with (
+            mock.patch.object(setup_progress, 'unanswered', True),
+            mock.patch.object(storage, 'inventory_now', return_value={'blockdevices': []}),
+            mock.patch.object(storage, 'storage_page', return_value=mock.MagicMock()),
+            mock.patch.object(storage, 'resolve_storage_identity'),
+            mock.patch.object(storage, 'wished_places', return_value={}),
+            mock.patch.object(storage, 'wished_installs', return_value={}),
+            mock.patch.object(storage, 'choose_usb'),
+            mock.patch.object(existing_page, 'ask', return_value=False),
+            mock.patch('modules.capacity.ask_ahead', side_effect=[False, False, True]) as asked,
+            mock.patch.object(storage, 'settled'),
+            mock.patch.object(storage, 'lost_ahead'),
+        ):
+            wished = settings()
+            with self.assertRaises(EOFError):
+                storage.drives_ahead(wished, {}, [].append)
+        self.assertEqual(asked.call_count, 1)
+
     def test_the_drives_chosen_before_back_are_kept_for_the_page_asked_again(self):
-        """1.1.0: Back on the review started the storage page over with setup's own choices."""
+        """Back on the review starts the storage page with the person's choices, not setup's own."""
         self.addCleanup(drive_table.BEFORE_BACK.clear)
         chosen = {
             'settings': {
@@ -274,9 +299,8 @@ class AskedAheadTests(unittest.TestCase):
         self.assertEqual(drive_table.BEFORE_BACK, {})
 
     def test_on_one_drive_the_review_names_that_drive_not_the_drive_of_the_backups(self):
-        """Deep check plan 199: with the apps and the backups on one drive, the page offered
-        the photos "the drive of this server, with the apps", and the review said "on the
-        drive of the backups"."""
+        """With the apps and the backups on one drive, the review says the photos are on that
+        one place, as the page offered it, not "on the drive of the backups"."""
         config = settings(
             storage={
                 key: {'uuid': 'one-1', 'fstype': 'ext4', 'folder': storage.SHARED_FOLDERS[key]}
@@ -293,18 +317,18 @@ class AskedAheadTests(unittest.TestCase):
                 )
 
     def test_no_drive_that_can_be_the_offline_backup_is_said(self):
-        """Sweep BH5: with no drive that could be the offline backup nothing was asked, and
-        the review had no offline-backup line at all."""
+        """With no drive that could be the offline backup, the review still has an
+        offline-backup line saying so."""
         config = settings(photos={'deploy_immich': True}, nextcloud={'enabled': False})
         lines = storage.ahead_lines(config, {'blockdevices': []}, {})
         self.assertIn(
-            'Offline backup: none yet, as no drive connected now can be one. Connect a drive you can unplug and '
-            'run  sudo bash install.sh  again to choose it',
+            'USB backup drive: not set up, because no drive connected now can be one. To add one, connect a drive you '
+            'can unplug and run  sudo bash install.sh  again',
             lines,
         )
-        # Nothing for the weekly copy to take: no line, as before.
+        # Without Immich and Nextcloud too: the password list and the app settings still go.
         config = settings(photos={'deploy_immich': False}, nextcloud={'enabled': False})
-        self.assertFalse([line for line in storage.ahead_lines(config, {'blockdevices': []}, {}) if 'Offline' in line])
+        self.assertIn(storage.OFFLINE_NONE_YET, storage.ahead_lines(config, {'blockdevices': []}, {}))
 
     def test_the_review_says_what_happens_to_folders_of_the_persons_own(self):
         own = {'path': '/mnt/tank/films', 'holds': 'movies', 'use': 'in_place', 'new_files': True}
@@ -317,7 +341,7 @@ class AskedAheadTests(unittest.TestCase):
             [
                 'Your films in /mnt/tank/films: used where they are, and new ones are saved there',
                 'New shows are saved in /mnt/big/shows',
-                'Your music in /mnt/tank/music: copied into the NekoServer library; your folder is kept as it is',
+                'Your music in /mnt/tank/music: copied into the NekoServer library. Your folder stays as it is',
             ],
         )
 
@@ -363,9 +387,7 @@ class StepTests(unittest.TestCase):
         """A drive from an earlier server: the choice made before it was open gives way."""
         drive_table.PLACES_AHEAD.update(photos='ssd')
         self.assertEqual(self.places(settings(), kept=['media'], before=True), {'photos': 'media'})
-        self.assertIn(
-            "Immich's photos and videos: kept where they already are, on the media and backups drive", self.said
-        )
+        self.assertIn("Immich's photos and videos: kept on the media drive, where the files already are", self.said)
 
     def test_the_step_opens_no_page_for_what_was_chosen_ahead(self):
         config = settings(
@@ -396,7 +418,7 @@ class WindowStageTests(unittest.TestCase):
         self.assertFalse(window.press('back'))  # the first page has no Back
         self.assertTrue(window.press('continue'))
         self.assertEqual((window.pressed(), window.pressed()), ('continue', None))
-        window.show('review', ['Offline backup: none for now'])
+        window.show('review', ['USB backup drive: none for now'])
         self.assertFalse(window.press('continue'))
         self.assertTrue(window.press('back'))
         window.show('apps')
@@ -420,8 +442,8 @@ if __name__ == '__main__':
 
 
 class AskedOnceTests(unittest.TestCase):
-    """Gate run D: "Change any of these answers?" was asked before the approval and again
-    by the onboarding step after it."""
+    """ "Change any of these answers?" is asked once, before the approval, not again by the
+    onboarding step after it."""
 
     def test_the_answer_before_the_approval_stands_for_the_steps_after_it(self):
         import guided_setup

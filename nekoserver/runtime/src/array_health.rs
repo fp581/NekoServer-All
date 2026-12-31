@@ -4,6 +4,7 @@
 //! the read/write/corruption counters of a Btrfs device). Read from `/sys/block/<md>/md`
 //! and `btrfs device stats`; shown on the dashboard's Server health → Drives and raised as alerts
 //! (collect.rs), so a dying mirror is seen before the second drive goes too.
+use crate::words::{counted, filled, listed, Forms, How, Technical};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
@@ -44,11 +45,14 @@ fn members(md: &Path) -> Vec<Value> {
         let Some(device) = name.strip_prefix("dev-") else {
             continue;
         };
-        rows.push(json!({
+        let mut row = json!({
             "device": device,
             "state": line(&entry.path().join("state")).unwrap_or_else(|| "unknown".into()),
             "errors": count(&entry.path().join("errors")),
-        }));
+        });
+        // Said for the page too, so it needs no reading of md's words of its own.
+        row["faulty"] = json!(faulty(&row));
+        rows.push(row);
     }
     rows.sort_by_key(|r| r["device"].as_str().unwrap_or("").to_string());
     rows
@@ -74,8 +78,15 @@ const FINE: [&str; 5] = [
 /// What an array reports when it does not run at all, so its data can't be reached:
 /// "broken" (a RAID0 or linear array that lost a drive; it has no "degraded" count and
 /// marks no drive faulty) and "inactive" (an array that did not start, most often a
-/// drive missing when the computer started). Both were a "warning" without any alert.
+/// drive missing when the computer started). Both are a lost drive with an alert, not a
+/// mere "warning", which raises no alert.
 const NOT_RUNNING: [&str; 2] = ["broken", "inactive"];
+
+/// The drives of a mirror do not hold the same.
+const DIFFER: Forms = Forms::new(
+    "A check found {count} block that differs between the drives' copies. Run a repair of the mirror (md repair), and check the drives' health",
+    "A check found {count} blocks that differ between the drives' copies. Run a repair of the mirror (md repair), and check the drives' health",
+);
 
 /// One mdadm array under /sys/block, as the dashboard shows it.
 fn md_array(block: &Path, name: &str) -> Value {
@@ -95,54 +106,50 @@ fn md_array(block: &Path, name: &str) -> Value {
         .iter()
         .filter(|m| m["errors"].as_u64().unwrap_or(0) > 0)
         .map(|m| {
-            format!(
-                "{} ({})",
-                m["device"].as_str().unwrap_or(""),
-                crate::common::plural(
-                    m["errors"].as_u64().unwrap_or(0),
-                    "corrected read error",
-                    "corrected read errors"
-                )
+            counted(
+                m["errors"].as_u64().unwrap_or(0),
+                &Forms::new(
+                    "{device} ({count} corrected read error)",
+                    "{device} ({count} corrected read errors)",
+                ),
+                &[("device", &Technical(m["device"].as_str().unwrap_or("")))],
             )
         })
         .collect();
     let rebuilding = ["recover", "resync", "repair"].contains(&action.as_str());
-    let named = if failed.is_empty() {
-        "a drive is missing".to_string()
-    } else {
-        format!("the array marked {} as failed", failed.join(", "))
-    };
-    let (status, reason) = if NOT_RUNNING.contains(&state.as_str()) {
+    let any_failed = !failed.is_empty();
+    let (status, sentence) = if NOT_RUNNING.contains(&state.as_str()) {
         (
             "degraded",
-            format!("The array does not run ({state}), so its data can't be reached: a drive of it is missing or failed. Reconnect the drive, then restart the computer"),
+            "The mirror is not running ({state}), so you can't reach the files on it. One of its drives is missing or failed. Connect that drive again, then restart your server",
         )
-    } else if missing > 0 || !failed.is_empty() {
-        if rebuilding {
-            ("rebuilding", format!("A drive is being brought back in ({named}); until it finishes, your data there has one copy fewer"))
-        } else {
-            ("degraded", format!("Your data there has no second copy: {named}. Replace or reconnect the drive and add it back; the array then rebuilds itself"))
+    } else if missing > 0 || any_failed {
+        match (rebuilding, any_failed) {
+            (true, true) => ("rebuilding", "A drive is being added back, after the mirror marked {failed} as failed. Until that finishes, your files there have one copy fewer"),
+            (true, false) => ("rebuilding", "A drive that was missing is being added back. Until that finishes, your files there have one copy fewer"),
+            (false, true) => ("degraded", "Your files there have no second copy or one copy fewer, because the mirror marked {failed} as failed. Connect the drive again or replace it, then add it back. The mirror then rebuilds itself"),
+            (false, false) => ("degraded", "Your files there have no second copy or one copy fewer, because a drive is missing. Connect the drive again or replace it, then add it back. The mirror then rebuilds itself"),
         }
     } else if rebuilding {
-        (
-            "rebuilding",
-            "The copies are being brought back in line".to_string(),
-        )
+        ("rebuilding", "The mirror is making its copies match again")
     } else if !FINE.contains(&state.as_str()) {
-        ("warning", format!("The array reports the state {state}"))
+        ("warning", "The mirror reports an unusual state: {state}")
     } else if mismatches > 0 {
-        ("warning", format!("{} between the drives' copies (found by a consistency check): have md repair them, and check the drives' health", crate::common::plural(mismatches, "block differs", "blocks differ")))
+        ("warning", "{differs}")
     } else if !worn.is_empty() {
-        (
-            "warning",
-            format!(
-                "A drive needed retries to be read, an early sign it may be failing: {}",
-                worn.join(", ")
-            ),
-        )
+        ("warning", "A drive needed several tries to be read, which is an early sign that it may be failing: {worn}")
     } else {
-        ("healthy", "Every drive is in place".to_string())
+        ("healthy", "Every drive is in place")
     };
+    let reason = filled(
+        sentence,
+        &[
+            ("state", &Technical(&state)),
+            ("failed", &Technical(listed(&failed, How::And))),
+            ("differs", &counted(mismatches, &DIFFER, &[])),
+            ("worn", &listed(&worn, How::And)),
+        ],
+    );
     let busy = rebuilding || action == "check";
     json!({
         "id": format!("md-{name}"),
@@ -220,38 +227,38 @@ pub(crate) fn btrfs_pool(uuid: &str, stats: Option<&str>, missing: &[String]) ->
         .iter()
         .filter(|m| counter(m, &["read_io_errs", "write_io_errs", "flush_io_errs"]) > 0)
         .map(|m| {
-            format!(
-                "{} ({} read, {} write)",
-                m["device"].as_str().unwrap_or(""),
-                m["read_io_errs"].as_u64().unwrap_or(0),
-                m["write_io_errs"].as_u64().unwrap_or(0)
+            filled(
+                "{device} ({reads} read, {writes} write)",
+                &[
+                    ("device", &Technical(m["device"].as_str().unwrap_or(""))),
+                    ("reads", &m["read_io_errs"].as_u64().unwrap_or(0)),
+                    ("writes", &m["write_io_errs"].as_u64().unwrap_or(0)),
+                ],
             )
         })
         .collect();
-    let (status, reason) = if !missing.is_empty() {
-        ("degraded", format!("Your data there has one copy fewer: {} missing. Reconnect or replace the drive, then have btrfs bring the copies back in line", missing.join(", ")))
+    let (status, sentence) = if !missing.is_empty() {
+        ("degraded", "Your files there have one copy fewer, because these drives are missing: {missing}. Connect them again or replace them, then have Btrfs make the copies match again")
     } else if !corrupted.is_empty() {
-        ("failing", format!("Btrfs found data that reads back wrong on {}: check the drive's health and its cable. Damaged backup copies can be repaired from the recovery menu", corrupted.join(", ")))
+        ("failing", "Btrfs read back damaged data from {corrupted}. Check the drive's health and its cable. You can repair damaged backup copies from the recovery menu")
     } else if !erring.is_empty() {
-        (
-            "warning",
-            format!(
-                "Btrfs counts failed reads or writes, an early sign a drive may be failing: {}",
-                erring.join(", ")
-            ),
-        )
+        ("warning", "Btrfs counted failed reads or writes, which is an early sign that a drive may be failing: {erring}")
     } else if stats.is_none() {
-        (
-            "unknown",
-            "The drives' error counters can't be read right now (btrfs device stats did not answer; is btrfs-progs installed?)"
-                .to_string(),
-        )
+        ("unknown", "Your server can't read the drives' error counters right now: btrfs device stats did not answer. Check that btrfs-progs is installed")
     } else {
-        ("healthy", "No errors counted".to_string())
+        ("healthy", "No errors were counted")
     };
-    let short = uuid.get(..8).unwrap_or(uuid);
+    let reason = filled(
+        sentence,
+        &[
+            ("missing", &Technical(listed(missing, How::And))),
+            ("corrupted", &Technical(listed(&corrupted, How::And))),
+            ("erring", &listed(&erring, How::And)),
+        ],
+    );
     json!({
-        "id": format!("btrfs-{short}"),
+        // The whole UUID: the Drives page's replacement job opens the pool by it.
+        "id": format!("btrfs-{uuid}"),
         "kind": "btrfs",
         "name": "Btrfs drives",
         "status": status,
@@ -270,7 +277,8 @@ pub(crate) mod tests {
     use std::path::PathBuf;
 
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-arrays-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-arrays-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -332,6 +340,17 @@ pub(crate) mod tests {
         );
         let a = &md_arrays(&root)[0];
         assert_eq!(a["status"], "degraded");
+        // Each drive says whether md marked it failed.
+        let faulty: Vec<_> = a["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["device"].clone(), m["faulty"].clone()))
+            .collect();
+        assert_eq!(
+            faulty,
+            [(json!("sda1"), json!(false)), (json!("sdb1"), json!(true))]
+        );
         let reason = a["reason"].as_str().unwrap();
         assert!(
             reason.contains("sdb1") && reason.contains("no second copy"),
@@ -356,7 +375,7 @@ pub(crate) mod tests {
 
     /// As Linux shows them (md.c): a RAID0 that lost a drive is "broken" with no
     /// "degraded" count and no drive marked faulty; a RAID1 that did not start at boot
-    /// (a drive missing) is "inactive". Both were a "warning", which raises no alert.
+    /// (a drive missing) is "inactive". Both must alert, not be a mere "warning".
     #[test]
     fn an_array_that_does_not_run_is_a_lost_drive_not_a_warning() {
         let root = scratch("stopped");
@@ -366,7 +385,10 @@ pub(crate) mod tests {
             let a = &md_arrays(&root)[0];
             assert_eq!(a["status"], "degraded", "{state}");
             assert!(
-                a["reason"].as_str().unwrap().contains("can't be reached"),
+                a["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("can't reach the files"),
                 "{state}"
             );
         }
@@ -379,7 +401,10 @@ pub(crate) mod tests {
         fake_md(&root, &[("mismatch_cnt", "128")]);
         let a = &md_arrays(&root)[0];
         assert_eq!(a["status"], "warning");
-        assert!(a["reason"].as_str().unwrap().contains("128 blocks differ"));
+        assert!(a["reason"]
+            .as_str()
+            .unwrap()
+            .contains("128 blocks that differ"));
         fake_md(&root, &[("dev-sda1/errors", "7")]);
         let a = &md_arrays(&root)[0];
         assert_eq!(a["status"], "warning");
@@ -411,7 +436,7 @@ pub(crate) mod tests {
         let pool = btrfs_pool("aabbccdd-1111", Some(stats), &[]);
         assert_eq!(
             (pool["id"].as_str(), pool["status"].as_str()),
-            (Some("btrfs-aabbccdd"), Some("warning"))
+            (Some("btrfs-aabbccdd-1111"), Some("warning"))
         );
         assert!(pool["reason"]
             .as_str()

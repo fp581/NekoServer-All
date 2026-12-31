@@ -3,6 +3,7 @@ another type) are "not ready yet" to every reader, never a Python error that sto
 or the phone page.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -44,7 +45,7 @@ class OddTailscaleAnswers(unittest.TestCase):
             '{"BackendState": "Running", "Self": {"DNSName": null}}',
         ):
             with self.subTest(text=text), answering(text):
-                with self.assertRaisesRegex(RuntimeError, 'Authenticate Tailscale'):
+                with self.assertRaisesRegex(RuntimeError, 'not signed in to Tailscale'):
                     gateway_tools.tailnode()
 
     def test_addresses_of_another_type_are_no_address(self):

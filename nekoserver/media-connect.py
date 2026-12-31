@@ -10,12 +10,15 @@ import getpass
 import json
 import os
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - only for the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
 from pathlib import Path
 from neko_common import (
+    SOURCES_ADVICE,
+    app_named,
     atomic_write,
     checked_run,
     compose_image_override,
@@ -24,6 +27,7 @@ from neko_common import (
     app_ports,
     app_wanted,
     files_root,
+    listed_media_apps,
     safe_path,
     local_opener,
     checked_settings,
@@ -38,6 +42,8 @@ import questions
 import account_store
 import setup_progress
 from neko_common import mounted_here
+import translatable
+from translatable import filled, technical
 
 # The most one request to an app may take, its answer read whole: Prowlarr's catalogue,
 # the biggest, comes in a few seconds; an app answering a byte at a time never ends.
@@ -67,7 +73,7 @@ def app_key(app, root):
     if not config.is_file() or config.is_symlink():
         raise RuntimeError(f'{app}: missing configuration at {config}; start its container first')
     try:
-        key = ET.parse(config).findtext('ApiKey')
+        key = ET.parse(config).findtext('ApiKey')  # nosec B314  # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse - the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
     except (ET.ParseError, OSError):
         raise RuntimeError(f'{app}: configuration XML unreadable') from None
     if not key:
@@ -194,7 +200,7 @@ def prepared(selected, profiles):
     return entry
 
 
-INDEXER_ADVICE = 'Use only providers and content you are authorized to access.'
+INDEXER_ADVICE = SOURCES_ADVICE
 # The indexers NekoServer may offer as "Recommended": names from Prowlarr's own catalogue,
 # kept as data, not code. Every name in it was approved by the person who ships
 # NekoServer; one that Prowlarr no longer has is left out without a word.
@@ -218,9 +224,10 @@ def indexer_note(schema):
         return own
     privacy = {'public': 'public', 'semiPrivate': 'needs a free account', 'private': 'private: needs an account'}
     words = [privacy.get(schema.get('privacy')), schema.get('language'), schema.get('protocol')]
-    said = ', '.join(str(word) for word in words if word)
+    said = translatable.listed([str(word) for word in words if word], 'plain')
     described = str(schema.get('description') or '').strip()
-    return (said + ('. ' if said and described else '') + described)[:200]
+    both = filled('{facts}. {about}', facts=said, about=described) if said and described else said or described
+    return both[:200]
 
 
 def recommended_names(path=RECOMMENDED_FILE):
@@ -264,7 +271,7 @@ def chosen_numbers(text, count, recommended=()):
 
 
 def ticked_ones(matches, recommended, existing):
-    """The rows ticked when the list opens (the user's decision after the gate): the
+    """The rows ticked when the list opens: the
     recommended ones the live catalogue has, and the sources Prowlarr has already, so
     Continue (or Enter alone) accepts them."""
     have = {(row.get('implementation'), row.get('name')) for row in existing or []}
@@ -279,13 +286,13 @@ def chosen_indexers(schemas, names, ask=None, attempts=3, existing=()):
     together ("1 4 7", "1-5", "r"); Enter alone takes the ones ticked: the recommended and
     the ones Prowlarr has (`existing`). In the setup window the same list is one page with
     a search box, a tick box on every row with those ticked, a count of the ticked ones,
-    and one button for the recommended ones. Empty when none is chosen (Skip for now,
-    Ctrl+D)."""
+    and one button for the recommended ones. Empty when none is chosen (Continue without
+    sources, Ctrl+D)."""
     ask = ask or input
     query = questions.ask('source_filter', ask).strip().casefold()
     matches = [schema for schema in schemas if query in indexer_name(schema).casefold()]
     if not matches:
-        print('No matching definitions')
+        print('No download source matches that name.')
         return []
     recommended = recommended_among(matches, names)
     ticked = ticked_ones(matches, recommended, existing)
@@ -294,9 +301,10 @@ def chosen_indexers(schemas, names, ask=None, attempts=3, existing=()):
     page = setup_progress.page(
         'pick',
         {'choice': ''},
-        what='Download sources (indexers) to add',
+        what='Choose download sources',
         items=items,
         multiple=True,
+        skip_label='Continue without sources',
         recommended=recommended,
         ticked=ticked,
         advice=INDEXER_ADVICE,
@@ -311,28 +319,49 @@ def show_indexers(items, recommended, ticked):
     for number, item in enumerate(items, 1):
         print(f" {number:3d}. {item['label']}" + (f"  ({item['note']})" if item['note'] else ''))
     if recommended:
-        print('Recommended (r): ' + ', '.join(items[number - 1]['label'] for number in recommended))
+        print(
+            filled(
+                'Recommended (r): {sources}',
+                sources=translatable.listed([items[n - 1]['label'] for n in recommended], 'plain'),
+            )
+        )
     print(INDEXER_ADVICE)
     if ticked:
-        print('Ticked already (Enter alone takes them): ' + ', '.join(items[n - 1]['label'] for n in ticked))
+        print(
+            filled(
+                'Selected already (Enter alone takes them): {sources}',
+                sources=translatable.listed([items[n - 1]['label'] for n in ticked], 'plain'),
+            )
+        )
 
 
 def picked_indexers(matches, recommended, ticked, ask, attempts):
     """The numbers typed for chosen_indexers, as catalogue entries; empty on Ctrl+D."""
-    question = 'Numbers to add, such as 1 4 7 or 1-5' + (', or r for the recommended ones' if recommended else '')
+    question = PICK_QUESTIONS[(bool(recommended), bool(ticked))]
     for _ in range(attempts):
         try:
-            answer = ask(
-                question + (' (Enter alone takes the ticked ones): ' if ticked else ' (Enter alone skips): ')
-            ).strip()
+            answer = ask(question).strip()
         except EOFError:
             print()
             return []
         numbers = ticked if not answer else chosen_numbers(answer, len(matches), recommended)
         if numbers is not None:
             return [matches[number - 1] for number in numbers]
-        print(f'Type numbers from 1 to {len(matches)}, such as 1 4 7 or 1-5, or press Enter to skip.')
+        print(filled('Type numbers from 1 to {last}, such as 1 4 7 or 1-5, or press Enter to skip.', last=len(matches)))
     return []
+
+
+# The terminal's question for the list of sources, by (there are recommended ones, some
+# are selected already): Enter alone takes the selected ones, or skips.
+PICK_QUESTIONS = {
+    (
+        True,
+        True,
+    ): 'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone takes the selected ones): ',
+    (True, False): 'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone skips): ',
+    (False, True): 'Numbers to add, such as 1 4 7 or 1-5 (Enter alone takes the selected ones): ',
+    (False, False): 'Numbers to add, such as 1 4 7 or 1-5 (Enter alone skips): ',
+}
 
 
 def asked_fields(entry):
@@ -362,13 +391,18 @@ def needs_login(entry):
 def fill_fields(entry):
     """Ask for the indexer's values, each kept only when something was typed. In the setup
     window they are one small form (hidden fields for the login); in the terminal they
-    are asked one after the other. EOFError when the form is left (Skip for now, Ctrl+D):
+    are asked one after the other. EOFError when the form is left (Skip {source}, Ctrl+D):
     this indexer is skipped, the others are not."""
     rows = asked_fields(entry)
     if not rows:
         return
+    name = indexer_name(entry)
     page = setup_progress.page(
-        'fields', {row['key']: '' for row in rows}, what=indexer_name(entry) + ' needs these', rows=rows
+        'fields',
+        {row['key']: '' for row in rows},
+        what=filled('{source} needs these details', source=name),
+        rows=rows,
+        skip_label=filled('Skip {source}', source=name),
     )
     with page:
         for row in rows:
@@ -489,32 +523,48 @@ def indexer_tried(entry, name, key, apply):
 def created_indexer(entry, name, key):
     """The indexer made in Prowlarr. A site Cloudflare guards ("blocked by CloudFlare
     Protection") is tried once more through Byparr, and added through it even when
-    Cloudflare turns Byparr away this time. Prowlarr tests a new source by visiting
-    it (through Byparr, a browser's visit: half a minute or more), so the request may
-    take that long."""
+    Cloudflare turns Byparr away this time. A source without a login of its own (so no
+    key that could be wrong) that does not answer right now is added all the same too.
+    Prowlarr tests a new source by visiting it (through Byparr, a browser's visit: half
+    a minute or more), so the request may take that long."""
     try:
         return request('prowlarr', key, INDEXERS, 'POST', entry, REQUEST_TIME_LIMIT)
     except RuntimeError as exc:
-        tag = cloudflare_tag(key) if blocked_by_cloudflare(str(exc)) else None
-        if tag is None:
-            raise
         reason = exc
-    if tag not in entry.get('tags', []):
+    cloudflare = blocked_by_cloudflare(str(reason))
+    tag = cloudflare_tag(key) if cloudflare else None
+    # Prowlarr's words when the source did not answer its test now (down, slow, or limiting).
+    down = any(words in str(reason).lower() for words in ('unable to connect to indexer', 'too many requests'))
+    if tag is None and (cloudflare or needs_login(entry) or not down):
+        raise reason
+    if tag is not None and tag not in entry.get('tags', []):
         print(f'{name}: Cloudflare guards this site; trying again through Byparr')
         entry['tags'] = [*entry.get('tags', []), tag]
         try:
             return request('prowlarr', key, INDEXERS, 'POST', entry, REQUEST_TIME_LIMIT)
         except RuntimeError as exc:
             reason = exc
-    # Cloudflare turned Byparr away (it is stricter with some connections, and Byparr
-    # may still be starting); a site already opened through Byparr comes here at once.
-    # The source is added all the same, through Byparr: Prowlarr tries it again at
-    # every search, so it is not left to be added by hand (the user, 2026-11-29).
+    # The site did not answer now, or Cloudflare turned Byparr away (it is stricter with
+    # some connections, and Byparr may still be starting); a site already opened through
+    # Byparr comes here at once. The source is added all the same: Prowlarr tries it again
+    # at every search, so it is not left to be added by hand.
     made = next((row for row in listed('prowlarr', key, INDEXERS) if already_there([row], entry)), None)
     if made is not None:
         return made  # Prowlarr finished saving it after all
-    print(f'{name}: not reached through Byparr yet ({reason}); added anyway, and Prowlarr tries it again by itself')
-    return request('prowlarr', key, INDEXERS + FORCE_SAVE, 'POST', entry, REQUEST_TIME_LIMIT)
+    # Prowlarr tests a source it creates switched on, and refuses one that fails even
+    # with forceSave; one created switched off is not tested, nor is switching it on
+    # with forceSave (Prowlarr's ProviderControllerBase).
+    made = request('prowlarr', key, INDEXERS, 'POST', {**entry, 'enable': False}, REQUEST_TIME_LIMIT)
+    made = request(
+        'prowlarr',
+        key,
+        f'{INDEXERS}/{made.get("id")}' + FORCE_SAVE,
+        'PUT',
+        {**entry, 'id': made.get('id'), 'enable': True},
+    )
+    how = ' through Byparr' if tag is not None else ''
+    print(f'{name}: not reached{how} yet ({reason}); added anyway, and Prowlarr tries it again by itself')
+    return made
 
 
 # ---- Sites behind Cloudflare --------------------------------------------------------------
@@ -523,10 +573,12 @@ def created_indexer(entry, name, key):
 # Byparr (compose/prowlarr.yaml, beside Prowlarr) opens such pages as a browser would.
 # Prowlarr uses it as its "FlareSolverr" proxy, for the sources that carry the proxy's
 # tag, so it is given only to the sites Cloudflare guards: every other site is reached
-# directly, as before. Sonarr, Radarr and Lidarr get their sources from Prowlarr, and
+# directly. Sonarr, Radarr and Lidarr get their sources from Prowlarr, and
 # Seerr asks Sonarr and Radarr, so this is the one place it is needed.
 
-BYPARR_URL = 'http' + '://byparr:8191/'  # on the apps' own network, as in_docker says
+BYPARR_URL = 'http' + '://byparr:8191/'  # on Prowlarr and Byparr's own network (compose/prowlarr.yaml)
+# The tag kept in Prowlarr that gives a source the proxy: found again by it on each run, so
+# an identifier, never reworded or translated (tests/test_names_in_other_apps.py pins it).
 CLOUDFLARE_TAG = 'cloudflare'
 PROXIES = '/indexerproxy'
 PROXY_KIND = 'FlareSolverr'  # Prowlarr's name for a proxy that answers as FlareSolverr does
@@ -539,16 +591,15 @@ FORCE_SAVE = '?forceSave=true'
 def blocked_by_cloudflare(reason):
     """Prowlarr's words for a site Cloudflare guards: "blocked by CloudFlare Protection",
     or, when Prowlarr already sent it to FlareSolverr (Byparr) by itself and Cloudflare
-    turned that away, "Empty cookies returned by FlareSolverr" (The Pirate Bay, real-apps
-    run of 2026-11-29)."""
+    turned that away, "Empty cookies returned by FlareSolverr" (The Pirate Bay, say)."""
     reason = reason.lower()
     return 'cloudflare' in reason or 'flaresolverr' in reason
 
 
 # Byparr starts its browser after Prowlarr starts it: until then it answers Prowlarr's
 # test of the proxy with "408 RequestTimeout", even with forceSave. Tried this often, this
-# far apart (a minute in all), before the sites behind Cloudflare are left as they are
-# (real-apps run of 2026-11-30: 1337x was left out, the next site a moment later worked).
+# far apart (a minute in all), before the sites behind Cloudflare are left as they are:
+# without it, one site can be left out while the next, a moment later, works.
 BYPARR_TRIES = 5
 BYPARR_WAIT = 15  # seconds
 wait = time.sleep
@@ -605,11 +656,10 @@ CLOUDFLARE_CHECKED = ('appdata', 'prowlarr', 'nekoserver-cloudflare-checked.json
 
 
 def unblock_existing(key, existing, root=None):
-    """Sources added before (a rerun, an upgrade from 1.1.0) that Cloudflare turns away:
-    the Byparr tag added. Tried: the ones Prowlarr marks as failing, and, once each, every
-    one not tried yet (`root`'s record). Only the failing ones were tried before, and a site
-    added by hand on 1.1.0 that had not failed a search yet stayed as it was, so Cloudflare
-    still turned it away after the upgrade (the user, 2026-11-29)."""
+    """Sources added before (a rerun, an upgrade) that Cloudflare turns away: the Byparr
+    tag added. Tried: the ones Prowlarr marks as failing, and, once each, every one not
+    tried yet (`root`'s record), so a site added by hand that has not failed a search yet
+    is not left for Cloudflare to keep turning away."""
     try:
         failing = {row.get('indexerId') for row in listed('prowlarr', key, '/indexerstatus')}
     except RuntimeError:
@@ -671,10 +721,11 @@ def already_there(existing, selected):
 
 def sources_kept(existing):
     """The line said instead of the picker when Prowlarr has download sources already."""
-    names = ', '.join(str(row.get('name') or '(unnamed)') for row in existing)
-    return (
-        f'Your download sources are kept ({names}). To add more, open Prowlarr from the dashboard: '
-        'Indexers, then Add Indexer.'
+    names = translatable.listed([str(row.get('name') or '(unnamed)') for row in existing])
+    return filled(
+        'Your download sources are kept ({sources}). To add more, open Prowlarr from the dashboard: '
+        'Indexers, then Add Indexer.',
+        sources=names,
     )
 
 
@@ -696,7 +747,7 @@ def configure_indexers(root, apply, config=None, picker=True, answer=None):
     if existing or not picker:
         # Prowlarr has sources already (an update, a rerun), or the answer was kept: they
         # stay, and the picker is not shown; it comes only while there are none (an update
-        # asks nothing after the approval, gate run D). The recommended ones it lacks are
+        # asks nothing after the approval). The recommended ones it lacks are
         # added either way.
         if existing:
             print(sources_kept(existing))
@@ -710,7 +761,7 @@ def configure_indexers(root, apply, config=None, picker=True, answer=None):
         return
     for selected in chosen_indexers(schemas, recommended_names(), existing=existing):
         if already_there(existing, selected):
-            print(indexer_name(selected) + ': already configured; skipping duplicate')
+            print(filled('{source}: already in Prowlarr, so it is not added twice.', source=indexer_name(selected)))
             continue
         outcome, said = add_indexer(selected, key, profiles, apply, config)
         if outcome == 'added':
@@ -719,12 +770,19 @@ def configure_indexers(root, apply, config=None, picker=True, answer=None):
         elif outcome == 'rejected':
             rejected.append(indexer_name(selected))
         else:
-            print(indexer_name(selected) + ': not added (' + said + ')')
+            print(filled('{source}: not added ({reason})', source=indexer_name(selected), reason=said))
     remember_answer(root, 'indexers', ', '.join(added) if added else 'none chosen')
     if added:
-        print(f'Added {len(added)}: ' + ', '.join(added))
+        print(translatable.counted(len(added), SOURCES_ADDED, sources=translatable.listed(added)))
     if rejected:
-        raise RuntimeError('Prowlarr refused ' + ', '.join(rejected) + '; the others were added')
+        raise RuntimeError(filled(REFUSED, sources=translatable.listed(rejected)))
+
+
+SOURCES_ADDED = {
+    'one': 'Added {count} download source: {sources}.',
+    'other': 'Added {count} download sources: {sources}.',
+}
+REFUSED = 'Prowlarr refused {sources}. The others were added.'
 
 
 # The recommended sources setup offered to a Prowlarr that had sources already, so each
@@ -746,17 +804,13 @@ def offer_waiting(root, names):
         path.unlink(missing_ok=True)
 
 
-def said_together(names):
-    """'A', 'A and B', 'A, B and C'."""
-    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
-
-
 def recommended_added(root, key, schemas, existing, profiles, ask=None):
     """An upgrade, or a rerun (Prowlarr has sources, or last time's answer was kept): the
     recommended sources it lacks are offered with one question, the ones that need no
     login only (RuTracker's is typed in Prowlarr, or in the picker of a first setup). Yes
     adds them all (through Byparr where Cloudflare guards the site); no, or nobody there
-    to answer, leaves Prowlarr as it is. Either answer is kept, so each is offered once.
+    to answer, leaves Prowlarr as it is. Either answer is kept, so each is offered once;
+    a source that could not be added is not kept, so it is offered again next time.
     Returns the names added."""
     record = safe_path(Path(root).joinpath(*RECOMMENDED_ADDED))
     try:
@@ -775,32 +829,34 @@ def recommended_added(root, key, schemas, existing, profiles, ask=None):
         offer_waiting(root, names)
         if names:
             print(
-                'New recommended download sources ('
-                + said_together(names)
-                + '): the dashboard asks whether to add them'
+                filled(
+                    'New recommended download sources ({sources}): the dashboard asks whether to add them.',
+                    sources=translatable.listed(names),
+                )
             )
         return []
     offer_waiting(root, [])
     if not offered:
         return []
     try:
-        wanted = questions.yes_no('new_recommended_sources', ask, sources=said_together(names))
+        wanted = questions.yes_no('new_recommended_sources', ask, sources=translatable.listed(names))
     except EOFError:
         wanted = None
     if wanted is None:
         return []  # left for later: offered again next time
-    added = []
+    added, failed = [], set()
     for schema, name in zip(offered, names) if wanted else ():
         try:
             created_indexer(prepared(schema, profiles), name, key)
         except RuntimeError as exc:
-            print(f'{name}: not added ({exc}); add it in Prowlarr')
+            print(f'{name}: not added ({exc}); it is offered again next time, or add it in Prowlarr')
+            failed.add(name)
             continue
         print(f'{name}: added, a recommended download source')
         added.append(name)
     if not wanted:
         print('Prowlarr is left as it is; the new recommended sources can be added in Prowlarr')
-    atomic_write(record, json.dumps(sorted(done | set(names))) + '\n', 0o640)
+    atomic_write(record, json.dumps(sorted(done | (set(names) - failed))) + '\n', 0o640)
     return added
 
 
@@ -872,7 +928,9 @@ def configure_applications(root, apply, apps=('sonarr', 'radarr', 'lidarr')):
     existing = listed('prowlarr', pro_key, APPLICATIONS)
     failures = [app for app in apps if not link_application(app, root, apply, pro_key, schemas, existing)]
     if failures:
-        raise RuntimeError('Prowlarr application connections incomplete: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled("Prowlarr couldn't connect to every app: {failures}.", failures=translatable.listed(failures))
+        )
 
 
 def signs_in(app, pro_key, found, key, apply):
@@ -900,16 +958,19 @@ def signs_in(app, pro_key, found, key, apply):
     return True
 
 
-CLIENT = 'Neko-qBittorrent'  # the name of the download client setup makes in each Arr app
+# The name of the download client setup makes in each Arr app, by which the next run finds
+# it: an identifier kept in the apps, never reworded or translated (tests/test_names_in_other_apps.py pins it).
+CLIENT = 'Neko-qBittorrent'
 
 
-def existing_client(app, key, found, expected, login_checked, refused=None):
+def existing_client(app, key, found, expected, login_checked, refused=None, apply=True):
     """The download client setup made earlier: its routing (host, port, category) is
     compared; servers mask passwords, so the login is tested through the app instead.
     With a login just checked against qBittorrent (`login_checked`), a client still
     holding an old one (the qBittorrent password changed with account-setup.py, say) is
-    given the new login. Never logs secrets. False when a person needs to look; a client
-    qBittorrent still refuses after its new login is saved goes into `refused`."""
+    given the new login (only said, without `apply`). Never logs secrets. False when a
+    person needs to look; a client qBittorrent still refuses after its new login is saved
+    goes into `refused`."""
     routing = {k: v for k, v in expected.items() if k not in ('username', 'password')}
     if not (found.get('enable') and fields_match(found, routing)):
         print(f'{app}: existing client differs or is disabled; review in UI')
@@ -923,6 +984,9 @@ def existing_client(app, key, found, expected, login_checked, refused=None):
         return True
     except RuntimeError:
         pass
+    if not apply:
+        print(f'{app}: its download client does not sign in to qBittorrent; setup would save the current login in it')
+        return True
     return new_login(app, key, found, expected['username'], expected['password'], refused)
 
 
@@ -930,7 +994,7 @@ def new_login(app, key, found, username, password, refused=None):
     """Save the current qBittorrent login in the client setup made, then test it. Its other
     settings stay as they are. The app tests a client before it saves it, and qBittorrent
     bans the address of an app that tried an old login too often (a server rebuilt with
-    the old Sonarr's settings, T1-R13): that test is refused until the ban ends, so the
+    the old Sonarr's settings): that test is refused until the ban ends, so the
     save is forced (forceSave) and the test comes after it. A test refused for a ban or a
     login puts the client in `refused`, for clear_ban."""
     entry = copy.deepcopy(found)
@@ -1030,7 +1094,12 @@ def clear_ban(root, login, refused, client_factory=None):
     except (RuntimeError, OSError) as exc:
         print(f'qBittorrent was not restarted ({exc})')
         return still_refused(refused)
-    print('qBittorrent was restarted to end the ban it put on ' + ', '.join(app for app, _, _ in refused))
+    print(
+        filled(
+            'qBittorrent was restarted to end the ban it put on {apps}.',
+            apps=translatable.listed([app for app, _, _ in refused]),
+        )
+    )
     if not answers_again(login, client_factory):
         print('qBittorrent did not answer after its restart; run  sudo bash install.sh  again once it runs')
         return [app for app, _, _ in refused]
@@ -1096,11 +1165,15 @@ def pass_on_login(root, apps, client_factory=None):
             if not existing_client(app, key, found, expected, True, refused):
                 failures.append(app)
         except RuntimeError as exc:
-            print(f'{app}: skipped ({exc})')
+            problem(f'{app}: skipped ({exc})')
             failures.append(app)
     failures += clear_ban(root, (stored['username'], stored['password']), refused, client_factory)
     if failures:
-        raise RuntimeError('The new qBittorrent login is not in every app yet: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled(
+                'The new qBittorrent login is not in every app yet: {failures}.', failures=translatable.listed(failures)
+            )
+        )
 
 
 # The connections setup makes, recognised by name and by where they point: one a person
@@ -1148,10 +1221,10 @@ def stale_download_clients(root, selected, apply):
         try:
             stale_client(app, app_key(app, root), apply)
         except RuntimeError as exc:
-            print(f'{app}: skipped ({exc})')
+            problem(f'{app}: skipped ({exc})')
             failures.append(app)
     if failures:
-        raise RuntimeError('Could not check: ' + ', '.join(failures))
+        raise RuntimeError(filled("Couldn't check {failures}.", failures=translatable.listed(failures)))
 
 
 def stale_client(app, key, apply):
@@ -1195,7 +1268,11 @@ def remove_stale(root, selected, apply):
         if result['status'] != 'pass':
             failures.append('Seerr')
     if failures:
-        raise RuntimeError('Some connections to removed apps were not checked: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled(
+                "Some connections to removed apps weren't checked: {failures}.", failures=translatable.listed(failures)
+            )
+        )
 
 
 def qbittorrent_login(root):
@@ -1253,10 +1330,10 @@ def download_client(app, category, root, login, apply, verify_qbit, refused=None
         existing = listed(app, key, DOWNLOAD_CLIENTS)
         found = next((x for x in existing if x.get('name') == CLIENT), None)
         if found:
-            return existing_client(app, key, found, wanted, verify_qbit, refused)
+            return existing_client(app, key, found, wanted, verify_qbit, refused, apply)
         return new_client(app, key, wanted, apply)
     except RuntimeError as exc:
-        print(f'{app}: skipped ({exc})')
+        problem(f'{app}: skipped ({exc})')
         return False
 
 
@@ -1273,7 +1350,12 @@ def configure_download_clients(root, apply, apps=('sonarr', 'radarr', 'lidarr'),
     ]
     failures += clear_ban(root, login, refused)
     if failures:
-        raise RuntimeError('Download-client setup incomplete: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled(
+                "The download app couldn't be connected to every app: {failures}.",
+                failures=translatable.listed(failures),
+            )
+        )
 
 
 ROOT_CATEGORY = {'sonarr': 'tv', 'radarr': 'movies', 'lidarr': 'music'}
@@ -1288,8 +1370,8 @@ def library_host(category, root, media, music=None):
     return safe_path(Path(media) / 'library' / category)
 
 
-# The profile setup picks for Lidarr's music folder, without asking (the user: nothing is
-# asked after the one approval that does not need the running server). Its name in
+# The profile setup picks for Lidarr's music folder, without asking (nothing is asked
+# after the one approval that does not need the running server). Its name in
 # Lidarr; the first one when Lidarr has none of that name. It can be changed in Lidarr.
 STANDARD_PROFILE = 'Standard'
 
@@ -1324,6 +1406,20 @@ def kept(app, key, path):
     )
 
 
+# A library folder an app cannot use ({path}: as the app sees it; {folder}: as the server does).
+FOLDER_OUT_OF_REACH = (
+    '{app} cannot reach its library folder {path}, so it cannot save anything there. Check that the drive with your '
+    'library is connected, then run setup again.'
+)
+FOLDER_NOT_KEPT = (
+    '{app} did not keep the library folder {path} setup gave it, or cannot reach it, so it cannot save anything there. '
+    'Check that the drive with your library is connected, then run setup again.'
+)
+FOLDER_MISSING = (
+    'The library folder {folder} is missing on the server. Check that its drive is connected, then run setup again.'
+)
+
+
 def root_folder(app, root, media, apply, music=None, config=None, ready=existing_media.new_files_ready):
     """One app's library folders, made in the app when missing: NekoServer's own
     (/data/tv), and the person's folder for new files when one was chosen
@@ -1332,8 +1428,9 @@ def root_folder(app, root, media, apply, music=None, config=None, ready=existing
     bare mount folder, so nothing is asked of the app then and the step says why."""
     category = ROOT_CATEGORY[app]
     path = '/data/' + category
-    if not library_host(category, root, media, music).is_dir():
-        raise RuntimeError('Host library directory missing')
+    host = library_host(category, root, media, music)
+    if not host.is_dir():
+        raise RuntimeError(filled(FOLDER_MISSING, folder=technical(host)))
     key = app_key(app, root)
     one_root_folder(app, key, path, 'Neko Music', apply)
     yours = ready(config, category) if config else None
@@ -1350,9 +1447,9 @@ KEPT_THERE = {'sonarr': '/series', 'radarr': '/movie', 'lidarr': '/artist'}
 def forget_root_folders(app, key, category, config, apply):
     """The app's root folders at a place under /data/existing that no folder of the
     settings is connected at any more, taken off the app's list when nothing the app
-    keeps is in them (1.1.0, seen on a real server: a folder taken away on the Media
-    folders page stayed in Sonarr as a folder to save new shows in, and what was saved
-    there went into the bare mount folder, which no app plays from). Taking a root folder
+    keeps is in them. Otherwise a folder taken away on the Media folders page stays in
+    Sonarr as a folder to save new shows in, and what is saved there goes into the bare
+    mount folder, which no app plays from. Taking a root folder
     off the list deletes no files. One the app still has films, shows or artists in is
     theirs to sort out and is kept; so is every folder elsewhere. Trouble here is said
     and never fails the step: the folders that are wanted are there by now."""
@@ -1393,7 +1490,7 @@ def one_root_folder(app, key, path, name, apply):
     found = next((r for r in listed(app, key, ROOT_FOLDERS) if r.get('path', '').rstrip('/') == path), None)
     if found:
         if found.get('accessible') is False:
-            raise RuntimeError('Existing root folder is inaccessible')
+            raise RuntimeError(filled(FOLDER_OUT_OF_REACH, app=app_named(app), path=technical(path)))
         print(f'{app}: root folder already present')
         return
     payload = {'path': path}
@@ -1403,7 +1500,7 @@ def one_root_folder(app, key, path, name, apply):
     if apply:
         request(app, key, ROOT_FOLDERS, 'POST', payload)
         if not kept(app, key, path):
-            raise RuntimeError('Root folder was not retained or is inaccessible')
+            raise RuntimeError(filled(FOLDER_NOT_KEPT, app=app_named(app), path=technical(path)))
 
 
 def configure_root_folders(root, media, apply, apps=('sonarr', 'radarr', 'lidarr'), music=None, config=None):
@@ -1412,14 +1509,17 @@ def configure_root_folders(root, media, apply, apps=('sonarr', 'radarr', 'lidarr
         try:
             root_folder(app, root, media, apply, music, config)
         except (RuntimeError, ValueError, OSError, KeyError) as exc:
-            print(f'{app}: root folder incomplete ({exc})')
+            problem(filled('{app}: its library folder is not set up. {why}', app=app_named(app), why=str(exc)))
             failures.append(f'{app} ({exc})')
     if failures:
-        raise RuntimeError('Root folder setup incomplete: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled("Not every app's library folder could be set: {failures}.", failures=translatable.listed(failures))
+        )
 
 
 def chosen_actions(args, root, config, apps, selected):
-    """[(label, action)] for the steps asked for on the command line, in their order."""
+    """[(label, action, the app it needs or None)] for the steps asked for on the command line, in
+    their order."""
     actions = []
     if args.root_folders:
         actions.append(
@@ -1436,6 +1536,7 @@ def chosen_actions(args, root, config, apps, selected):
                     ),
                     config,
                 ),
+                None,
             )
         )
     if args.indexers:
@@ -1443,29 +1544,39 @@ def chosen_actions(args, root, config, apps, selected):
             (
                 'indexers',
                 lambda: configure_indexers(root, args.apply, config, not args.no_picker, args.answer_recommended),
+                'prowlarr',
             )
         )
         if args.apply:
             # Jellyfin's streaming finds what it plays through the same sources, and is set up
-            # here when an upgrade without a terminal connected nothing else (p2p_stream.py).
+            # here when an upgrade without a terminal connected nothing else (p2p_stream.py);
+            # not installed for a dashboard answer, as that restarts Jellyfin.
             import p2p_stream
 
-            actions.append(('indexers', lambda: p2p_stream.refresh_sources({**config, 'data_mount': str(root)})))
+            actions.append(
+                (
+                    'indexers',
+                    lambda: p2p_stream.refresh_sources(
+                        {**config, 'data_mount': str(root)}, installs=not args.answer_recommended
+                    ),
+                    'prowlarr',
+                )
+            )
     if args.applications:
-        actions.append(('applications', lambda: configure_applications(root, args.apply, apps)))
+        actions.append(('applications', lambda: configure_applications(root, args.apply, apps), 'prowlarr'))
     if args.download_clients:
-        actions.append((CLIENTS_STEP, lambda: configure_download_clients(root, args.apply, apps)))
+        actions.append((CLIENTS_STEP, lambda: configure_download_clients(root, args.apply, apps), 'qbittorrent'))
     if args.pass_on_login:
-        actions.append((CLIENTS_STEP, lambda: pass_on_login(root, apps)))
+        actions.append((CLIENTS_STEP, lambda: pass_on_login(root, apps), 'qbittorrent'))
     if args.remove_stale:
-        actions.append(('removed apps', lambda: remove_stale(root, selected, args.apply)))
+        actions.append(('removed apps', lambda: remove_stale(root, selected, args.apply), None))
     return actions
 
 
 def arguments():
     parser = argparse.ArgumentParser(description='NekoServer Prowlarr source and application connector')
     parser.add_argument('--config', type=checked_settings, default=default_settings(Path(__file__).parent))
-    parser.add_argument('--data-root', default=None, help='SSD mount with appdata')
+    parser.add_argument('--data-root', default=None, help='The folder the apps drive is open at')
     parser.add_argument('--apply', action='store_true', help='Write configurations through application APIs')
     parser.add_argument('--indexers', action='store_true', help='Choose from Prowlarr live catalog')
     parser.add_argument(
@@ -1480,6 +1591,9 @@ def arguments():
     )
     parser.add_argument('--applications', action='store_true', help='Link Sonarr/Radarr/Lidarr to Prowlarr')
     parser.add_argument('--root-folders', action='store_true')
+    parser.add_argument(
+        '--problems', help='A file in the temporary folder to write what could not be done in, as a JSON list of lines'
+    )
     parser.add_argument('--media-root')
     parser.add_argument('--download-clients', action='store_true', help='Set qBittorrent in Sonarr/Radarr/Lidarr')
     parser.add_argument(
@@ -1500,24 +1614,60 @@ def mounted_ssd(parser, args, config):
     when that is the path asked for (the settings name it; a link is not the drive)."""
     root = Path(args.data_root or config['data_mount'])
     if '\x00' in str(root):  # names no folder (realpath would raise on it)
-        parser.error('Data SSD must be mounted at --data-root')
+        parser.error('The apps drive must be open at --data-root')
     real = os.path.realpath(root)
     if not real.startswith(os.sep) or real != os.path.abspath(root):
-        parser.error('Data SSD must be mounted at --data-root (its real path: no links, no //)')
+        parser.error('The apps drive must be open at --data-root (its real path: no links, no //)')
     if not os.path.isdir(real) or not mounted_here(real):
-        parser.error('Data SSD must be mounted at --data-root')
+        parser.error('The apps drive must be open at --data-root')
     return Path(real)
+
+
+# What an app could not have done, each line as it is said: also written as JSON to --problems,
+# for the Media folders page (media_locations.root_folders), which shows them without
+# looking for words in the output.
+PROBLEMS = []
+
+
+def problem(line):
+    """`line` said, and kept as one of the problems (PROBLEMS)."""
+    print(line)
+    PROBLEMS.append(line)
+
+
+def problems_file(parser, asked):
+    """The file --problems names, by its real path, or None when none was asked for: only one
+    in the system's temporary folder, where media_locations.root_folders makes it."""
+    if not asked:
+        return None
+    temporary = os.path.realpath(tempfile.gettempdir())
+    real = os.path.realpath(asked)
+    if not real.startswith(temporary + os.sep):
+        parser.error(f'The --problems file must be inside {temporary}')
+    return real
+
+
+def problems_written(path):
+    """PROBLEMS written to `path` (problems_file), when one was given."""
+    if path:
+        with open(path, 'w', encoding='utf-8') as written:
+            json.dump(PROBLEMS, written)
+
+
+# Why a step that needs an app does not run when that app is not set up.
+NOT_SELECTED = {
+    'prowlarr': 'Prowlarr is not selected for deployment',
+    'qbittorrent': 'qBittorrent is not selected for deployment',
+}
 
 
 def run_actions(actions, selected):
     """Each chosen step in turn; the labels of those that did not finish."""
     failures = []
-    for label, action in actions:
+    for label, action, needs in actions:
         try:
-            if label in ('indexers', 'applications') and 'prowlarr' not in selected:
-                raise RuntimeError('Prowlarr is not selected for deployment')
-            if label == CLIENTS_STEP and 'qbittorrent' not in selected:
-                raise RuntimeError('qBittorrent is not selected for deployment')
+            if needs and needs not in selected:
+                raise RuntimeError(NOT_SELECTED[needs])
             action()
         except (RuntimeError, ValueError, OSError, KeyboardInterrupt, EOFError) as exc:
             # Ctrl+C or Ctrl+D: nobody is answering any more, so stop asking.
@@ -1531,6 +1681,7 @@ def run_actions(actions, selected):
 def main(argv=None):
     parser = arguments()
     args = parser.parse_args(argv)
+    problems = problems_file(parser, args.problems)
     try:
         config = read_settings(args.config)
     except RuntimeError as exc:
@@ -1540,7 +1691,7 @@ def main(argv=None):
     # the media step: there is nothing to connect it to, and the connections setup made to
     # it are taken away (--remove-stale) as for an app taken out of media.services.
     listed = config.get('media', {}).get('services', list(PORTS) + ['qbittorrent'])
-    selected = [x for x in listed if app_wanted(config, x)]
+    selected = listed_media_apps(config, [x for x in listed if app_wanted(config, x)])
     apps = tuple(x for x in ('sonarr', 'radarr', 'lidarr') if x in selected)
     root = mounted_ssd(parser, args, config)
     actions = chosen_actions(args, root, config, apps, selected)
@@ -1549,7 +1700,9 @@ def main(argv=None):
             'Select one or more of --indexers, --applications, --download-clients, --pass-on-login, --remove-stale'
         )
     print('NekoServer media connector:', 'APPLY' if args.apply else 'PREVIEW (no writes)')
-    return 1 if run_actions(actions, selected) else 0
+    failures = run_actions(actions, selected)
+    problems_written(problems)
+    return 1 if failures else 0
 
 
 if __name__ == '__main__':

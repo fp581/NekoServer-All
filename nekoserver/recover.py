@@ -13,15 +13,15 @@ from neko_common import checked_settings, default_settings
 # "What each operation does", has the same list.
 COMMANDS = {
     'check': 'Check that the right drives are mounted and the kept installer files are whole. Changes nothing',
-    'checkpoint': 'Look at Docker and where it keeps the apps; --apply saves that record on the SSD',
-    'reattach': 'After replacing Linux: check that the apps on the SSD can be taken over; --apply does it',
+    'checkpoint': 'Look at Docker and where it keeps the apps; --apply saves that record on the apps drive',
+    'reattach': 'After replacing Linux: check that the apps on the apps drive can be taken over; --apply does it',
     'snapshot': 'Show what a matched snapshot of Immich (photos and database) would copy; --apply makes it',
     'restore-test': 'Check a snapshot and show the separate test copy of Immich; --apply starts that copy',
     'resume': 'Start Immich again after a snapshot that was cut off',
     'install-docker': 'After replacing Linux: show which Docker would be installed; --apply installs it, stopped',
 }
 CONFIRM = {
-    'reattach': "the UUID of the app SSD, typed to confirm that this is the drive to take over",
+    'reattach': "the UUID of the apps drive, typed to confirm that this is the drive to take over",
     'restore-test': 'the word RESTORE-ISOLATED, typed to confirm',
 }
 EPILOG = (
@@ -41,8 +41,8 @@ def main(argv=None):
     sub = p.add_subparsers(dest='action', required=True, metavar='COMMAND')
     for name, what in COMMANDS.items():
         cmd = sub.add_parser(name, help=what, description=what)
-        # Also after the command ("check --config my.json"), the order people type it in:
-        # there it was not read, and the default's error said to name a file with --config.
+        # --config is also read after the command ("check --config my.json"), the order
+        # people often type it in.
         cmd.add_argument('--config', type=checked_settings, default=argparse.SUPPRESS, help=neko_common.SETTINGS_HELP)
         if name not in ('check', 'resume'):
             cmd.add_argument(
@@ -62,7 +62,7 @@ def main(argv=None):
                 '--destination',
                 required=True,
                 type=Path,
-                help='A new folder for the snapshot, directly under recovery-snapshots on the SSD or the HDD',
+                help='A new folder for the snapshot, directly under recovery-snapshots on the apps drive or the media drive',
             )
         if name == 'restore-test':
             cmd.add_argument('--snapshot', required=True, type=Path, help='The snapshot folder to try')
@@ -70,10 +70,10 @@ def main(argv=None):
                 '--workspace',
                 required=True,
                 type=Path,
-                help='A new folder for the test copy, directly under recovery-tests on the SSD or the HDD',
+                help='A new folder for the test copy, directly under recovery-tests on the apps drive or the media drive',
             )
             cmd.add_argument(
-                '--port', type=int, default=2284, help='Where the test copy answers on this PC (default: 2284)'
+                '--port', type=int, default=2284, help='Where the test copy answers on this server (default: 2284)'
             )
     a = p.parse_args(argv)
     config, problem = read_settings(a.config)
@@ -81,9 +81,9 @@ def main(argv=None):
         print('Recovery stopped: ' + problem, file=sys.stderr)
         print(AFTER_FAILURE, file=sys.stderr)
         return 2
-    # A closed terminal or a dropped SSH connection stops the command as Ctrl+C does: a
-    # snapshot stops Immich for hours and starts it again in a finally block, which the
-    # signal alone skipped (Immich then stayed off until the next restart of the PC).
+    # A closed terminal or a dropped SSH connection stops the command as Ctrl+C does. A
+    # snapshot stops Immich for hours and starts it again in a finally block; a bare
+    # signal would skip that block and leave Immich off until the PC restarts.
     try:
         with neko_common.stopping_on_hangup():
             result = run(a, config)
@@ -109,10 +109,10 @@ def read_settings(path):
     """(the settings, None), or (None, what is wrong with the file, named)."""
     try:
         config = neko_common.read_settings(path)
-        neko_common.take_places(config, [path])  # the Drives page's places (T1-17)
+        neko_common.take_places(config, [path])  # the places chosen on the Drives page
         return config, None
     except RuntimeError as exc:
-        return None, f'{exc}.'
+        return None, neko_common.with_stop(exc)
 
 
 AFTER_FAILURE = (
@@ -148,6 +148,13 @@ def failure_text(exc):
     return 'a program it ran did not finish.'
 
 
+# What the check found when the drives and the kept installer are the right ones.
+CHECKED = (
+    'The drives and the installer kept on the apps drive are the right ones. This only checks them; it does not '
+    'test a restore'
+)
+
+
 def check(config, bundle):
     """The drives and the kept installer, and whether its program runs on this Linux
     (Docker's start guard is that program: reattach needs it to run)."""
@@ -158,7 +165,7 @@ def check(config, bundle):
         return {'status': 'needs_setup', 'reason': problem, 'bundle_version': version}
     return {
         'status': 'pass',
-        'reason': 'Storage identities and preserved installer verified; this is not restore acceptance',
+        'reason': CHECKED,
         'bundle_version': version,
     }
 
@@ -169,7 +176,7 @@ def checkpoint(config, apply):
     if apply:
         return {
             **result,
-            'reason': 'Saved on the SSD as installer/host-checkpoint.json. Keep a copy off this PC too '
+            'reason': 'Saved on the apps drive as installer/host-checkpoint.json. Keep a copy off this server too '
             '(RECOVERY.md, "Prepare while the current server works").',
         }
     return {

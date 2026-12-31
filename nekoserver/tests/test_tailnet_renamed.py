@@ -1,11 +1,11 @@
-"""1.0 round T1-R16: the server's Tailscale name changed (renamed in the admin console, or
-added again and given a "-1" name) while its Serve routes were still stored under the old
-name. Setup's "Access from anywhere" then failed on every run with "Gateway command failed
-(tailscale serve --bg): try `tailscale serve --help`": `tailscale serve --bg --https=8443
-off` looks under the current name only, and answers "failed to remove web serve: handler
-does not exist" (tailscale 1.104.7). A route that is already not there under the current
-name is not a failure, and a failure says tailscale's own reason."""
+"""The server's Tailscale name can change (renamed in the admin console, or added again
+and given a "-1" name) while its Serve routes are still stored under the old name.
+`tailscale serve --bg --https=8443 off` looks under the current name only and answers
+"failed to remove web serve: handler does not exist" (tailscale 1.104.7). Setup's
+"Access from anywhere" treats a route already absent under the current name as no
+failure, and a real failure says tailscale's own reason."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import subprocess
 import sys
@@ -84,7 +84,7 @@ class RenamedServerTests(unittest.TestCase):
         self.ts.calls.clear()
         self.apply()
         self.assertEqual(self.ts.calls, [])
-        row = lambda name, state, why: state  # noqa: E731
+        row = lambda _check, _label, state, *_: state  # noqa: E731
         with (
             mock.patch.object(g, 'tailnode', side_effect=lambda: self.ts.host),
             mock.patch.object(g, 'serve_state', side_effect=self.ts.current),

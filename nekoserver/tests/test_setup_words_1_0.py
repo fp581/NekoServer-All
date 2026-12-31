@@ -1,7 +1,7 @@
-"""The 1.0.0 wording round (the user: "Another fix to the wording of the installation
-please"): every setup screen says the same behaviour in the same words, in the terminal and
-in the setup window. Each test fails on the words before this round."""
+"""Setup's wording: every setup screen says the same behaviour in the same words, in the
+terminal and in the setup window."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path
@@ -28,7 +28,7 @@ from modules import capacity, notifications, storage  # noqa: E402
 
 GIB = 1024**3
 
-PREREQUISITES = 'Prerequisite packages are installed. Your selected apps will be set up after you approve.'
+PREREQUISITES = "Setup tools installed. Your selected apps haven't been installed yet."
 WINDOW = (ROOT / 'setup-gui' / 'index.html').read_text(encoding='utf-8')
 
 
@@ -46,7 +46,7 @@ class UpdatesStepTests(unittest.TestCase):
         self.assertNotIn('monthly checkup', said)
         self.assertIn('weekly app updates and a monthly backup check', ' '.join(wizard.WELCOME))
         self.assertIn(
-            'the weekly app updates and the monthly backup check run on their own', said_as_one(wizard.NEXT_DONE)
+            'the weekly app updates and the monthly backup check are scheduled', said_as_one(wizard.NEXT_DONE)
         )
 
     def test_the_steps_explanation_says_what_each_job_does(self):
@@ -58,10 +58,12 @@ class UpdatesStepTests(unittest.TestCase):
 
 class NothingInstalledYetTests(unittest.TestCase):
     def test_a_first_install_says_the_packages_are_in_and_the_apps_wait_for_the_approval(self):
-        for words in (explanations.REVIEW_INTRO, explanations.CHOOSE_NOTE, wizard.what_found({'kind': 'saved'})[0]):
+        # Said once on a first install's way to the review (not again in the review's intro).
+        for words in (explanations.CHOOSE_NOTE, wizard.what_found({'kind': 'saved'})[0]):
             with self.subTest(words=words):
                 self.assertIn(PREREQUISITES, words)
                 self.assertNotIn('Nothing', words.split(PREREQUISITES)[0])
+        self.assertNotIn(PREREQUISITES, explanations.REVIEW_INTRO)
         # The window's own first words, before setup's answer replaces them, are the same.
         # (Prettier wraps the window's long lines: read them as one.)
         window = ' '.join(WINDOW.split())
@@ -77,13 +79,17 @@ class NothingInstalledYetTests(unittest.TestCase):
 class BackupPasswordTests(unittest.TestCase):
     def test_the_question_says_what_the_password_encrypts(self):
         self.assertEqual(
-            explanations.BACKUP_PASSWORD_ASKED, 'choose a password to encrypt your saved app logins. Enter it twice'
+            explanations.BACKUP_PASSWORD_ASKED, 'A password to encrypt your saved app logins, entered twice'
         )
         said = []
         # No try at all: only the words before the password are said, and no key is made.
         with self.assertRaises(RuntimeError):
             backup_secrets.setup(ask=lambda question='': '', out=said.append, key_dir=ROOT / 'no-such-dir', tries=0)
-        self.assertIn('Choose a password to encrypt your saved app logins. Enter it twice', ' '.join(said))
+        self.assertIn(
+            'Monthly backups keep a list of your app logins. It is locked with a backup password, which you choose now. '
+            'Type it twice',
+            ' '.join(said),
+        )
         self.assertNotIn('typed twice', ' '.join(said))
 
 
@@ -91,13 +97,13 @@ class DriveRoleTests(unittest.TestCase):
     def test_the_roles_are_named_by_what_they_are_for(self):
         self.assertEqual(
             [drive_table.role(key) for key in ('data_ssd', 'media_hdd', 'usb')],
-            ['the apps drive', 'the media and backups drive', 'the offline backup drive'],
+            ['the apps drive', 'the media drive', 'the USB backup drive'],
         )
         self.assertEqual(
             list(storage.PAGE_ROLES.values()),
-            ['Apps drive', 'Media and backups drive', 'Offline backup drive (optional)'],
+            ['Apps drive', 'Media drive', 'USB backup drive (optional)'],
         )
-        self.assertEqual(storage.PAGE_PLACES, {'ssd': 'Apps drive', 'media': 'Media and backups drive'})
+        self.assertEqual(storage.PAGE_PLACES, {'ssd': 'Apps drive', 'media': 'Media drive'})
 
     def test_ssd_and_hdd_are_left_only_as_a_drives_kind(self):
         roles = [
@@ -109,7 +115,7 @@ class DriveRoleTests(unittest.TestCase):
             storage.INSTALL_HERE,
             storage.PHOTOS_ON_MEDIA,
             storage.MUSIC_ON_MEDIA,
-            *[label for _, label, _ in storage.DRIVES],
+            *[short for _, short in storage.DRIVES],
             *installer.REQUIRED.values(),
             explanations.STEP_EXPLANATIONS['recovery'],
             explanations.STEP_EXPLANATIONS['docker'],
@@ -119,18 +125,16 @@ class DriveRoleTests(unittest.TestCase):
         ]
         for words in roles:
             with self.subTest(words=words):
-                self.assertNotRegex(words, r'\b(SSD|HDD)\b|USB (backup|drive)')
+                self.assertNotRegex(words, r'\b(SSD|HDD)\b|[Oo]ffline backup')
 
 
 class FinishStateTests(unittest.TestCase):
     def test_the_login_state_is_login_verified_and_says_what_that_means(self):
-        self.assertIn(('login', 'Login verified'), wizard.APP_STATES)
+        self.assertIn(('login', 'Login details verified'), wizard.APP_STATES)
         verified = finish_states.login({'logins': {'jellyfin': 'verified'}}, 'jellyfin', True)
-        self.assertEqual(wizard.state_said(verified), 'done (NekoServer used the saved login successfully)')
+        self.assertEqual(wizard.state_said(verified), 'done (NekoServer signed in with the saved login)')
         refused = finish_states.login({'logins': {'jellyfin': 'needs_setup'}}, 'jellyfin', True)
-        self.assertEqual(
-            wizard.state_said(refused), "needs fixing (NekoServer couldn't sign in with the saved credentials)"
-        )
+        self.assertEqual(wizard.state_said(refused), "failed (NekoServer couldn't sign in with the saved login)")
 
 
 class QuestionWordsTests(unittest.TestCase):
@@ -143,36 +147,36 @@ class QuestionWordsTests(unittest.TestCase):
 
     def test_the_nas_button_and_the_other_folder_question(self):
         self.assertEqual(questions.words('nas_address')['send'], 'Find my NAS')
-        for what in ('films', 'shows', 'music'):
+        for variant, what in (('movies', 'films'), ('tv', 'shows'), ('music', 'music')):
             with self.subTest(what=what):
                 self.assertEqual(
-                    questions.words('existing_more_folder', what=what, cap=8)['title'],
+                    questions.words('existing_more_folder', variant=variant, cap=8)['title'],
                     f'Do you have {what} in another folder?',
                 )
 
     def test_a_refused_login_says_nekoserver_could_not_sign_in(self):
         self.assertEqual(
             questions.words('login_retry', app='Jellyfin')['title'],
-            "NekoServer couldn't sign in to Jellyfin with the saved credentials. What now?",
+            "NekoServer couldn't sign in to Jellyfin with its saved login. What now?",
         )
 
 
 class CardAndAccessWordsTests(unittest.TestCase):
     def test_the_movies_and_music_cards(self):
         cards = {entry['id']: entry['explanation'] for entry in explanations.EXTRAS}
-        self.assertEqual(cards['media_movies'], 'Watch your movies and shows.')
+        self.assertEqual(cards['media_movies'], 'Watch your films and shows.')
         self.assertEqual(cards['media_music'], 'Stream your music collection.')
 
     def test_tailscale_is_access_over_the_internet_through_the_private_network(self):
-        line = 'access your server over the internet through your private Tailscale network'
-        self.assertIn(f'Tailscale: {line}. The server is not opened to the public internet', explanations.ALWAYS)
+        line = 'reach your server over the internet through your private Tailscale network'
+        self.assertIn(f'Tailscale: {line}. Your server stays closed to the public internet', explanations.ALWAYS)
         self.assertIn('access through your private Tailscale network are always set up', explanations.PAGE_HINT)
         self.assertIn('access through your private Tailscale network are always set up', ' '.join(WINDOW.split()))
 
     def test_the_alerts_address_is_the_ntfy_address_the_phone_subscribes_to(self):
-        said = 'Your ntfy notification address: the address your phone subscribes to for server alerts'
+        said = 'The address of your alerts topic in ntfy, where your phone gets its alerts'
         self.assertIn(said, Path(notifications.__file__).read_text(encoding='utf-8'))
-        self.assertEqual(explanations.ASKED_DURING['notifications'], said[0].lower() + said[1:])
+        self.assertEqual(explanations.ASKED_DURING['notifications'], said)
 
 
 class QuestionWordsSecondRoundTests(unittest.TestCase):
@@ -204,14 +208,14 @@ class StepInstructionsTests(unittest.TestCase):
             said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label('phone_ready')
         )
         self.assertIn(
-            'Return to the terminal afterward. Answer No (in the setup window: Not yet) to reopen the instructions '
-            'and try again; Enter: done',
+            'Then come back to the terminal. To see the steps again and try once more, answer No (in the setup '
+            'window: Not yet, show the steps again). Enter: done',
             said,
         )
         said = []
         guided_setup.show_step(said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label(None))
         self.assertIn(
-            'Return to the terminal afterward. Answer No to reopen the instructions and try again; Enter: done', said
+            'Then come back to the terminal. To see the steps again and try once more, answer No. Enter: done', said
         )
 
 
@@ -233,8 +237,8 @@ class DriveSpaceTests(unittest.TestCase):
         (said,) = self.warnings(60, 4000)
         self.assertTrue(
             said.startswith(
-                'The apps drive has 60 GB free. That meets the minimum of 20 GB free, but a '
-                'drive of 100 GB or more is recommended for'
+                'The apps drive has 60 GB free. That is more than the 20 GB NekoServer needs, but it may fill up soon: '
+                'a drive of 100 GB or more is recommended for'
             ),
             said,
         )
@@ -288,27 +292,27 @@ class FinishHeadlineTests(unittest.TestCase):
         heading, more, lines = self.heading(
             a_summary('ready', backups, {'maintenance': 'success', 'app_backup': 'success'})
         )
-        self.assertEqual(heading, 'Installation complete. Scheduled backups and updates are enabled.')
-        self.assertEqual(more, 'Review the checks below to see what has been verified and what you can still try.')
+        self.assertEqual(heading, 'Setup complete. Backups and updates are scheduled.')
+        self.assertEqual(more, 'The checks below show what NekoServer has tested and what you can still try.')
         self.assertEqual(lines[1:3], ['How things stand: ' + heading, more])
 
     def test_ready_without_them_keeps_the_plain_headline(self):
         heading, more, _ = self.heading(a_summary('ready', [], {}))
-        self.assertEqual((heading, more), ('NekoServer is ready.', ''))
+        self.assertEqual((heading, more), ('Setup complete.', ''))
 
     def test_something_waiting_is_setup_is_incomplete(self):
         heading, more, _ = self.heading(a_summary('pending', [], {}))
-        self.assertEqual((heading, more), ('Not finished yet. What is left is listed below.', ''))
+        self.assertEqual((heading, more), ("Setup isn't finished yet. What is left is listed below.", ''))
         self.assertNotIn('Your apps are installed', json.dumps(wizard.OUTCOMES))
 
     def test_something_failed_is_setup_needs_attention(self):
         heading, more, _ = self.heading(a_summary('attention', [], {}))
-        self.assertEqual((heading, more), ('Setup needs attention.', ''))
+        self.assertEqual((heading, more), ("Setup isn't finished yet. Something failed: it is listed below.", ''))
 
     def test_a_failed_maintenance_step_is_not_scheduled(self):
         backups = [{'id': 'applications', 'step': 'app_backup', **DONE}]
         summary = a_summary('ready', backups, {'maintenance': 'failed', 'app_backup': 'success'})
-        self.assertEqual(wizard.finish_heading(summary), ('NekoServer is ready.', ''))
+        self.assertEqual(wizard.finish_heading(summary), ('Setup complete.', ''))
 
 
 class InitialBackupsTests(unittest.TestCase):
@@ -348,11 +352,11 @@ class LastLinesTests(unittest.TestCase):
     def test_scheduled_says_installation_complete(self):
         text = self.screen({'maintenance': {'status': 'success'}, 'app_backup': {'status': 'success'}})
         self.assertIn(said_as_one(wizard.NEXT_DONE), text)
-        self.assertIn('Installation complete. Scheduled backups and updates are enabled', text)
+        self.assertIn('Setup complete. The nightly backups', text)
 
     def test_done_without_the_schedules_does_not_claim_them(self):
         text = self.screen({'storage': {'status': 'success'}})
-        self.assertNotIn('Scheduled backups and updates are enabled', text)
+        self.assertNotIn('Installation complete', text)
         self.assertIn(said_as_one(wizard.NEXT_DONE_UNSCHEDULED), text)
 
 

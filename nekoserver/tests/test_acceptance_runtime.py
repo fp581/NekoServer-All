@@ -1,7 +1,8 @@
-"""The acceptance check reads what the runtime decides (the review of 0.47.1): the drive
-check every job makes, and the backups', the outage monitor's and the phone alerts'
-states as the dashboard shows them. It kept copies of both, which already disagreed."""
+"""The acceptance check reads what the runtime decides: the drive check every job makes,
+and the backups', the outage monitor's and the phone alerts' states as the dashboard shows
+them. It keeps no copies of these rules, which could drift apart from the runtime's."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import subprocess
 import sys
@@ -44,10 +45,8 @@ def inspect(states=None, problem=lambda keys: None):
 
 
 def setUpModule():
-    """Seen on the rig: a full inspection asked the real Docker, systemd and Tailscale
-    (some 70 calls per module). On a server whose Docker could not start each call waited
-    out its time limit and the suite took over half an hour; on a running server the
-    results read its live state, and the media check's own service was started on it.
+    """A full inspection must never ask the real Docker, systemd or Tailscale: on a server
+    each call could wait out its time limit, read the live state, or start a real service.
     Every command answers as on a PC without them; a test that needs an answer patches
     it itself."""
     absent = subprocess.CompletedProcess([], 1, '', 'not on this test machine')
@@ -63,7 +62,7 @@ def setUpModule():
 class JobStatesTests(unittest.TestCase):
     def test_a_backup_the_runtime_calls_failed_fails_here_too(self):
         """A worker systemd could not start writes no report, so its last report still
-        says "pass": the runtime marks it failed, and the old copy here passed it."""
+        says "pass": the runtime marks it failed, and so must the check."""
         now = time.time()
         rows = [
             {
@@ -73,7 +72,13 @@ class JobStatesTests(unittest.TestCase):
                 'last_success': now - 3600,
                 'timer': TIMER,
             },
-            {'id': 'host', 'name': 'Host snapshot', 'status': 'pass', 'last_success': now - 3600, 'timer': TIMER},
+            {
+                'id': 'host',
+                'name': 'Server settings backup',
+                'status': 'pass',
+                'last_success': now - 3600,
+                'timer': TIMER,
+            },
         ]
         checks = inspect({'backups': rows})
         self.assertEqual(checks['backup:applications']['status'], 'fail')
@@ -117,9 +122,9 @@ class JobStatesTests(unittest.TestCase):
 
 class MonthlyJobCheckTests(unittest.TestCase):
     def test_the_monthly_jobs_settings_are_compared_with_what_setup_writes(self):
-        """Seen on a real server (1.1.0): the check compared the job's settings file with
-        the settings as they are, and setup writes them with the monthly time resolved and
-        the folders it decided, so the check could not pass on any server."""
+        """The job's settings file is compared with what setup would write now (the monthly
+        time resolved, the folders it decided), not with the settings as they are, which
+        never match."""
         import native_runtime
         from modules import maintenance
 
@@ -145,18 +150,88 @@ class MonthlyJobCheckTests(unittest.TestCase):
             self.assertFalse(native_runtime.maintenance_ok(True, job, loaded, config, health))
 
 
+class ReplacedDriveTests(unittest.TestCase):
+    def test_a_monthly_check_whose_snapshot_is_on_another_drive_is_not_passed(self):
+        """The media drive was replaced: the report still says "pass", for a snapshot that is
+        not on the new drive (collect.rs job_row "earlier")."""
+        now = 2_000_000.0
+        for earlier, status in ((None, 'pass'), ({'at': now - 60, 'replaced': True}, 'needs_setup')):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(acceptance, 'service', return_value=True):
+                jobs = Path(tmp) / 'reports/jobs'
+                jobs.mkdir(parents=True)
+                (jobs / 'maintenance.json').write_text(json.dumps({'status': 'pass', 'last_success': now - 60}))
+                rows = {}
+                check = mock.Mock(config={'data_mount': tmp}, now=now, drives=True)
+                check.states_now.return_value = ({'backups': [{'id': 'maintenance', 'earlier': earlier}]}, None)
+                check.judged.side_effect = lambda id, name, status, good, bad: rows.update({id: (status, bad)})
+                acceptance.maintenance_rows(check)
+            self.assertEqual(rows['maintenance:rehearsal'][0], status)
+            self.assertEqual('snapshot is not on the drive' in rows['maintenance:rehearsal'][1], status != 'pass')
+
+
+class WorkingJobsPassTests(unittest.TestCase):
+    """Jobs that work are not reported as "Action required": what changed since setup wrote
+    their settings files is nothing they read."""
+
+    def answers(self, binary, resume, private, saved):
+        health = mock.Mock()
+        health.read_json.return_value = json.loads(json.dumps(saved))
+        health.run.return_value = (0, f'{binary} {resume} --config {private}')
+        return health
+
+    def test_the_monthly_job_passes_after_the_home_address_moved(self):
+        import native_runtime
+        from modules import maintenance
+
+        def settings(address, day='Wed'):
+            return {'data_mount': '/srv/x', 'gateway': {'lan_ip': address}, 'maintenance': {'update_day': day}}
+
+        private = mock.Mock()
+        private.stat.return_value = mock.Mock(st_uid=0, st_mode=0o100600)
+        job = ('nekoserver-maintenance.service', '/opt/x/run', 'maintenance', False)
+        health = self.answers('/opt/x/run', 'maintenance-resume', private, settings('192.168.31.11'))
+        with (
+            mock.patch.object(native_runtime, 'safe_path', return_value=private),
+            mock.patch.object(maintenance, 'guard_settings', side_effect=lambda config: config),
+        ):
+            loaded = ' --config ' + str(private)
+            for wanted, passes in ((settings('192.168.1.35'), True), (settings('192.168.1.35', 'Thu'), False)):
+                self.assertIs(native_runtime.maintenance_ok(True, job, loaded, wanted, health), passes)
+
+    def test_the_settings_backup_passes_when_a_passing_service_is_gone(self):
+        import native_runtime
+        from modules import host_backup
+
+        def listed(*paths):
+            rows = [{'id': f'source{n}', 'path': path, 'optional': True} for n, path in enumerate(paths)]
+            return {'data_mount': '/srv/x', 'host_backup': {'sources': rows, 'keep_snapshots': 3}}
+
+        own = '/etc/systemd/system/nekoserver-'
+        private = '/etc/nekoserver-backups/host.json'
+        job = ('nekoserver-host-backup.service', '/opt/x/run', 'host-snapshot', False)
+        saved = listed('/etc/fstab', own + 'upgrade-resume.service', own + 'archive.timer', '/etc/samba')
+        health = self.answers('/opt/x/run', 'host-resume', private, saved)
+        for wanted, passes in (
+            (listed('/etc/fstab', own + 'archive.timer', '/etc/samba'), True),
+            (listed('/etc/fstab', own + 'archive.timer'), False),
+        ):
+            with mock.patch.object(host_backup, 'expected', return_value=wanted):
+                self.assertIs(native_runtime.host_snapshot_ok(True, job, '--config ' + private, {}, health), passes)
+
+
 class DriveCheckTests(unittest.TestCase):
     def test_no_backup_report_is_read_past_a_refused_drive(self):
-        """The review of 0.47.2: the SSD's identity was refused, yet its backup reports
-        were read and passed."""
+        """An SSD whose identity is refused has its backup reports neither read nor passed."""
         now = time.time()
-        rows = [{'id': 'host', 'name': 'Host snapshot', 'status': 'pass', 'last_success': now - 60, 'timer': TIMER}]
+        rows = [
+            {'id': 'host', 'name': 'Server settings backup', 'status': 'pass', 'last_success': now - 60, 'timer': TIMER}
+        ]
         refused = 'Drive check failed: /srv/nekoserver is mounted with another Btrfs subvolume'
         checks = inspect({'backups': rows}, problem=lambda keys: refused if 'data_ssd' in keys else None)
         self.assertEqual(checks['mount:data_ssd']['status'], 'fail')
         self.assertNotEqual(checks['backup:host']['status'] if 'backup:host' in checks else None, 'pass')
         self.assertEqual(checks['backup:states']['status'], 'blocked')
-        self.assertIn('drive verification', checks['backup:states']['detail'])
+        self.assertIn('the check of the drives did not pass', checks['backup:states']['detail'])
         # The runtime itself reads them only from drives that pass the check every job makes.
         source = (ROOT / 'runtime/src/collect.rs').read_text()
         states = source[source.index('pub fn job_states(') : source.index('pub fn run(a: &Args)')]
@@ -164,8 +239,8 @@ class DriveCheckTests(unittest.TestCase):
         self.assertNotIn('mount_info(', states)
 
     def test_a_drive_the_runtime_refuses_is_not_passed(self):
-        """A copied LUN has the right UUID and filesystem: the old check here passed it,
-        and every backup refused it."""
+        """A copied LUN has the right UUID and filesystem but is still refused, as every
+        backup refuses it."""
         nas = 'Drive check failed: /mnt/m has the right UUID but is on another NAS disk (0x2, not 0x1)'
         checks = inspect({'backups': []}, problem=lambda keys: nas if keys == ('media_hdd',) else None)
         self.assertEqual(checks['mount:data_ssd']['status'], 'pass')
@@ -181,8 +256,8 @@ class DriveCheckTests(unittest.TestCase):
         self.assertEqual(checks['mount:distinct']['detail'], both)
 
     def test_the_usb_drive_is_the_nas_disk_setup_chose(self):
-        """The review of 0.47.2's sweep: the USB backup drive passed on its UUID alone, so a
-        restored or copied NAS LUN mounted in its place passed too."""
+        """The USB backup drive is not passed on its UUID alone: a restored or copied NAS LUN
+        mounted in its place must fail."""
         other = 'Drive check failed: /mnt/usb has the right UUID but is on another NAS disk (0x2, not 0x1)'
         with mock.patch.object(acceptance.health, 'mount_info', return_value={'status': 'mounted'}):
             checks = inspect({'backups': []}, problem=lambda keys: other if keys == ('usb',) else None)
@@ -214,9 +289,8 @@ class DriveCheckTests(unittest.TestCase):
         asked.assert_called_once_with({}, ('data_ssd',), writable=True)
 
     def test_the_ssd_and_the_hdd_must_take_new_files(self):
-        """Deep check 431 (seen with the real runtime and a loop drive mounted read-only):
-        the drive setup chose, turned read-only by Linux after write errors, passed as
-        mounted. The USB drive is judged by its identity alone."""
+        """A drive setup chose that Linux turned read-only after write errors fails. The USB
+        drive is judged by its identity alone."""
         asked = []
 
         def ask(project, config, args):
@@ -231,9 +305,8 @@ class DriveCheckTests(unittest.TestCase):
 
 class ShownUnitsTests(unittest.TestCase):
     def test_a_mount_unit_with_a_dash_is_read_as_either_systemd_prints_it(self):
-        """Seen on the rig (systemd 262): `systemctl show` quotes a name with an escaped
-        dash, so the Docker guard of the usual media drive (/mnt/nekoserver-media) never
-        matched and the acceptance check failed."""
+        """Newer systemd's `systemctl show` quotes a name with an escaped dash; the Docker
+        guard of the usual media drive (/mnt/nekoserver-media) must still match."""
         unit = r'mnt-nekoserver\x2dmedia.mount'
         older = 'srv-nekoserver.mount ' + unit
         newer = r'srv-nekoserver.mount "mnt-nekoserver\\x2dmedia.mount"'
@@ -244,10 +317,9 @@ class ShownUnitsTests(unittest.TestCase):
 
 
 class ImmichContainerTests(unittest.TestCase):
-    """Seen on the rig (0.47.3): the check of Immich's running containers read a list that
-    0.47.1 had removed (recovery_tools.IMMICH_BINDINGS). The error was taken for a bad
-    container, so every Immich container failed, and with it the home addresses' step
-    (gateway_lan) on every server with Immich."""
+    """The check of Immich's running containers: an error reading what to compare with must
+    never be taken for a bad container, or every Immich container fails, and with it the
+    home addresses' step (gateway_lan)."""
 
     def checked(self, server_target, database_target, read_only=()):
         """`read_only`: the services whose folder Docker mounted read-only."""
@@ -288,7 +360,7 @@ class ImmichContainerTests(unittest.TestCase):
         self.assertEqual(states['container:database'], 'pass')
 
     def test_photos_or_a_database_immich_cannot_write_to_fail(self):
-        """Review of 0.51.2: the folders were the right ones, so a read-only mount passed."""
+        """The right folders mounted read-only fail."""
         for service in ('immich-server', 'database'):
             states = self.checked('/data', '/var/lib/postgresql/data', read_only=(service,))
             self.assertEqual(states.pop('container:' + service), 'fail')
@@ -296,8 +368,8 @@ class ImmichContainerTests(unittest.TestCase):
 
 
 class AppDataContainerTests(unittest.TestCase):
-    """Review of 0.51.2: Jellyfin's settings and Navidrome's database are written by the
-    app: their folder mounted read-only passed the container check, on its path alone."""
+    """Jellyfin's settings and Navidrome's database are written by the app, so their folder
+    mounted read-only fails the container check, whatever its path."""
 
     def checked(self, read_only=()):
         """Jellyfin's and Navidrome's containers as setup makes them; `read_only`: the
@@ -354,10 +426,10 @@ class AppDataContainerTests(unittest.TestCase):
 
 
 class LibraryWriterContainerTests(unittest.TestCase):
-    """Deep check 426: Sonarr, Radarr, Lidarr and qBittorrent import, rename and download
-    into the library, but their library mounted read-only passed the container check on
-    its path alone. A monthly update checks them that way, and they stay that way when it
-    cannot open them up again (an app slow to answer) until its resume does."""
+    """Sonarr, Radarr, Lidarr and qBittorrent import, rename and download into the library,
+    so their library mounted read-only fails the container check, whatever its path. A
+    monthly update leaves them that way when it cannot open them up again (an app slow to
+    answer) until its resume does."""
 
     def checked(self, read_only=()):
         """The four apps' containers as setup makes them; `read_only`: the apps whose
@@ -372,8 +444,8 @@ class LibraryWriterContainerTests(unittest.TestCase):
                 app: [
                     (cfg['data_mount'] + '/appdata/' + app, '/config', True),
                     (
-                        str(music if app == 'lidarr' else films),
-                        '/data',
+                        str(music if app == 'lidarr' else films / 'downloads' if app == 'qbittorrent' else films),
+                        '/data/downloads' if app == 'qbittorrent' else '/data',
                         not (app in read_only and app != 'qbittorrent'),
                     ),
                 ]

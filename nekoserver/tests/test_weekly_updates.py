@@ -1,10 +1,12 @@
-"""0.42.0: app updates leave the monthly run. A daily check finds new versions, the weekly
+"""App updates are not part of the monthly run. A daily check finds new versions, the weekly
 update night installs each app's version once it has settled (one app at a time, a
 snapshot of it first, checks after, undone on failure), "Update now" on the dashboard
 goes through the same steps, and the monthly run is a check of every backup copy."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -65,6 +67,48 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn('format!("nekoserver-update-now@{app}:{sig}.service")', control)
         self.assertIn('"systemctl", "start", "--no-block"', control)
 
+    def test_the_system_s_own_updates_have_a_job_that_asks_no_questions(self):
+        unit = maintenance.definitions(config(), BIN, GUARD)['nekoserver-system-update@.service']
+        self.assertIn(f'ExecStart={BIN} system-update --kind %i --config {GUARD}', unit)
+        self.assertIn('Environment=DEBIAN_FRONTEND=noninteractive', unit)
+        # The system's usual file mode: the jobs' own 0077 would leave installed files unreadable.
+        self.assertIn('UMask=0022', unit)
+        # Docker's package restarts Docker while it is installed: that must not stop this job.
+        self.assertIn('Wants=docker.service', unit)
+        self.assertNotIn('Requires=docker.service', unit)
+        # Nor does a drive that drops out for a moment (a USB apps SSD, a media drive): the
+        # job checks the drives as it starts, and a drive lost later costs only the report.
+        self.assertNotIn('RequiresMountsFor', unit)
+        # zypper waits for another zypper or PackageKit instead of failing at once, also in
+        # the System tab's daily check.
+        self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=600\n', unit)
+        check = maintenance.definitions(config(), BIN, GUARD)['nekoserver-system-check.service']
+        self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=300\n', check)
+        # The look a start catches up on waits for the network, or dnf cannot answer.
+        self.assertIn('After=network-online.target\nWants=network-online.target\n', check)
+        # The System tab looks again after the restart that finished the updates, and the
+        # job asks it to look when no restart follows.
+        self.assertIn('OnBootSec=10min\n', maintenance.definitions(config(), BIN, GUARD)[maintenance.SYSTEM_TIMER])
+        source = (ROOT / 'runtime/src/system_update.rs').read_text()
+        self.assertIn('if after != After::Restart {\n', source)
+        for key in ('security_updates', 'system_updates_monthly'):
+            maintenance.options(config(**{key: False}))
+            settings = config(**{key: 'yes'})
+            with self.assertRaisesRegex(RuntimeError, key):
+                maintenance.options(settings)
+
+    def test_an_upgrade_is_not_stopped_by_docker_or_a_media_drive_that_drops_out(self):
+        units = maintenance.definitions(config(), BIN, GUARD)
+        data, media = config()['data_mount'], config()['media_mount']
+        for name in ('nekoserver-upgrade@.service', maintenance.UPGRADE_RESUME):
+            unit = units[name]
+            self.assertIn('Wants=docker.service', unit)
+            self.assertNotIn('Requires=docker.service', unit)
+            self.assertIn(f'RequiresMountsFor={data}\n', unit)
+        self.assertNotIn(media, units['nekoserver-upgrade@.service'])
+        # The way back waits at boot for the media drive the setup it runs needs.
+        self.assertIn(f'RequiresMountsFor={media}\n', units[maintenance.UPGRADE_RESUME])
+
     def test_settling_days_and_the_update_day_are_checked(self):
         self.assertEqual(maintenance.options(config(settle_days=3))['settle_days'], 3)
         for bad in (0, 31, '7', True):
@@ -109,11 +153,32 @@ class SignInTests(unittest.TestCase):
         with mock.patch.object(account_setup, 'signs_in', side_effect=RuntimeError('the app did not accept it')):
             self.assertEqual(self.signin(), self.tool.REFUSED)
         self.assertIn('jellyfin: the saved login was not accepted (the app did not accept it)', self.said)
+        # An app slow or restarting at that moment has refused nothing: it is "not checked".
+        for failure in (
+            account_setup.NotAnswering(0, 60),
+            account_setup.NotRunning('not running'),
+            account_setup.HTTPFailure(503),
+            account_setup.HTTPFailure(429),
+            subprocess.TimeoutExpired('docker', 60),
+        ):
+            with self.subTest(failure=failure), mock.patch.object(account_setup, 'signs_in', side_effect=failure):
+                self.assertEqual(self.signin(), self.tool.NOT_CHECKED)
+        with mock.patch.object(account_setup, 'signs_in', side_effect=account_setup.HTTPFailure(401)):
+            self.assertEqual(self.signin(), self.tool.REFUSED)
+        # A running app that answers the sign-in with its own server error (a broken database
+        # update, say) is said as that: the update asks again, then undoes it.
+        with mock.patch.object(account_setup, 'signs_in', side_effect=account_setup.HTTPFailure(500)):
+            self.assertEqual(self.signin(), self.tool.SERVER_ERROR)
+        # A media manager that has not written its API key yet (it is starting) refused nothing either.
+        with self.assertRaises(account_setup.NotRunning):
+            account_setup.arr(None, {}, {'data_mount': str(self.settings.parent)}, 'radarr')
         self.assertEqual(self.signin('not-an-app'), self.tool.NO_LOGIN)
         # The exit codes are the ones the runtime reads (maintenance.rs signs_in).
         source = (ROOT / 'runtime/src/maintenance.rs').read_text()
-        self.assertIn('0 => Some(true),', source)
-        self.assertIn('1 => {', source)
+        self.assertIn('0 => Signin::Yes,', source)
+        self.assertIn('1 => Signin::Refused,', source)
+        self.assertIn('4 => Signin::NotChecked,', source)
+        self.assertIn('5 => Signin::ServerError,', source)
 
     def test_it_never_makes_or_resets_an_account(self):
         entry = {'username': 'admin', 'password': 'pw', 'allow_create': True, 'state': 'verified'}
@@ -200,14 +265,13 @@ class SignInTests(unittest.TestCase):
         self.assertEqual(proved.call_args.kwargs, {'quarantined': True})
 
     def test_a_nextcloud_account_name_with_a_space_is_checked_too(self):
-        # The audit of 0.45.6: the command filter refused "Mary Smith", so the update's
-        # login check could not run for that administrator.
+        # The command filter takes a name with a space ("Mary Smith"), or the update's login
+        # check cannot run for that administrator.
         import re
 
         for word in ('Mary Smith', "o'brien", '--', 'twofactorauth:state'):
             self.assertTrue(re.fullmatch(account_setup.ARGUMENT, word), word)
-        # 0.45.8: names Nextcloud and setup accept but the filter refused (the first
-        # character); every name the account check accepts passes it.
+        # Every name the account check accepts (whatever its first character) passes it.
         import account_store
 
         for word in ('.alice', '_admin', '@home', "'tis", 'a.b'):
@@ -227,7 +291,7 @@ class SignInTests(unittest.TestCase):
             mock.patch.object(account_setup.store, 'get', return_value={'username': 'a', 'password': 'p'}),
             mock.patch.object(account_setup, 'verify_project', return_value=8080),
             mock.patch.object(account_setup, 'wait'),
-            mock.patch.object(account_setup, 'nextcloud', return_value=account_setup.NEXTCLOUD_TWO_FACTOR),
+            mock.patch.object(account_setup, 'nextcloud', return_value=account_setup.NOT_TRIED_TWO_FACTOR),
         ):
             self.assertIsNone(
                 account_setup.signs_in({}, 'nextcloud', client_factory=lambda app, port=None: mock.Mock())
@@ -243,6 +307,33 @@ class SignInTests(unittest.TestCase):
     def test_without_sudo_nothing_is_tried(self):
         with mock.patch.object(self.tool.os, 'geteuid', return_value=1000):
             self.assertEqual(self.signin(), self.tool.NO_LOGIN)
+
+
+class RestartCheckTests(unittest.TestCase):
+    """The System tab asks dnf needs-restarting on Fedora and RHEL; setup installs it."""
+
+    def test_each_family_names_its_package(self):
+        import host
+
+        self.assertEqual(host.Fedora.packages['needs-restarting'], 'dnf5-plugins')
+        self.assertEqual(host.Rhel.packages['needs-restarting'], 'dnf-plugins-core')
+        self.assertEqual(host.Rhel.packages['docker'], host.Fedora.packages['docker'])
+
+    def test_installed_on_fedora_and_rhel_only(self):
+        for name, installs in (('fedora', True), ('rhel', True), ('debian', False), ('arch', False)):
+            family = mock.Mock()
+            family.name = name
+            maintenance.restart_check(print, family)
+            self.assertEqual(family.install.call_args_list, [mock.call(['needs-restarting'])] if installs else [])
+
+    def test_a_failed_install_is_said_and_setup_goes_on(self):
+        family = mock.Mock()
+        family.name = 'fedora'
+        family.install.side_effect = RuntimeError('Installing needs-restarting failed: no network')
+        said = []
+        maintenance.restart_check(said.append, family)
+        self.assertEqual(len(said), 1)
+        self.assertIn('no network', said[0])
 
 
 if __name__ == '__main__':

@@ -1,8 +1,10 @@
-"""An installation drive for a group (0.50.0): the apps of Photos, Movies and shows, Music
-or Nextcloud keep their settings and databases on another drive than the apps' own. The
-folders stay where they are for every other part of NekoServer: each app's folder on its
-drive is mounted at its usual place."""
+"""An installation drive for a group: the apps of Photos, Films and shows, Music or Nextcloud keep
+their settings and databases on another drive than the apps' own. The folders stay where they
+are for every other part of NekoServer: each app's folder on its drive is mounted at its usual
+place."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import copy
 import os
 import sys
 import tempfile
@@ -44,9 +46,11 @@ class TableTests(unittest.TestCase):
         self.assertEqual(placement.table(config)['photos']['install'], 'd3')
         # The drive is one setup mounts and every job checks.
         self.assertEqual(neko_common.drives_in_use(config), ['d3'])
-        # Movies and shows takes the apps that find and download with it.
+        # Films and shows takes the apps that find and download with it.
         elsewhere = placement.apps_elsewhere(settings(install={'movies': 'd3'}))
-        self.assertEqual(sorted(elsewhere), ['jellyfin', 'prowlarr', 'qbittorrent', 'radarr', 'seerr', 'sonarr'])
+        self.assertEqual(
+            sorted(elsewhere), ['bazarr', 'jellyfin', 'prowlarr', 'qbittorrent', 'radarr', 'seerr', 'sonarr']
+        )
         self.assertEqual(sorted(placement.apps_elsewhere(settings(install={'music': 'd3'}))), ['lidarr', 'navidrome'])
 
     def test_nothing_says_so_on_every_other_server(self):
@@ -93,7 +97,7 @@ class FstabTests(unittest.TestCase):
             'bind,nofail,x-systemd.requires-mounts-for=/mnt/nekoserver-drives/d3,'
             'x-systemd.requires-mounts-for=/srv/nekoserver 0 0',
         )
-        with self.assertRaisesRegex(RuntimeError, 'spaces'):
+        with self.assertRaisesRegex(RuntimeError, 'with a space in its name: /mnt/a b'):
             storage.installed_line(Path('/mnt/a b'), target, drive, Path('/srv/nekoserver'))
 
     def test_the_block_is_setups_own_and_the_rest_of_the_file_is_as_it_was(self):
@@ -104,7 +108,9 @@ class FstabTests(unittest.TestCase):
         self.assertEqual(storage.with_block(once, begin, end, ['line one', 'line two']), once)  # no change, no growth
         self.assertEqual(storage.with_block(once, begin, end, ['other']), theirs + f'{begin}\nother\n{end}\n')
         self.assertEqual(storage.with_block(once, begin, end, []), theirs)
-        with self.assertRaisesRegex(RuntimeError, 'without its end line'):
+        with self.assertRaisesRegex(
+            RuntimeError, 'is missing, so setup cannot tell which lines are its own and does not change the file'
+        ):
             storage.with_block(theirs + begin + '\nline\n', begin, end, [])
 
 
@@ -147,7 +153,7 @@ class MountTests(unittest.TestCase):
         text = self.fstab.read_text()
         self.assertTrue(text.startswith('UUID=abc / ext4 defaults 0 1\n' + storage.INSTALL_BEGIN))
         self.assertIn(f'{self.source} {self.target} none bind,nofail,', text)
-        self.assertIn('immich: its settings are kept on the drive at', self.logs[0])
+        self.assertIn('Immich: its settings are kept on the drive at', self.logs[0])
         # Again: nothing is written, mounted or said twice.
         self.calls.clear()
         self.mount().assert_not_called()
@@ -156,7 +162,7 @@ class MountTests(unittest.TestCase):
     def test_an_app_that_is_set_up_on_the_apps_drive_is_never_moved(self):
         self.target.mkdir(parents=True)
         (self.target / 'library.db').write_text('x')
-        with self.assertRaisesRegex(RuntimeError, 'immich already keeps its settings on the drive of the apps'):
+        with self.assertRaisesRegex(RuntimeError, 'Immich already keeps its settings on the apps drive'):
             self.mount()
         self.assertEqual(self.calls, [])
         self.assertNotIn(storage.INSTALL_BEGIN, self.fstab.read_text())
@@ -199,7 +205,7 @@ class DockerTests(unittest.TestCase):
         self.assertIn(
             'After=srv-nekoserver.mount mnt-nekoserver-media.mount srv-nekoserver-appdata-immich.mount\n', placed
         )
-        # Needed and bound to: the two drives only, as before.
+        # Needed and bound to: the two drives only.
         for text in (plain, placed):
             self.assertIn('RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media\n', text)
             self.assertIn('BindsTo=srv-nekoserver.mount mnt-nekoserver-media.mount\n', text)
@@ -219,13 +225,13 @@ class PageTests(unittest.TestCase):
         self.addCleanup(drive_table.INSTALL_AHEAD.clear)
         self.said = []
         self.context = SimpleNamespace(config=settings(), log=self.said.append)
-        # The offer is off in 0.50.0 (moves to 0.51.x); the code it uses is tested with it on.
+        # The offer is switched off for now; the code it uses is tested with it on.
         offer = mock.patch.object(storage, 'OFFER_GROUP_INSTALLS', True)
         offer.start()
         self.addCleanup(offer.stop)
 
     def test_0_50_0_offers_no_installation_drive_for_one_group(self):
-        # Gate runs C9 and C16 failed on it: the page offers one drive for all the apps.
+        # The page offers one drive for all the apps.
         with mock.patch.object(storage, 'OFFER_GROUP_INSTALLS', False):
             with mock.patch.object(storage, 'page_fields', return_value={'photos': 'x', 'music': 'x'}):
                 self.assertEqual(storage.installs_asked(settings()), [])
@@ -272,8 +278,8 @@ class PageTests(unittest.TestCase):
                 storage.settle_installs(self.context)
         placed.assert_called_once_with(self.context.config, ROW)
         self.assertEqual(self.context.config['install'], {'photos': 'd3'})
-        self.assertIn('Immich: installed on drive 4 (sdd1: 238 GB SSD, Fast), a drive of its own', self.said)
-        self.assertIn('Nextcloud: kept on the apps drive, where its settings already are', self.said)
+        self.assertIn('Immich: installed on drive 4 (sdd1: 238 GB SSD, Fast), a drive of its own.', self.said)
+        self.assertIn('Nextcloud: kept on the apps drive, where its settings already are.', self.said)
         self.assertEqual(self.drive_table.INSTALL_AHEAD, {})
 
     def test_the_review_names_the_drive(self):
@@ -323,7 +329,9 @@ class GivenUpTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as stopped:
             storage.installation_drives_connected(config, str(self.root) + '/no-such-')
         said = str(stopped.exception)
-        self.assertIn('The drive that Immich are installed on is not connected (UUID fast-0003).', said)
+        self.assertIn(
+            'The drive that Immich is installed on is not connected (UUID fast-0003), so setup stops here.', said
+        )
         self.assertIn('If it is lost, run  sudo bash install.sh  in a terminal on the server: it asks', said)
         self.assertNotIn('my-config.json', said)
         self.assertIn('it restores into a new folder, never over an app', said)
@@ -333,7 +341,7 @@ class GivenUpTests(unittest.TestCase):
         storage.installation_drives_connected(settings(), str(self.root) + '/no-such-')
 
     def test_a_lost_drive_is_given_up_when_the_person_says_so(self):
-        # Gate run C10: the person is asked, never told to edit the settings file.
+        # The person is asked, never told to edit the settings file.
         asked = []
 
         def lost(apps, uuid):
@@ -342,7 +350,7 @@ class GivenUpTests(unittest.TestCase):
 
         config = settings(install={'photos': 'd3', 'music': 'd3'})
         storage.installation_drives_connected(config, str(self.root) + '/no-such-', asked=lost)
-        self.assertEqual(asked, [('Immich, Lidarr, Navidrome', 'fast-0003')])
+        self.assertEqual(asked, [('Immich, Lidarr and Navidrome', 'fast-0003')])
         self.assertEqual((config['install'], sorted(config['storage'])), ({}, ['data_ssd', 'media_hdd']))
         # Files of an app still kept there: the drive stays named (its mount says it is missing).
         config = settings(install={'photos': 'd3'}, locations={'movies': 'd3'})
@@ -353,6 +361,48 @@ class GivenUpTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             storage.installation_drives_connected(config, str(self.root) + '/no-such-', asked=lambda a, u: False)
         self.assertEqual(config, settings(install={'photos': 'd3'}))
+
+    def test_two_lost_drives_and_a_no_to_the_second_change_nothing(self):
+        """Every drive is asked about before the first is given up: "Nothing was changed." is true."""
+        two = {'install': {'photos': 'd3', 'music': 'd4'}}
+        config = settings(**two)
+        config['storage']['d4'] = {'uuid': 'slow-0004', 'fstype': 'ext4'}
+        before = copy.deepcopy(config)
+        with self.assertRaisesRegex(RuntimeError, 'Nothing was changed'):
+            storage.installation_drives_connected(
+                config, str(self.root) + '/no-such-', asked=lambda _apps, uuid: uuid == 'fast-0003'
+            )
+        self.assertEqual(config, before)
+        # Both lost: both are given up.
+        storage.installation_drives_connected(config, str(self.root) + '/no-such-', asked=lambda _apps, _uuid: True)
+        self.assertEqual((config['install'], sorted(config['storage'])), ({}, ['data_ssd', 'media_hdd']))
+
+    def test_a_refusal_promises_nothing_was_changed_only_while_that_is_true(self):
+        """The step opens the drives before it can see whose files are on them: a refusal after
+        that says what is true then, never "Nothing was changed."""
+        config = settings(locations={'music': 'ssd'})
+        for changed, promise in ((False, storage.NOTHING_CHANGED), (True, storage.FILES_LEFT)):
+            context = SimpleNamespace(config=config, log=self.said.append, drives_changed=changed)
+            with self.assertRaises(RuntimeError) as stopped:
+                storage.same_place(context, 'music', 'the music', 'ssd', ['media'])
+            self.assertTrue(str(stopped.exception).endswith(promise))
+            with self.assertRaises(RuntimeError) as stopped:
+                storage.where_kept(context, 'music', 'the music', ['ssd', 'media'])
+            self.assertTrue(str(stopped.exception).endswith(promise))
+
+    def test_one_app_still_on_its_drive_leaves_every_other_folder_closed(self):
+        """Every folder is looked at before the first is opened again."""
+        other = self.root / 'apps/appdata/navidrome'
+        other.mkdir(parents=True)
+        lines = self.text.splitlines()
+        lines.insert(2, f'/mnt/nekoserver-drives/d4/nekoserver/appdata/navidrome {other} none bind 0 0')
+        text, opened = '\n'.join(lines), mock.Mock()
+        with (
+            mock.patch.object(storage.os.path, 'ismount', side_effect=lambda path: str(path) == str(other)),
+            self.assertRaisesRegex(RuntimeError, 'Nothing was changed'),
+        ):
+            storage.given_up(text, [], self.said.append, opened)
+        opened.assert_not_called()
 
 
 class SpaceTests(unittest.TestCase):
@@ -455,8 +505,8 @@ class UninstallTests(unittest.TestCase):
 
 
 class SealedMountFolderTests(unittest.TestCase):
-    """Gate runs C9 and C16: with the drive of a group away at the start, Docker made the
-    apps' folders on the system disk under its mount folder, and Lidarr started there."""
+    """With the drive of a group away at the start, Docker must not make the apps' folders on the
+    system disk under its mount folder and start the apps there."""
 
     def test_the_empty_folder_of_a_drive_beyond_the_two_is_closed_before_mounting(self):
         calls = []

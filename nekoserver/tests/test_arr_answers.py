@@ -3,6 +3,7 @@ the app's JSON (a web page, an object where a list belongs) is said plainly and 
 other apps are still connected, never a Python traceback that stops the step.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import sys
 import tempfile
@@ -54,7 +55,9 @@ class OddArrAnswers(unittest.TestCase):
                 mock.patch.object(connect.account_store, 'get', return_value={'username': 'u', 'password': 'p'}),
                 redirect_stdout(StringIO()) as said,
             ):
-                with self.assertRaisesRegex(RuntimeError, 'Download-client setup incomplete: sonarr'):
+                with self.assertRaisesRegex(
+                    RuntimeError, "The download app couldn't be connected to every app: sonarr"
+                ):
                     connect.configure_download_clients(root, False, apps=('sonarr',), verify_qbit=False)
                 self.assertIn('not what its API gives', said.getvalue())
 

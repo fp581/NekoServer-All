@@ -1,9 +1,12 @@
 """Verify the native runtime built for this release (by install.sh on this PC, or the
 static release build) and deploy it without compiling as root."""
 
+from translatable import filled, listed, technical
 import hashlib, json, os, platform, re, subprocess, sys, time
 from pathlib import Path
+import selinux_policy
 from neko_common import (
+    without_stop,
     RECOVERY,
     SHARED,
     SYSTEMD_UNITS,
@@ -11,6 +14,7 @@ from neko_common import (
     atomic_json,
     atomic_write,
     fetch,
+    photo_schedule,
     release_rank,
     safe_path,
 )
@@ -18,6 +22,8 @@ from neko_common import (
 TARGET = 'x86_64-unknown-linux-musl'  # the static release build
 TARGETS = (TARGET, 'x86_64-unknown-linux-gnu')  # ... or this PC's own, as install.sh builds it
 NAME = 'nekoserver-runtime'
+# On the apps drive: one folder per release for the runtime the backup and maintenance services run.
+RUNTIME_HOME = 'installer/runtime'
 SOURCES = ('Cargo.toml', 'Cargo.lock', 'build.py', 'src/shared.json')
 
 
@@ -26,7 +32,7 @@ BUILD_RECORD = 'build.json'
 
 
 def expected_sources(root):
-    # Every Rust source, those in folders of their own too (src/cardset/, 0.51.0).
+    # Every Rust source, those in folders of their own too (src/cardset/).
     return {*SOURCES, *[str(p.relative_to(root)) for p in (root / 'src').rglob('*.rs')]}
 
 
@@ -80,14 +86,14 @@ def record_problem(root, record):
     program is downloaded: a folder with other sources (a checkout with changes of its
     own) fetched tens of MB only to throw them away."""
     if not isinstance(record, dict):
-        return 'its build record is not one'
+        return 'its record of how it was built cannot be read'
     if record.get('version') != VERSION:
         return f'it was built for {record.get("version")}, not {VERSION}'
     if record.get('target') != TARGET or record.get('static') is not True:
-        return 'it is not the static release build'
+        return 'it is another kind of build than a release has'
     hashes = record.get('source_sha256')
     if not isinstance(hashes, dict) or set(hashes) != expected_sources(root):
-        return 'its build record lists other source files than this folder has'
+        return 'it was built from other files than this folder has'
     for rel in sorted(hashes):
         if hashlib.sha256((root / rel).read_bytes()).hexdigest() != hashes[rel]:
             return f'it was built from another {rel} than this folder has'
@@ -97,7 +103,7 @@ def record_problem(root, record):
 def binary_problem(record, blob):
     """Why the downloaded program is not the one its record describes, or None."""
     if hashlib.sha256(blob).hexdigest() != record.get('binary_sha256') or blob[:6] != b'\x7fELF\x02\x01':
-        return 'the program is not the one its build record describes'
+        return 'the download is damaged or is another program'
     return None
 
 
@@ -113,17 +119,27 @@ def tell_progress(**state):
 def take_release_build(project, get=fetch, run=subprocess.run, say=print):
     """Put the release build's runtime and its record in this folder (runtime/bin and
     build.json), when it can be downloaded and passes every check; True then. Otherwise
-    says why in one line and changes nothing: install.sh compiles it."""
+    says why in one line and changes nothing: install.sh compiles it. False when it is not
+    of this folder or this PC, None when it could not be downloaded (the next run tries
+    again)."""
     root = Path(project) / 'runtime'
     url = lambda name: RELEASE_DOWNLOAD.format(version=VERSION, name=name)  # noqa: E731
+    offline = False
     try:
-        record = json.loads(get(url(RELEASE_RECORD), 'The runtime\'s build record', LARGEST_RECORD, timeout=60))
+        record = json.loads(
+            get(
+                url(RELEASE_RECORD),
+                "Downloading the record of NekoServer's background program",
+                LARGEST_RECORD,
+                timeout=60,
+            )
+        )
         problem = record_problem(root, record)
         if problem is None:
-            blob = get(url(RELEASE_BINARY), 'The release\'s runtime', LARGEST_RUNTIME, timeout=600)
+            blob = get(url(RELEASE_BINARY), "Downloading NekoServer's background program", LARGEST_RUNTIME, timeout=600)
             problem = binary_problem(record, blob)
     except (RuntimeError, OSError, ValueError) as exc:
-        problem = f'it could not be downloaded ({exc})'
+        problem, offline = f'it could not be downloaded. {without_stop(exc)}', True
     if problem is None:
         (root / 'bin').mkdir(exist_ok=True)
         trial = root / 'bin' / ('.' + NAME + '.download')
@@ -134,12 +150,15 @@ def take_release_build(project, get=fetch, run=subprocess.run, say=print):
             atomic_write(root / BUILD_RECORD, (json.dumps(record, indent=2) + '\n').encode(), 0o644)
             hand_over(root)
             tell_progress(runtime='ready', source='downloaded')
-            say(f'Using the runtime the release build made for {VERSION} (checked against its build record).')
+            say(f"NekoServer's background program for {VERSION} is downloaded and checked.")
             return True
         trial.unlink(missing_ok=True)
-        problem = 'it does not start on this PC'
-    say(f'The release\'s ready-made runtime is not used: {problem}. It is compiled here instead.')
-    return False
+        problem = 'it does not start on this server'
+    say(
+        "The ready-made copy of NekoServer's background program is not used, so setup compiles the program here, which takes "
+        f'a few minutes. The reason: {without_stop(problem)}.'
+    )
+    return None if offline else False
 
 
 def hand_over(root):
@@ -154,47 +173,56 @@ def hand_over(root):
 
 
 def backend(config):
-    """Scheduled jobs always use the bundled Rust runtime since v0.21.1.
+    """Scheduled jobs always use the bundled Rust runtime.
 
-    The Python fallback was removed. Older configs that say runtime.backend=python,
-    or have no runtime setting, are treated as Rust; rerunning the installer
-    rewrites their units. install.sh already requires x86_64, which the bundled
-    runtime supports.
+    There is no Python fallback: settings that say runtime.backend=python, or have no
+    runtime setting, are treated as Rust; rerunning the installer rewrites their units.
+    install.sh already requires x86_64, which the bundled runtime supports.
     """
     options = config.get('runtime', {})
     if not isinstance(options, dict):
-        raise RuntimeError('runtime must be an object')
+        raise RuntimeError(
+            '"runtime" in my-config.json must be a group of settings, {...}. Setup stops until it is fixed.'
+        )
     value = options.get('backend', 'rust')
     if value not in ('rust', 'python'):
-        raise RuntimeError('runtime.backend must be rust')
+        raise RuntimeError('"backend" under "runtime" in my-config.json must be "rust". Setup stops until it is fixed.')
     return 'rust'
 
 
 # How to get a runtime built from this release's sources: said wherever there is none yet,
 # or one built from other sources.
-BUILD_IT = 'run  sudo bash install.sh  (it builds the runtime), or  python3 runtime/build.py'
+BUILD_IT = 'Run  sudo bash install.sh : it builds the program, then runs setup.'
+
+
+OTHER_BUILD = (
+    "NekoServer's background program was built from other files than this NekoServer folder has, so this part of setup stops here. "
+    + BUILD_IT
+)
 
 
 def payload(project, config):
     backend(config)
     if platform.system() != 'Linux' or platform.machine() != 'x86_64':
-        raise RuntimeError('The bundled Rust runtime requires x86_64 Linux')
+        raise RuntimeError('NekoServer runs only on Linux on a 64-bit PC (x86-64), so setup stops here.')
     root = safe_path(Path(project) / 'runtime')
     if not (root / BUILD_RECORD).is_file() or not (root / 'bin' / NAME).is_file():
-        raise RuntimeError('The runtime is not built yet in ' + str(root) + ': ' + BUILD_IT)
+        raise RuntimeError(f"NekoServer's background program is not built yet in {root}. {BUILD_IT}")
     manifest = json.loads(safe_path(root / BUILD_RECORD).read_text())
     if manifest.get('version') != VERSION or manifest.get('target') not in TARGETS:
-        raise RuntimeError('Native build identity does not match this release')
+        raise RuntimeError(OTHER_BUILD)
     binary = safe_path(root / 'bin' / NAME).read_bytes()
     if hashlib.sha256(binary).hexdigest() != manifest.get('binary_sha256') or binary[:6] != b'\x7fELF\x02\x01':
-        raise RuntimeError('Native executable checksum or format mismatch')
+        raise RuntimeError(
+            f"NekoServer's background program in {root} is damaged, so this part of setup stops here. {BUILD_IT}"
+        )
     expected = expected_sources(root)
     hashes = manifest.get('source_sha256', {})
     if set(hashes) != expected:
-        raise RuntimeError('Native build source manifest is incomplete')
+        raise RuntimeError(OTHER_BUILD)
     for rel in expected:
         if hashlib.sha256(safe_path(root / rel).read_bytes()).hexdigest() != hashes[rel]:
-            raise RuntimeError('The runtime was built from other sources than these: ' + BUILD_IT)
+            raise RuntimeError(OTHER_BUILD)
     return binary
 
 
@@ -207,11 +235,29 @@ def ask_runtime(project, config, args, timeout=60, run=subprocess.run):
     return done.returncode, ((done.stdout or '') + (done.stderr or '')).strip()
 
 
+# The words the runtime puts around a failed check's reason (runtime/src/main.rs and
+# common.rs), taken off here: what the two programs agree on, so the runtime's words are
+# changed only together with these.
+RUNTIME_FAILED = 'NekoServer runtime failed: '
+NO_SUCCESS = ' No success recorded.'
+
+
+# How the runtime names a failure's id on a line of its own, before the reason's line
+# (runtime/src/main.rs REASON_ID_LINE). A runtime of 2.0.0-rc.13 or earlier writes none.
+REASON_ID_LINE = 'NekoServer runtime reason id: '
+
+
+def reason_id_of(said):
+    """The id the runtime gave its failure (a known_fixes id, such as 'drive_missing'), or None."""
+    found = [line.strip() for line in (said or '').splitlines() if line.strip().startswith(REASON_ID_LINE)]
+    return found[-1].removeprefix(REASON_ID_LINE) or None if found else None
+
+
 def reason_of(said, fallback):
     """Why one of the runtime's checks refused, from what it said: its last line, without
     the "NekoServer runtime failed:" around it."""
     line = (said or '').strip().splitlines()[-1].strip() if (said or '').strip() else ''
-    line = line.removeprefix('NekoServer runtime failed: ').removesuffix(' No success recorded.')
+    line = line.removeprefix(RUNTIME_FAILED).removesuffix(NO_SUCCESS)
     return line or fallback
 
 
@@ -221,8 +267,8 @@ RECORD_SUFFIX = '.build.json'  # next to each copy NekoServer deploys: the build
 def recorded_copy(target):
     """True when the copy at target is exactly the build its record beside it describes:
     NekoServer put it there and nothing changed it since. No record, one that cannot be
-    read, or one naming another build (someone's own copy, a changed one, or one from a
-    release before 0.38.0) means the copy is left alone."""
+    read, or one naming another build (someone's own copy, a changed one, or one from an
+    old release that wrote no record) means the copy is left alone."""
     target = Path(target)
     try:
         value = json.loads(Path(str(target) + RECORD_SUFFIX).read_text())
@@ -235,12 +281,19 @@ def recorded_copy(target):
     )
 
 
-def deploy(project, config, destination):
+def deploy_on_ssd(config):
+    """This release's runtime put in the app SSD's folder for this version
+    (installer/runtime/v<version>), where the backup and maintenance services run it."""
+    return deploy(Path(__file__).resolve().parent, config, Path(config['data_mount']) / RUNTIME_HOME / ('v' + VERSION))
+
+
+def deploy(project, config, destination, any_user=False):
     """Put this release's runtime at destination. A copy NekoServer put there itself (its
     build record beside it names exactly that build) is replaced when the runtime was built
     again from other sources, as after `git pull` into the same folder; a copy with no
     record, or one its record does not describe (someone's own, a changed one, or one from
-    a release before 0.38.0), is never overwritten."""
+    an old release that wrote no record), is never overwritten. `any_user`: a service with a
+    user of its own runs it (open_to_services)."""
     blob = payload(project, config)
     target = safe_path(Path(destination) / NAME)
     record = Path(str(target) + RECORD_SUFFIX)
@@ -248,19 +301,35 @@ def deploy(project, config, destination):
     if target.exists() and target.read_bytes() != blob:
         if not recorded_copy(target):
             raise RuntimeError(
-                f'The runtime copy at {target} differs from the one in this release (same version {VERSION}) '
-                'and NekoServer did not put it there (or it was changed since): if this release is the newer '
-                f'download (its runtime was rebuilt), move the old copy away (sudo mv {target} {target}.old) and '
-                'run setup again; a file you put there yourself is kept'
+                f"There is another copy of NekoServer's background program at {target}, which NekoServer did not put there or "
+                'which was changed since. Setup does not overwrite it, so this part of setup stops here. If you do not need that copy, move '
+                f'it away with  sudo mv {target} {target}.old , then run setup again.'
             )
         atomic_write(target, blob, 0o750)
     elif not target.exists():
         atomic_write(target, blob, 0o750)
     elif target.stat().st_mode & 0o111 == 0:
-        raise RuntimeError('Existing native executable has no execute permission; review locally')
+        raise RuntimeError(
+            f"NekoServer's background program at {target} may not be started, because its permissions were changed. This part of setup stops "
+            f'here. Put them back with  sudo chmod 750 {target} , then run setup again.'
+        )
     if not record.is_file() or record.read_text() != manifest:
         atomic_write(record, manifest, 0o640)
+    if any_user:
+        open_to_services(target)
+    # Where SELinux is on, a new copy has its folder's label until it gets its own
+    # (selinux_policy.file_labels: a program systemd may start).
+    selinux_policy.relabel([target])
     return target
+
+
+def open_to_services(binary):
+    """The runtime copy a service with a user of its own runs (DynamicUser=): it and its
+    folders may be read and run by any user (they hold nothing private)."""
+    for path in (binary.parent.parent, binary.parent, binary):
+        # Readable and runnable by everyone on purpose: a service with no rights of its own
+        # must be able to start the program, and the program holds nothing private.
+        os.chmod(path, 0o755)  # nosec B103  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - readable and runnable by service users on purpose; the program holds nothing private  # NOSONAR
 
 
 # Where each release keeps its own copy of the runtime (modules/*.py, gateway_tools.py).
@@ -284,8 +353,8 @@ def in_use(folder, units=SYSTEMD_UNITS, skip=()):
     """Some installed service definition, or a drop-in for one, still names this folder:
     Docker's start guard is named only in docker.service.d, and Docker does not start
     without it. The unit files named in `skip` do not count."""
-    # The folder as a whole path part: "/v2.0.0" is also the start of "/v2.0.0-beta.3/", so a
-    # plain text match took a beta's units for the release's (and kept its folders for good).
+    # The folder as a whole path part: "/v2.0.0" is also the start of "/v2.0.0-rc.1/", so a
+    # plain text match would take a beta's units for the release's (and keep its folders for good).
     named = re.compile(re.escape(str(folder).rstrip('/')) + r'(?=/|\s|$|["\'])', re.MULTILINE)
     for unit in [*Path(units).glob('*'), *Path(units).glob('*.d/*')]:
         if unit.name in skip:
@@ -326,7 +395,8 @@ UPGRADE_JOURNAL = RECOVERY['upgrade'][0]
 
 def upgrade_needs(journal=UPGRADE_JOURNAL):
     """The release folder names an upgrade at work (or cut off) still needs: the release
-    it would put back (its way back). An unreadable record keeps every release, as it
+    it would put back (its way back), and the one it upgrades to, whose upgrade.py runs a
+    way back resumed after a power cut. An unreadable record keeps every release, as it
     can't say which one is needed."""
     try:
         saved = json.loads(Path(journal).read_text())
@@ -339,8 +409,7 @@ def upgrade_needs(journal=UPGRADE_JOURNAL):
     # The record's 'project' is the folder the new release's setup runs from (its
     # download's nekoserver/ folder), never a release folder here: nothing to protect.
     names = {Path(str(saved.get('previous') or '')).name}
-    if saved.get('from'):
-        names.add('v' + str(saved['from']).lstrip('v'))
+    names |= {'v' + str(saved[key]).lstrip('v') for key in ('from', 'to') if saved.get(key)}
     return {n for n in names if n}
 
 
@@ -367,19 +436,46 @@ def retire_old(data, log=print, lib=Path('/usr/local/lib'), units=SYSTEMD_UNITS,
     # the result: the release it would put back must still be there then.
     needed = upgrade_needs(journal)
     if needed is None:
-        log('Earlier releases kept: the NekoServer upgrade record can not be read')
+        log('The files of earlier NekoServer releases stay, because the note of the last upgrade cannot be read.')
         return []
     old = []
     # Docker's start guard (modules/docker.py) has its own per-release folder on the SSD.
-    for home in [Path(lib) / name for name in SYSTEM_HOMES] + [data / 'installer/runtime', data / 'installer/guards']:
+    for home in [Path(lib) / name for name in SYSTEM_HOMES] + [data / RUNTIME_HOME, data / 'installer/guards']:
         old += [p for p in release_folders(home) if p.name != current and not in_use(p, units)]
     old += retired_bundles(data / 'installer/releases', current, units, proven_release(current, journal))
     old = [p for p in old if p.name.split('.replaced-')[0] not in needed]
+    releases = data / 'installer/releases'
+    old = [p for p in old if p.parent != releases or settings_carried(p, releases / current, log)]
     for folder in old:
         shutil.rmtree(folder, ignore_errors=True)
     if old:
-        log('Removed the files of earlier releases no longer in use: ' + ', '.join(str(p) for p in old))
+        log(
+            filled(
+                'Removed the files of earlier NekoServer releases that nothing uses any more: {folders}.',
+                folders=listed([technical(str(p)) for p in old]),
+            )
+        )
     return old
+
+
+def settings_carried(folder, kept, log=print):
+    """Whether `folder` may go as far as its settings go: a release bundle's settings (its
+    config.json and the earlier copies it kept, the oldest of them from before Linux was
+    reinstalled) are copied first into the kept copy of the release running now, as
+    modules/recovery.set_aside does, so none is lost. One that holds none may go; one
+    whose settings could not be copied stays."""
+    from modules import recovery
+
+    if not recovery.settings_files(folder):
+        return True
+    try:
+        if not kept.is_dir():
+            raise OSError(f'{kept} is not there.')
+        recovery.carry_settings(folder, kept)
+    except (OSError, RuntimeError) as exc:
+        log(f'{folder}, from an earlier release, stays, because its settings could not be copied to {kept}. {exc}')
+        return False
+    return True
 
 
 def retired_bundles(releases, current, units=SYSTEMD_UNITS, proven=None):
@@ -395,7 +491,7 @@ def retired_bundles(releases, current, units=SYSTEMD_UNITS, proven=None):
     # from it while a restart is owed) stays, as the runtime copies above do.
     bundles = [p for p in earlier if p.name != current and not in_use(p, units)]
     # A kept copy set aside by another build of its version (modules/recovery.set_aside) goes with that version,
-    # unless it holds settings no remaining folder has (an earlier release set copies aside with them inside).
+    # unless it holds settings no remaining folder has (some copies were set aside with settings inside).
     aside = [
         p
         for p in (releases.glob('v*.replaced-*') if releases.is_dir() else [])
@@ -429,7 +525,7 @@ def saved_paths(config):
         'cloud': str(cloud_files(config)),
     }
     if location(config, 'movies') != LOCATIONS['movies'][0]:
-        # The films and shows placed off the media drive (0.50.0): said only then, so a
+        # The films and shows placed off the media drive: said only then, so a
         # server that has them where they always were keeps the settings files it has.
         paths['library'] = str(movies_library(config))
     return paths
@@ -438,8 +534,8 @@ def saved_paths(config):
 # The apps that see each kind of the person's folders (their Compose files bind
 # library/existing of that kind's drive): the ones stopped while its share is away.
 SHARE_APPS = {
-    'movies': ('jellyfin', 'radarr', 'sonarr', 'qbittorrent'),
-    'tv': ('jellyfin', 'radarr', 'sonarr', 'qbittorrent'),
+    'movies': ('jellyfin', 'radarr', 'sonarr'),
+    'tv': ('jellyfin', 'radarr', 'sonarr'),
     'music': ('navidrome', 'lidarr'),
 }
 
@@ -456,8 +552,8 @@ def shared_folders(config):
         if entry['fstype'] not in existing_media.NETWORK:
             continue
         # A folder of a group switched off (Movies and shows, say) is no app's: its own
-        # apps are stopped. Guarded all the same, its share going away stopped an app
-        # another group still uses (qBittorrent, kept for Music: review of 0.51.3).
+        # apps are stopped. Guarded all the same, its share going away would stop an app
+        # another group still uses (qBittorrent, kept for Music).
         if not media_group(config, existing_media.category_of(entry['holds'])[0]):
             continue
         found.append(
@@ -473,12 +569,19 @@ def shared_folders(config):
     return found
 
 
+# The photo archive's folder on the media drive, unless the settings name another.
+ARCHIVE_DIR = 'photos/archive'
+
+
 def storage_config(config):
     """The drives as the runtime's jobs read them, with where each app keeps its files."""
     found = {k: config[k] for k in ('data_mount', 'media_mount', 'storage')}
     if config.get('locations'):
         found['locations'] = config['locations']
     found['paths'] = saved_paths(config)
+    folder = config.get('photos', {}).get('archive_dir', ARCHIVE_DIR)
+    if folder != ARCHIVE_DIR:
+        found['photos'] = {'archive_dir': folder}  # where a job looks for its last photo copies
     from neko_common import made_folders
 
     made = made_folders(config)
@@ -490,7 +593,7 @@ def storage_config(config):
 
     elsewhere = placement.apps_elsewhere(config)
     if elsewhere:
-        # The apps whose settings are on another drive than the apps' own (0.50.0): the
+        # The apps whose settings are on another drive than the apps' own: the
         # app backup and the monthly update take each one's folder on that drive
         # (app_snapshot.rs). Said only then: every other server keeps its settings files.
         found['installed'] = elsewhere
@@ -506,18 +609,18 @@ def storage_config(config):
 
     extra = existing_media.backed_up(config)
     if extra:
-        # The person's music folders the music backup copies too (G7; music_backup.rs).
+        # The person's music folders the music backup copies too (music_backup.rs).
         found['music_extra'] = extra
     shares = shared_folders(config)
     if shares:
-        # The person's own folders on a network share, used where they are (0.50.0): the
+        # The person's own folders on a network share, used where they are: the
         # apps that see one stay stopped while it does not answer (shared_folders.rs).
         found['shared_folders'] = shares
     from neko_common import cards_settings
 
     cards = cards_settings(config)
     if cards:
-        # Backup cards switched on (0.52.0): what the card job copies (runtime cards.rs).
+        # Backup cards switched on: what the card job copies (runtime cards.rs).
         found['cards'] = cards
     nas = config.get('network_storage') or {}
     if nas.get('wanted') is True:
@@ -589,12 +692,12 @@ def installed_jobs(config, modules):
 def ssd_jobs(config, modules):
     """The services whose program is kept on the app SSD, as installed_jobs gives them."""
     jobs = []
-    code = Path(config['data_mount']) / 'installer/runtime' / ('v' + VERSION) / NAME
+    code = Path(config['data_mount']) / RUNTIME_HOME / ('v' + VERSION) / NAME
     if 'media_monitor' in modules and config.get('monitoring', {}).get('enabled', True):
         jobs += [('nekoserver-media-health.service', code, 'media-health', False)]
     if 'photo_preservation' in modules:
         jobs += [('nekoserver-immich-db-backup.service', code, 'preservation', True)]
-        if config.get('photos', {}).get('backup_schedule') != 'weekly':
+        if photo_schedule(config) != 'weekly':
             jobs += [('nekoserver-photo-preservation.service', code, 'preservation', True)]
     if 'host_backup' in modules:
         jobs += [('nekoserver-host-backup.service', code, 'host-snapshot', False)]
@@ -629,6 +732,13 @@ def private_file_named(private, loaded):
 # and the job keeps what it was found to be until then.
 
 
+def read_by_the_monthly_job(settings):
+    """The part of the monthly job's settings file that job reads: all but the gateways'
+    (the home address, which follows the router by itself). An address that moved since
+    the file was written changes nothing for the job, so it is not reported."""
+    return {key: value for key, value in settings.items() if key != 'gateway'}
+
+
 def maintenance_ok(good, job, loaded, config, health):
     unit, binary = job[0], job[1]
     try:
@@ -638,10 +748,11 @@ def maintenance_ok(good, job, loaded, config, health):
         good = (
             good
             # What setup writes there: the settings with the monthly time resolved and the
-            # folders it decided (maintenance.guard_settings). Compared with the settings as
-            # they are, this check could not pass on any server since 0.47.1 (seen on a real
-            # one: "needs setup" for a job that was exactly as setup had left it).
-            and health.read_json(private) == maintenance.guard_settings(config)
+            # folders it decided (maintenance.guard_settings). It is compared with that, not
+            # with the settings file as it is, or a job exactly as setup left it would be
+            # reported as "needs setup".
+            and read_by_the_monthly_job(health.read_json(private))
+            == read_by_the_monthly_job(maintenance.guard_settings(config))
             and private.stat().st_uid == 0
             and private.stat().st_mode & 0o077 == 0
             and CONFIG_FLAG + str(private) in loaded
@@ -680,7 +791,9 @@ def host_snapshot_ok(good, job, loaded, config, health):
 
         good = (
             good
-            and health.read_json('/etc/nekoserver-backups/host.json') == host_backup.expected(config)
+            and host_backup.same_backup(
+                health.read_json('/etc/nekoserver-backups/host.json'), host_backup.expected(config)
+            )
             and '--config /etc/nekoserver-backups/host.json' in loaded
         )
         rc, recovery = health.run(['systemctl', 'show', unit, STOP_POST])
@@ -766,6 +879,10 @@ def job_ok(job, expected, config, health):
     return check(good, job, loaded, config, health) if check else good
 
 
+TASK_CURRENT = 'This task runs the program of this NekoServer release.'
+TASK_OUT_OF_DATE = 'This task does not run the program of this NekoServer release, or is not set up. Run setup again.'
+
+
 def acceptance_checks(config, modules):
     """Inspect native selection, executable bytes, private guard and loaded commands."""
     import status_checks as health
@@ -775,21 +892,23 @@ def acceptance_checks(config, modules):
     return [
         {
             'id': 'runtime:' + job[0],
-            'name': 'Native ' + job[0].removesuffix('.service'),
-            'status': 'pass' if job_ok(job, expected, config, health) else 'needs_setup',
-            'detail': 'Selected native executable checksum, loaded command and applicable storage guard must match this release.',
+            'name': filled('Background task: {task}', task=technical(job[0].removesuffix('.service'))),
+            'status': 'pass' if good else 'needs_setup',
+            'detail': TASK_CURRENT if good else TASK_OUT_OF_DATE,
         }
         for job in installed_jobs(config, modules) + ssd_jobs(config, modules)
+        for good in (job_ok(job, expected, config, health),)
     ]
 
 
 if __name__ == '__main__':
     # install.sh asks: exit 0 when the runtime must be built (none yet, or other sources);
-    # take-release-build: exit 0 when the release build's runtime is now in place.
+    # take-release-build: exit 0 when the release build's runtime is now in place, 2 when
+    # it could not be downloaded.
     here = Path(__file__).resolve().parent
     if sys.argv[1:] == ['needs-build']:
         sys.exit(0 if build_needed(here) else 1)
     if sys.argv[1:] == ['take-release-build']:
-        sys.exit(0 if take_release_build(here) else 1)
+        sys.exit({True: 0, None: 2}.get(take_release_build(here), 1))
     print('usage: python3 native_runtime.py needs-build | take-release-build', file=sys.stderr)
     sys.exit(2)

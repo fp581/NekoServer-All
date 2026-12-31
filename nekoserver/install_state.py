@@ -1,4 +1,4 @@
-"""What is already on this PC, for setup's "NekoServer was found on this PC" page (P00).
+"""What is already on this PC, for setup's "NekoServer was found on this PC" page.
 
 `look` reads what is really there (the settings file, the schedules, the record of the
 setup steps, the releases kept on the app drive, a job that was cut off). `judge` turns
@@ -17,10 +17,21 @@ value: only what kind of thing was found, where, which release, and which steps 
 
 import json
 import os
-import re
 from pathlib import Path
 
-from neko_common import OPTIONAL_STEPS, MY_SETTINGS, RECOVERY, SETTINGS_TEMPLATE, SYSTEMD_UNITS, VERSION, mount_path
+import resume_checks
+from neko_common import (
+    MY_SETTINGS,
+    OPTIONAL_STEPS,
+    RECOVERY,
+    RELEASE_IN_PATH,
+    SETTINGS_TEMPLATE,
+    SYSTEMD_UNITS,
+    VERSION,
+    mount_path,
+    release_name,
+    release_rank,
+)
 
 ROOT = Path(__file__).resolve().parent
 
@@ -41,8 +52,6 @@ DATA_MOUNT = '/srv/nekoserver'  # the app drive's folder when the settings name 
 BY_UUID = Path('/dev/disk/by-uuid')  # each connected filesystem by its UUID (storage.BY_UUID)
 DRIVE_ROLES = ('data_ssd', 'media_hdd')  # the two drives of the settings (storage.DRIVES)
 JOURNALS = ((UPGRADE, RECOVERY['upgrade'][0]), (DRIVE_MOVE, MIGRATE_JOURNAL))
-RELEASE = re.compile(r'v(\d{1,9})\.(\d{1,9})\.(\d{1,9})')
-RELEASE_IN_UNIT = re.compile(r'/v(\d{1,9})\.(\d{1,9})\.(\d{1,9})/')  # as upgrade.RELEASE_IN_PATH
 BUNDLE_MANIFEST = 'release-manifest.json'  # beside each release kept on the app drive
 # How a step ended that needs nothing more (wizard.settled), and one that waits for the
 # person, which a server can live with (wizard.sorted_steps "waiting").
@@ -52,21 +61,22 @@ LONGEST_FILE = 2_000_000
 
 
 def numbers(text):
-    """(0, 50, 0) from "0.50.0" or "v0.50.0"; None for anything else."""
-    match = RELEASE.fullmatch('v' + str(text).lstrip('v'))
-    return tuple(int(n) for n in match.groups()) if match else None
+    """A release's rank (neko_common.release_rank) from "0.50.0", "v0.50.0" or
+    "v2.0.0-beta.2"; None for anything else."""
+    return release_rank('v' + str(text).lstrip('v'))
 
 
 def words(version):
-    return '.'.join(str(n) for n in version) if version else None
+    return release_name(version) if version else None
 
 
 def read_object(path):
     """A JSON object from a file, or {} when it is missing, too big, or not one. Only a
     .json file is read, by its real path (a settings file named on the command line
-    included): never another kind of file, and never through a link."""
+    included): never another kind of file, and never through a link. None (a path below()
+    refused) is no file."""
     try:
-        if Path(path).is_symlink():
+        if path is None or Path(path).is_symlink():
             return {}
         real = os.path.realpath(path)
         if not (real.startswith(os.sep) and real.endswith('.json')) or '\x00' in real:
@@ -114,7 +124,8 @@ def unit_versions(units):
             text = unit.read_text(errors='replace') if unit.is_file() else ''
         except OSError:
             continue
-        found.extend({tuple(int(n) for n in match) for match in RELEASE_IN_UNIT.findall(text)})
+        # Each release a unit names, once per unit: installed_version counts the units.
+        found.extend({release_rank(number) for number in RELEASE_IN_PATH.findall(text)})
     return any_unit, sorted(found)
 
 
@@ -156,7 +167,7 @@ def cut_off_jobs(journals):
 
 def older_folders(root):
     """Earlier releases' folders beside this one that still hold the person's settings
-    (before 0.38.0 each release had a folder named for it): [(release, settings file)],
+    (older releases each had a folder named for them): [(release, settings file)],
     newest first. As wizard.earlier_candidates finds them."""
     root = Path(root)
     found = []
@@ -214,7 +225,7 @@ def missing_drives(config, by_uuid=BY_UUID):
 
 def missing_group_drives(config, by_uuid=BY_UUID):
     """{drive: what it holds, in words} for the drives of a group's own (a group's files or
-    apps placed on them, 0.50.0) that are not connected now, and for those holding only a
+    apps placed on them) that are not connected now, and for those holding only a
     folder the Media folders page made (the drives setup's drive check watches). A folder
     a NAS shares is not one: its NAS may only be off."""
     try:
@@ -260,11 +271,14 @@ def made_rows(config, name):
 
 def planned_steps(config, states, root):
     """The steps this server's setup is meant to run, in their order (config_checks), or
-    the recorded ones when the settings cannot say."""
+    the recorded ones when the settings cannot say. A step a newer release added and this
+    server never ran belongs to the update, not to a setup that broke off: it is left out."""
     try:
-        from config_checks import expected_steps
+        from config_checks import KNOWN_STEPS, expected_steps, new_step
 
         wanted = expected_steps(config, read_object(Path(root) / SETTINGS_TEMPLATE))
+        known = (config.get(KNOWN_STEPS) or {}).get('full')
+        wanted = [step for step in wanted if step in states or not new_step(step, known)]
     except (KeyError, TypeError, ValueError, AttributeError):
         wanted = []
     return [step for step in wanted if isinstance(step, str)] or sorted(states)
@@ -277,7 +291,7 @@ def look(
     uses (my-config.json beside setup when not given). `default_state`: where setup keeps
     its record before the app drive is chosen (installer.DEFAULT_STATE). `recheck(settings,
     states)`: for a setup that was cut off, whether what each finished step made is still
-    there ({step: (ok | gone | unknown, words)}, resume_checks.looked); not asked when None."""
+    there ({step: (ok | gone | new | unknown, words)}, resume_checks.looked); not asked when None."""
     root = Path(root)
     own = Path(settings) if settings else root / MY_SETTINGS
     config = read_object(own)
@@ -357,8 +371,8 @@ def cut_off(seen):
     """The job that was cut off and can go on, or None: {'kind', 'step', 'left'}. An
     upgrade or a drive move comes before setup's own steps (they hold the server
     half-changed); for setup, `step` is the first one that did not finish, or that
-    finished but whose result is gone now (`checked`, when it was looked at), and also:
-    'gone': {step: words} of those finished ones, 'cut': whether `step` was cut off while
+    finished but runs again (`checked`, when it was looked at: its result is gone now, or
+    this release adds to it), and also: 'again': {step: (gone | new, words)} of those, 'cut': whether `step` was cut off while
     it worked (left "running": the PC restarted, or setup was closed), 'done': how many
     other steps are done (wherever they are in the order), 'checked': how many of those were looked at just now and
     are still there."""
@@ -368,24 +382,25 @@ def cut_off(seen):
     if not (seen['states'] and broken):
         return None
     looked = seen.get('checked') or {}
-    gone = {step: looked[step][1] for step in seen['plan'] if looked.get(step, (None,))[0] == 'gone'}
-    # The earliest one, a step that waits for the person among them: named as where setup
-    # stopped, a later step that only waits for that one sent the person to the wrong
-    # place ("stopped at Access from anywhere and phone setup", when it was the Tailscale
-    # sign-in before it that had been left; 1.1.0, a first install in a VM).
-    step = next(step for step in seen['plan'] if step in gone or step in broken or step in waiting)
+    found = resume_checks.to_set_up(looked)
+    again = {step: found[step] for step in seen['plan'] if step in found}
+    # The earliest one, a step that waits for the person among them: it is where setup
+    # stopped. A later step that only waits for that one would send the person to the
+    # wrong place ("Access from anywhere and phone setup" when the Tailscale sign-in
+    # before it is what was left).
+    step = next(step for step in seen['plan'] if step in again or step in broken or step in waiting)
     # Every part that is done, not only the ones before it in the order: with the Tailscale
-    # sign-in (the second step) left for later, the page said "1 earlier part is done" on a
-    # server where 30 were (1.1.0, a first install in a VM).
+    # sign-in (the second step) left for later, counting only those would say "1 earlier
+    # part is done" on a server where 30 are.
     done = [s for s in seen['plan'] if s != step and seen['states'].get(s) == 'success']
     return {
         'kind': SETUP,
         'step': step,
         'left': broken,
-        'gone': gone,
+        'again': again,
         'cut': seen['states'].get(step) == 'running',
         'done': len(done),
-        'checked': sum(looked.get(s, (None,))[0] == 'ok' for s in done),
+        'checked': sum(looked.get(s, (None,))[0] == resume_checks.OK for s in done),
     }
 
 

@@ -1,0 +1,15 @@
+[Unit]
+Description=NekoServer repair the name lookup after a power cut
+Before=tailscaled.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/nekoserver-os/v2.0.0/nekoserver-runtime name-lookup
+TimeoutStartSec=30
+NoNewPrivileges=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+[Install]
+WantedBy=tailscaled.service

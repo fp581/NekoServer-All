@@ -1,9 +1,10 @@
-"""Deep check 563: Seerr on a phone. Once a request has arrived, Seerr shows "Play on
-Jellyfin" (and its alerts link there). The link is built from Seerr's Jellyfin "External
-URL", and setup left that empty, so it led to the address Seerr itself uses inside Docker,
-http://jellyfin:8096, which no phone can open. Each gateway now puts its Jellyfin address
-there: the Tailscale one over a home one, never over an address someone typed."""
+"""Seerr on a phone: once a request has arrived, Seerr shows "Play on Jellyfin" (and its
+alerts link there). The link is built from Seerr's Jellyfin "External URL"; left empty, it
+leads to http://jellyfin:8096, the address Seerr uses inside Docker, which no phone can
+open. Each gateway puts its Jellyfin address there: the Tailscale one over a home one,
+never over an address someone typed."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import http.server
 import json
 import sys
@@ -95,7 +96,7 @@ class SeerrPlayLinkTests(unittest.TestCase):
         with (
             mock.patch.object(g.recovery_tools, 'require_root'),
             mock.patch.object(g.recovery_tools, 'mounts'),
-            mock.patch.object(g, 'readiness'),
+            mock.patch.object(g, 'readiness', return_value={}),
             mock.patch.object(g, 'configure_cloud_origin'),
             mock.patch.object(g, 'tailnode', side_effect=lambda: ts.host),
             mock.patch.object(g, 'dashboard_target', return_value=None),

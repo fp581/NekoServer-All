@@ -1,6 +1,7 @@
-"""The apps review: health checks that match what setup writes, hardware video that
+"""Health checks that match what setup writes, hardware video that
 remembers your choice, and imports, Nextcloud and onboarding that say what is left."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import json
 import sys
@@ -87,6 +88,8 @@ class HardwareVideoMemoryTests(unittest.TestCase):
                 client_factory=lambda app: jellyfin,
                 check=check,
                 before=before,
+                # Its container is not running (this computer's own Docker is not the test's).
+                running=lambda project, service: '',
             )
         hv.outcome(mock.Mock(), report, self.CHIP, done, before)
         return done
@@ -98,10 +101,10 @@ class HardwareVideoMemoryTests(unittest.TestCase):
         not_running = lambda app, node: None
         with tempfile.TemporaryDirectory() as d:
             report, jellyfin = Path(d) / 'hardware-video.json', Jellyfin()
-            self.assertEqual(self.setup_run(hv, report, jellyfin, works)['jellyfin'], 'on (qsv)')
+            self.assertEqual(self.setup_run(hv, report, jellyfin, works)['jellyfin'], hv.State(hv.Code.ON, 'qsv'))
             jellyfin.accel = 'none'  # you switch it off
-            self.assertEqual(self.setup_run(hv, report, jellyfin, not_running)['jellyfin'], hv.SOFTWARE)
-            self.assertEqual(self.setup_run(hv, report, jellyfin, works)['jellyfin'], hv.SWITCHED_OFF)
+            self.assertEqual(self.setup_run(hv, report, jellyfin, not_running)['jellyfin'], hv.State(hv.Code.SOFTWARE))
+            self.assertEqual(self.setup_run(hv, report, jellyfin, works)['jellyfin'], hv.State(hv.Code.SWITCHED_OFF))
             self.assertEqual(jellyfin.accel, 'none')
 
     def test_a_run_without_a_chip_keeps_the_memory(self):
@@ -110,7 +113,7 @@ class HardwareVideoMemoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             report = Path(d) / 'reports/hardware-video.json'
             report.parent.mkdir()
-            report.write_text(json.dumps({'apps': {'jellyfin': hv.SWITCHED_OFF}}))
+            report.write_text(json.dumps({'apps': {'jellyfin': hv.REPORT_FIXED[hv.Code.SWITCHED_OFF]}}))
             ctx = mock.Mock(apply=True, config={'data_mount': d, 'media': {'services': ['jellyfin']}})
             with (
                 mock.patch.object(hv.gpu, 'graphics', return_value=[]),
@@ -118,14 +121,13 @@ class HardwareVideoMemoryTests(unittest.TestCase):
                 mock.patch.object(hv, 'GPU_DEVICE', Path(d) / 'dri'),
             ):
                 hv.run(ctx)
-            self.assertEqual(hv.previous(report), {'jellyfin': hv.SWITCHED_OFF})
+            self.assertEqual(hv.previous(report), {'jellyfin': hv.State(hv.Code.SWITCHED_OFF)})
 
 
 class ChipTakenOutTests(unittest.TestCase):
-    """Deep check 403: the graphics chip is gone between two setup runs (taken out,
-    switched off in the BIOS, the drives moved to another PC). The report said "software"
-    while Jellyfin was still set to the chip NekoServer had chosen: it does not fall back
-    by itself, and whatever had to be converted did not play."""
+    """The graphics chip is gone between two setup runs (taken out, switched off in the
+    BIOS, the drives moved to another PC): Jellyfin is moved off the chip too, since it does
+    not fall back by itself and whatever has to be converted would not play."""
 
     CHIP = HardwareVideoMemoryTests.CHIP
     CONFIG = {'media': {'services': ['jellyfin']}}
@@ -169,52 +171,92 @@ class ChipTakenOutTests(unittest.TestCase):
 
     works = staticmethod(lambda app, node: {'codecs': ['h264'], 'encode': True, 'qsv': True})
 
+    @property
+    def on_qsv(self):
+        return self.hv.State(self.hv.Code.ON, 'qsv')
+
     def test_the_setting_setup_made_is_taken_back_and_made_again_when_the_chip_returns(self):
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
-        self.assertEqual(self.without_chip(), self.hv.CHIP_AWAY)
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.CHIP_AWAY))
         self.assertEqual(self.jellyfin.accel, 'none')  # Jellyfin converts in software now
-        self.assertTrue(any('switched off in the app' in line for line in self.said), self.said)
+        self.assertTrue(any('Hardware video is off in Jellyfin for now' in line for line in self.said), self.said)
         # A second run without the chip changes nothing and remembers the same.
-        self.assertEqual(self.without_chip(), self.hv.CHIP_AWAY)
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.CHIP_AWAY))
         # The chip is back: on again, never taken for "you switched it off".
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
         self.assertEqual(self.jellyfin.accel, 'qsv')
 
     def test_a_chip_that_no_longer_passes_the_apps_check_is_taken_back_too(self):
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
-        self.assertEqual(self.with_chip(lambda app, node: None), self.hv.CHIP_AWAY)
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
+        self.assertEqual(self.with_chip(lambda app, node: None), self.hv.State(self.hv.Code.CHIP_AWAY))
         self.assertEqual(self.jellyfin.accel, 'none')
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
 
     def test_a_setting_you_chose_yourself_is_never_taken_back(self):
         self.jellyfin.accel = 'vaapi'  # chosen in Jellyfin before setup ever ran
-        self.assertEqual(self.with_chip(self.works), 'kept your setting (vaapi)')
-        self.assertEqual(self.without_chip(), 'kept your setting (vaapi)')
+        self.assertEqual(self.with_chip(self.works), self.hv.State(self.hv.Code.KEPT, 'vaapi'))
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.KEPT, 'vaapi'))
         self.assertEqual(self.jellyfin.accel, 'vaapi')
         # Nor one you changed after setup made its own.
         self.report.write_text(json.dumps({'apps': {'jellyfin': 'on (qsv)'}}))
-        self.assertEqual(self.without_chip(), 'kept your setting (vaapi)')
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.KEPT, 'vaapi'))
         self.assertEqual(self.jellyfin.accel, 'vaapi')
 
     def test_switched_off_by_you_stays_your_choice(self):
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
         self.jellyfin.accel = 'none'
-        self.assertEqual(self.without_chip(), self.hv.SWITCHED_OFF)
-        self.assertEqual(self.with_chip(self.works), self.hv.SWITCHED_OFF)
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.SWITCHED_OFF))
+        self.assertEqual(self.with_chip(self.works), self.hv.State(self.hv.Code.SWITCHED_OFF))
 
     def test_an_app_that_cannot_be_reached_is_said_and_tried_again_next_time(self):
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
         with mock.patch('account_setup.wait', side_effect=RuntimeError('jellyfin: unavailable')):
-            self.assertEqual(self.without_chip(), 'on (qsv)')  # still what it is set to
+            self.assertEqual(self.without_chip(), self.on_qsv)  # still what it is set to
         self.assertTrue(any('still set to convert video on the graphics chip (qsv)' in line for line in self.said))
         self.assertEqual(self.jellyfin.accel, 'qsv')
-        self.assertEqual(self.without_chip(), self.hv.CHIP_AWAY)
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.CHIP_AWAY))
 
     def test_an_app_that_is_not_running_is_left_for_the_next_run(self):
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
         with mock.patch.object(self.hv, 'container', return_value=None):
-            self.assertEqual(self.without_chip(), 'on (qsv)')
+            self.assertEqual(self.without_chip(), self.on_qsv)
         self.assertEqual(self.jellyfin.accel, 'qsv')
+
+    def test_switched_off_stays_off_when_the_words_change(self):
+        """A release with other words for "you switched it off" reads the earlier run's code."""
+        self.with_chip(self.works)
+        self.jellyfin.accel = 'none'  # you switch it off
+        self.with_chip(self.works)
+        with mock.patch.dict(self.hv.STATE_WORDS, {self.hv.Code.SWITCHED_OFF: 'Made-up words for a switched-off app'}):
+            self.with_chip(self.works)
+        self.assertEqual(self.jellyfin.accel, 'none')
+
+    def test_setups_own_setting_is_known_when_the_words_change(self):
+        """The Quick Sync setup made on a chip that fails it is replaced, whatever its words."""
+        self.with_chip(self.works)
+        no_qsv = lambda app, node: {'codecs': ['h264'], 'encode': True, 'qsv': False}
+        with mock.patch.dict(self.hv.STATE_WORDS, {self.hv.Code.ON: 'Hardware video in use ({method})'}):
+            self.with_chip(no_qsv)
+        self.assertEqual(self.jellyfin.accel, 'vaapi')
+
+    def test_an_old_report_without_codes_is_read_by_its_frozen_words(self):
+        """A report as 2.0.0-rc.13 wrote it: only the words, no codes beside them."""
+        self.report.write_text(
+            json.dumps({'apps': {'jellyfin': 'off: you switched hardware video off in the app, so it is left off'}})
+        )
+        self.with_chip(self.works)
+        self.assertEqual(self.jellyfin.accel, 'none')
+        self.report.write_text(json.dumps({'apps': {'jellyfin': 'on (qsv)'}}))
+        self.jellyfin.accel = 'qsv'
+        self.with_chip(lambda app, node: {'codecs': ['h264'], 'encode': True, 'qsv': False})
+        self.assertEqual(self.jellyfin.accel, 'vaapi')  # recognised as setup's own Quick Sync
+
+    def test_the_report_keeps_the_words_for_an_older_release(self):
+        """The way back reads only the words: they stay beside the codes."""
+        self.with_chip(self.works)
+        saved = json.loads(self.report.read_text())
+        self.assertEqual(saved['apps'], {'jellyfin': 'on (qsv)'})
+        self.assertEqual(saved['states']['jellyfin']['state'], 'on')
 
     def test_immichs_setting_is_taken_back_the_same_way(self):
         immich = mock.Mock(headers={})
@@ -223,7 +265,7 @@ class ChipTakenOutTests(unittest.TestCase):
             {'isAdmin': True, 'accessToken': 't'} if endpoint == '/api/auth/login' else settings
         )
         state = self.hv.immich_back_to_software({'username': 'u', 'password': 'p'}, immich, 'qsv')
-        self.assertEqual(state, self.hv.CHIP_AWAY)
+        self.assertEqual(state, self.hv.State(self.hv.Code.CHIP_AWAY))
         self.assertEqual(immich.call.call_args_list[2], mock.call('/api/system-config', 'PUT', settings))
         self.assertEqual(settings['ffmpeg']['accel'], 'disabled')
 
@@ -276,12 +318,12 @@ class LowPowerEncoderTests(unittest.TestCase):
         said = hv.configure_jellyfin(
             {'username': 'u', 'password': 'p'}, 'vaapi', '/dev/dri/renderD128', jellyfin, video
         )
-        self.assertEqual(said, 'on (vaapi)')
+        self.assertEqual(said, hv.State(hv.Code.ON, 'vaapi'))
         self.assertIs(jellyfin.saved['EnableIntelLowPowerH264HwEncoder'], True)
         immich = mock.Mock()
         self.assertEqual(
             hv.configure_immich({'username': 'u', 'password': 'p'}, 'vaapi', '/dev/dri/renderD128', immich, video),
-            hv.LOW_POWER_ONLY,
+            hv.State(hv.Code.LOW_POWER_ONLY),
         )
         immich.call.assert_not_called()
         self.assertIsNone(
@@ -289,7 +331,7 @@ class LowPowerEncoderTests(unittest.TestCase):
                 mock.Mock(),
                 Path(tempfile.mkdtemp()) / 'r.json',
                 [('intel', '/dev/dri/renderD128', 'qsv', 'qsv')],
-                {'jellyfin': 'on (vaapi)', 'immich': hv.LOW_POWER_ONLY},
+                {'jellyfin': hv.State(hv.Code.ON, 'vaapi'), 'immich': hv.State(hv.Code.LOW_POWER_ONLY)},
             )
         )
 
@@ -365,7 +407,7 @@ class UnmountedShareTests(unittest.TestCase):
             with mock.patch.object(si, 'findmnt', return_value='ext4'):
                 row = si.import_one(source, media, True, (None, None), None, {}, again=True)
                 self.assertEqual(row['status'], 'needs_setup')
-                self.assertIn('not found', row['reason'])
+                self.assertIn('The folder is not there', row['reason'])
                 row = si.import_one(
                     source, media, True, (None, None), None, {si.source_key(source): 'movies'}, again=True
                 )
@@ -400,7 +442,7 @@ class SeerrSonarrVersionTests(unittest.TestCase):
         }[endpoint]
         with (
             mock.patch.object(sp, 'app_key', return_value='key'),
-            self.assertRaisesRegex(sp.SetupRequired, 'root folder'),
+            self.assertRaisesRegex(sp.SetupRequired, 'library folder'),
         ):
             sp.provider(seerr, manager, '/srv', 'sonarr', False)
 
@@ -440,16 +482,24 @@ class QbitAutomaticModeTests(unittest.TestCase):
         self.assertFalse(any('automatic mode' in line for line in said))
 
 
+def onboarding_services():
+    """The apps run_onboarding's settings have (only Sonarr's list), as the step sees them."""
+    from neko_common import media_services
+
+    return media_services({'media': {'services': ['sonarr']}})
+
+
 class OnboardingReasonTests(unittest.TestCase):
-    def run_onboarding(self, d, code, checks, previous=None, connecting=None):
+    def run_onboarding(self, d, code, checks, previous=None, connecting=None, sources=None, services=('sonarr',)):
         """`code`: what the connecting program ends with; `connecting`: what it ends with
-        when it makes the connections without a terminal (`code` when not given)."""
+        when it makes the connections without a terminal (`code` when not given);
+        `sources`: what the download sources step without a terminal says is left."""
         from modules import onboarding
 
         release = Path(d) / 'installer/releases' / ('v' + onboarding.VERSION)
         release.mkdir(parents=True)
         (release / 'onboard.py').write_text('')
-        (Path(d) / 'reports').mkdir()
+        (Path(d) / 'reports').mkdir(exist_ok=True)
         (Path(d) / 'reports/onboarding.json').write_text(json.dumps({'checks': checks}))
         logs, commands = [], []
 
@@ -463,7 +513,7 @@ class OnboardingReasonTests(unittest.TestCase):
             plan=(),
             previous=previous,
             log=logs.append,
-            config={'data_mount': d, 'onboarding': {}, 'media': {'services': ['sonarr']}},
+            config={'data_mount': d, 'onboarding': {}, 'media': {'services': list(services)}},
         )
         with (
             mock.patch.object(onboarding.sys.stdin, 'isatty', return_value=False),
@@ -471,6 +521,7 @@ class OnboardingReasonTests(unittest.TestCase):
             mock.patch.object(onboarding.subprocess, 'run', side_effect=ran),
             mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
             mock.patch.object(onboarding.guided_setup, 'checkpoint', return_value=False),
+            mock.patch.object(onboarding, 'sources_without_a_terminal', return_value=sources),
         ):
             result = onboarding.run(ctx)
         self.commands = commands
@@ -492,10 +543,25 @@ class OnboardingReasonTests(unittest.TestCase):
         self.assertIn('the download sources it was given', result['reason'])
         self.assertIn('retry this step', result['reason'])
 
+    def test_an_app_whose_login_is_not_checked_is_left_out_and_the_others_are_connected(self):
+        # qBittorrent behind a download VPN that does not start: Jellyfin and Sonarr are still connected.
+        checks = [{'check': 'http:sonarr', 'status': 'pass'}]
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch('modules.onboarding.logins_not_verified', return_value=['qbittorrent', 'seerr']),
+        ):
+            result = self.run_onboarding(d, 0, checks)
+        made = [cmd for cmd in self.commands if '--configure' in cmd]
+        self.assertEqual(len(made), 1)
+        self.assertIn('--leave-out=qbittorrent', made[0])
+        self.assertIn('--leave-out=seerr', made[0])
+        self.assertEqual(result['status'], 'needs_setup')
+        self.assertIn('qBittorrent and Seerr are not connected', result['reason'])
+
     def test_without_a_terminal_an_unfinished_step_is_not_passed_on_the_check_alone(self):
-        """Seen on a VM upgraded from 0.47.6 (an upgrade runs setup without a terminal): the
-        step passed on the check alone, with Lidarr's music folder still missing. Since
-        1.2.3 the connections are made there, as at a terminal, asking nothing."""
+        """An upgrade runs setup without a terminal: the step is not passed on the check
+        alone (Lidarr's music folder could still be missing); the connections are made
+        there, as at a terminal, asking nothing."""
         checks = [{'check': 'http:sonarr', 'status': 'pass'}]
         unfinished = {'onboarding': {'status': 'needs_setup'}}
         with tempfile.TemporaryDirectory() as d:
@@ -507,14 +573,48 @@ class OnboardingReasonTests(unittest.TestCase):
             left = self.run_onboarding(d, 0, checks, unfinished, connecting=1)
         self.assertEqual(left['status'], 'needs_setup')
         self.assertIn('retry this step', left['reason'])
-        # Finished before: the check is enough, nothing is connected again.
+        # Finished before, with these very apps: the check is enough, nothing is connected again.
+        finished = {'onboarding': {'status': 'success'}}
         with tempfile.TemporaryDirectory() as d:
-            self.assertIsNone(self.run_onboarding(d, 0, checks, {'onboarding': {'status': 'success'}}))
+            self.remember(d, onboarding_services())
+            self.assertIsNone(self.run_onboarding(d, 0, checks, finished))
         self.assertFalse(any('--configure' in cmd for cmd in self.commands))
+        # Finished before, but an app was added since (or no record says which): connected again.
+        for known in (['qbittorrent'], None):
+            with self.subTest(known=known), tempfile.TemporaryDirectory() as d:
+                if known is not None:
+                    self.remember(d, known)
+                self.assertIsNone(self.run_onboarding(d, 0, checks, finished))
+                self.assertTrue(any('--configure' in cmd for cmd in self.commands))
+                # Then the apps connected are recorded, so the next run needs only the check.
+                self.assertEqual(
+                    json.loads((Path(d) / 'reports/connected-apps.json').read_text())['apps'],
+                    sorted(onboarding_services()),
+                )
+
+    def test_without_a_terminal_an_added_app_is_connected_although_the_check_fails(self):
+        """Sonarr added on the dashboard is not in Seerr yet, so the check alone says
+        'needs setup': the connections are made anyway, and the step then passes."""
+        checks = [{'check': 'seerr:provider:sonarr', 'status': 'needs_setup', 'reason': 'No provider'}]
+        finished = {'onboarding': {'status': 'success'}}
+        with tempfile.TemporaryDirectory() as d:
+            self.remember(d, ['qbittorrent'])
+            self.assertIsNone(self.run_onboarding(d, 1, checks, finished, connecting=0))
+            self.assertEqual(
+                json.loads((Path(d) / 'reports/connected-apps.json').read_text())['apps'],
+                sorted(onboarding_services()),
+            )
+        self.assertTrue(any('--configure' in cmd for cmd in self.commands))
+
+    @staticmethod
+    def remember(folder, apps):
+        """A record of the apps an earlier connecting run connected."""
+        (Path(folder) / 'reports').mkdir(parents=True, exist_ok=True)
+        (Path(folder) / 'reports/connected-apps.json').write_text(json.dumps({'apps': apps}))
 
     def test_without_a_terminal_the_download_sources_are_set_up_too(self):
-        """The user, upgraded from 1.0.0 without a terminal: Byparr ran, and Prowlarr never
-        sent it anything, as the sources step was left for a terminal."""
+        """Without a terminal (as in an upgrade) the download sources are set up too, so
+        Prowlarr sends Byparr something."""
         from modules import onboarding
 
         ran, logs = [], []
@@ -525,16 +625,41 @@ class OnboardingReasonTests(unittest.TestCase):
             return mock.Mock(returncode=1)
 
         with mock.patch('recovery_tools.lock', return_value=mock.MagicMock()):
-            onboarding.sources_without_a_terminal(ctx, {}, Path('/r/media-connect.py'), Path('/r/config.json'), run)
-            onboarding.sources_without_a_terminal(
-                ctx, {'configure_indexers': False}, Path('/r/media-connect.py'), Path('/r/config.json'), run
-            )
+            said = [
+                onboarding.sources_without_a_terminal(
+                    ctx, settings, Path('/r/media-connect.py'), Path('/r/config.json'), run
+                )
+                for settings in ({}, {'configure_indexers': False})
+            ]
         [(cmd, stdin)] = ran
+        self.assertEqual(said, [onboarding.SOURCES_LEFT, None])
         self.assertEqual(
             cmd[1:], ['/r/media-connect.py', '--config', '/r/config.json', '--indexers', '--no-picker', '--apply']
         )
         self.assertEqual(stdin, onboarding.subprocess.DEVNULL)
-        self.assertIn('run  sudo bash install.sh  again', logs[0])
+        self.assertIn('Run  sudo bash install.sh  again', logs[0])
+
+    def test_without_a_terminal_failed_download_sources_leave_the_step_unfinished(self):
+        """The check passes and the apps were connected before, but the download sources
+        step fails: the step is not passed. It passes once that step ends well."""
+        from modules import onboarding
+
+        checks = [{'check': 'http:sonarr', 'status': 'pass'}]
+        finished = {'onboarding': {'status': 'success'}}
+        services = ('sonarr', 'prowlarr')
+        for sources, passed in ((onboarding.SOURCES_LEFT, False), (None, True)):
+            with (
+                self.subTest(sources=sources),
+                tempfile.TemporaryDirectory() as d,
+                mock.patch('modules.onboarding.extras_without_a_terminal', return_value=[]),
+            ):
+                self.remember(d, list(services))
+                result = self.run_onboarding(d, 0, checks, finished, sources=sources, services=services)
+                if passed:
+                    self.assertIsNone(result)
+                    continue
+                self.assertEqual(result['status'], 'needs_setup')
+                self.assertIn('download sources could not all be set up', result['reason'])
 
     def test_a_step_still_to_set_up_names_its_reason(self):
         with tempfile.TemporaryDirectory() as d:
@@ -645,7 +770,7 @@ class OptionalAnswersTests(unittest.TestCase):
         with (
             mock.patch.object(onboarding.sys.stdin, 'isatty', return_value=True),
             mock.patch.object(onboarding.account_store, 'enabled', return_value=False),
-            # The connecting program runs inside setup's process (0.50.0): its script and options.
+            # The connecting program runs inside setup's process: its script and options.
             mock.patch.object(onboarding.setup_progress, 'run_program', return_value=0) as run,
             mock.patch.object(onboarding.guided_setup, 'checkpoint', checkpoint),
             mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
@@ -660,10 +785,10 @@ class OptionalAnswersTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             # The first run: nothing kept, every question asked, nothing extra said.
             cmd, printed, asked, logs = self.gate(d, None, [])
-            # Media a person has is asked on the storage page (0.50.0), not here.
+            # Media a person has is asked on the storage page, not here.
             self.assertNotIn('--sources', cmd)
             self.assertIn('--indexers', cmd)
-            # The playback test is never asked during the run (1.1.0): noted as not tried yet.
+            # The playback test is never asked during the run: noted as not tried yet.
             self.assertEqual(asked, [])
             self.assertIn(onboarding_words().PLAYBACK_LATER, logs)
             self.assertFalse([line for line in printed if 'Last time' in line])
@@ -675,7 +800,7 @@ class OptionalAnswersTests(unittest.TestCase):
             cmd, printed, asked, logs = self.gate(d, kept, ['no'])
             self.assertNotIn('--sources', cmd)
             # The sources step still runs, asking nothing: it adds the recommended ones
-            # Prowlarr lacks (chosen sources were left to be added by hand, 2026-11-29).
+            # Prowlarr lacks.
             self.assertIn('--indexers', cmd)
             self.assertIn('--no-picker', cmd)
             self.assertIn('--libraries', cmd)  # not a question: still done
@@ -703,8 +828,8 @@ class OptionalAnswersTests(unittest.TestCase):
             self.assertFalse([line for line in printed if 'Playback test' in line])
 
     def test_the_connecting_program_takes_the_kept_sources_answer_and_hands_it_on(self):
-        # Seen on an upgrade from 1.1.0, answers kept: onboard.py refused --no-picker and
-        # connecting the apps ended unfinished.
+        # An upgrade with kept answers passes --no-picker: onboard.py must take it, or
+        # connecting the apps ends unfinished.
         onboard = load('onboard_no_picker', 'onboard.py')
         with mock.patch.object(onboard, 'checked_settings', str):  # no settings file read
             p = onboard.arguments()
@@ -744,7 +869,6 @@ class NextcloudSettingsTests(unittest.TestCase):
         """capacity.py, dashboard.py and photo_backup.py (and neko_common.drive_holds) read
         a settings file without "enabled" as Nextcloud off, the rest as on: one Nextcloud
         was on in one place and missing from the dashboard and the weekly USB copy."""
-        import finish_states
         import gateway_tools
         import neko_common
         import placement
@@ -762,7 +886,6 @@ class NextcloudSettingsTests(unittest.TestCase):
                 self.assertEqual(photo_backup.copies(config), (False, on))
                 self.assertEqual('Nextcloud' in neko_common.drive_holds(config, 'media_hdd'), on)
                 self.assertIs(gateway_tools.installed(config, 'nextcloud'), on)
-                self.assertIs(finish_states.offline_backup_off(config), not on)
                 self.assertIs(placement.applies(config, placement.CLOUD), on)
                 self.assertIs(storage.asked_where(config, 'cloud'), on)
                 self.assertIs(recovery_wizard.nextcloud_on(config), on)
@@ -814,11 +937,10 @@ class SourceWizardLevelTests(unittest.TestCase):
 
 
 class MusicOnTheMediaDriveTests(unittest.TestCase):
-    """Seen on a fresh Debian VM (0.47.6): setup put the music on the media drive (its
-    recommended choice when that drive has more room), but the library check, Lidarr's
-    music folder and the source import still looked for it on the SSD. Connecting the apps
-    never finished ("Host library directory missing"), and imported music went where
-    neither Navidrome nor Lidarr look."""
+    """Setup may put the music on the media drive (its recommended choice when that drive
+    has more room): the library check, Lidarr's music folder and the source import look
+    for it there, not on the SSD, so connecting the apps finishes and imported music goes
+    where Navidrome and Lidarr look."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -834,7 +956,7 @@ class MusicOnTheMediaDriveTests(unittest.TestCase):
 
         rows = {r['check']: r['status'] for r in onboard.report(self.ssd, self.media, False, (), self.music)}
         self.assertEqual(rows['library:music'], 'pass')
-        # Without being told, it still expects the SSD (where music was before 0.46.0).
+        # Without being told, it still expects the SSD (the default place for music).
         rows = {r['check']: r['status'] for r in onboard.report(self.ssd, self.media, False, ())}
         self.assertEqual(rows['library:music'], 'needs_setup')
 

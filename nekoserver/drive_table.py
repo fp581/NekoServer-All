@@ -1,4 +1,4 @@
-"""Everything connected to this PC, as setup shows it before it asks for a drive (0.50.0).
+"""Everything connected to this server, as setup shows it before it asks for a drive.
 
 One table serves every drive question. The terminal prints it and the setup window
 draws it; each role (the app SSD, the media HDD, the USB backup drive) is chosen by a
@@ -19,13 +19,15 @@ import subprocess
 
 import setup_progress
 from neko_common import extra_drives, printable, typed
+import translatable
+from translatable import filled, technical
 
-# The roles a drive can have, by what setup calls them; what goes on each is
-# neko_common.drive_holds, for the apps this server has.
+# The roles a drive can have, by what setup calls them; what goes on each is holds(), for
+# the apps this server has and where its files are placed.
 ROLES = {
     'data_ssd': ('the apps drive',),
-    'media_hdd': ('the media and backups drive',),
-    'usb': ('the offline backup drive',),
+    'media_hdd': ('the media drive',),
+    'usb': ('the USB backup drive',),
 }
 NAMES_CHANGE = (
     'The short names in the details (sdb1, nvme0n1p2) are Linux\'s own and can change at the next start. '
@@ -45,37 +47,39 @@ INSTALL_AHEAD = {}
 TIMES_AHEAD = {}
 # ... and the app SSD and the media HDD chosen there in this run: {'data_ssd': its UUID, ...}.
 ROLES_AHEAD = {}
+# ... and the same as soon as they are chosen, before the approval, for the review.
+ROLES_ASKED = {}
 # The UUIDs of drives the storage page chose for files or installs while it asks the
 # offline drive (not in the settings until the approval).
 TAKEN_AHEAD = []
-# The drives chosen on the storage page before Back was pressed on the review (1.1.0):
+# The drives chosen on the storage page before Back was pressed on the review page:
 # {'data_ssd': a filesystem's UUID, 'media_hdd': ..., 'usb': ...}. The page asked again
 # starts from them, where they can still have the role (recommended).
 BEFORE_BACK = {}
 LOOK_AGAIN = 'r'  # typed instead of a drive's number, where the page offers it
 LOOK_AGAIN_SAID = (
     'Tip: if a drive is missing from the list below, or you format or plug one in now, type r instead of a '
-    'number (in the setup window: Look again) and setup looks at the drives again.'
+    'number (in the setup window: Scan for drives) and setup scans for drives again.'
 )
-# The drives of a group's own given up as lost on the storage page (gate run C17), for the
+# The drives of a group's own given up as lost on the storage page, for the
 # finishing page: {name: {'what': the groups in words, 'apps': [...]}}.
 STARTED_EMPTY = {}
 # The drive-space warnings the person chose to go on with on the storage page, for the
 # drive space step of the same run: {'drives': the drives chosen, 'warned': the drives
 # warned about}. Kept here, not in the step's own file: the installer loads each step as a
 # module of its own (installer.load_modules), so what the wizard wrote into its copy of the
-# step the step never saw, and asked the same question again a minute after the approval
-# (1.1.0, found in a first install in a VM).
+# step the step would never see, and it would ask the same question again a minute after
+# the approval.
 SPACE_ACCEPTED = {}
 
 
 def role(key):
-    """'the apps drive', 'the media and backups drive' or 'the offline backup drive'."""
+    """'the apps drive', 'the media drive' or 'the offline backup drive'."""
     return ROLES[key][0]
 
 
 def holds(config, key):
-    """What goes on the drive of this role, on this server."""
+    """What goes on the drive of this role, on this server (neko_common.drive_holds)."""
     from neko_common import drive_holds
 
     return drive_holds(config, key)
@@ -89,22 +93,35 @@ def asked_for(config, key):
 # ----- what each row is
 
 
+# Each kind of disk (a row's `kind`, which the recommendations go by) and the words that show it
+# (its `type`). A folder a NAS shares is a row of kind "network" with words of its own.
+KIND_WORDS = {
+    'iscsi': 'network disk (iSCSI)',
+    'usb': 'USB drive',
+    'nvme': 'NVMe SSD',
+    'sd': 'SD card or eMMC',
+    'ssd': 'SSD',
+    'hdd': 'HDD',
+    'unknown': 'drive',
+}
+# The kinds that do not spin: the apps' databases want one of these.
+SOLID_STATE = ('nvme', 'ssd')
+
+
 def kind_of(disk):
-    """A disk's type in a word or two, from how it is connected and whether it spins."""
+    """A disk's kind (a key of KIND_WORDS), from how it is connected and whether it spins."""
     how, name = disk.get('tran'), str(disk.get('name', ''))
-    if how == 'iscsi':
-        return 'network disk (iSCSI)'
-    if how == 'usb':
-        return 'USB drive'
-    if how == 'nvme' or name.startswith('nvme'):
-        return 'NVMe SSD'
+    if how in ('iscsi', 'usb', 'nvme'):
+        return how
+    if name.startswith('nvme'):
+        return 'nvme'
     if name.startswith('mmcblk'):
-        return 'SD card or eMMC'
+        return 'sd'
     if disk.get('rota') in (False, 0, '0'):
-        return 'SSD'
+        return 'ssd'
     if disk.get('rota') in (True, 1, '1'):
-        return 'HDD'
-    return 'drive'
+        return 'hdd'
+    return 'unknown'
 
 
 def still_that_drive(name, uuid, by_uuid=None):
@@ -151,6 +168,24 @@ def look_inside(name, uuid, fstype, mountpoint):
 NOT_A_DRIVE = re.compile(r'(loop|sr|zram|ram|nbd|fd)\d|mmcblk\d+(boot|rpmb)')
 # What a partition holds when it is part of something else (listed under it), or swap.
 PART_OF_ANOTHER = ('LVM2_member', 'crypto_LUKS', 'linux_raid_member', 'swap')
+
+
+class Verdict(str):
+    """Why a drive cannot have a role, in two parts: why (what the lists say after the
+    drive's name) and how to make it usable (said under the drive in the full list). As a
+    string it is both, as one sentence after the other. Any other string is a why alone."""
+
+    def __new__(cls, why, how=''):
+        said = super().__new__(cls, f'{why}. {how}' if how else why)
+        said.why, said.how = why, how
+        return said
+
+    @staticmethod
+    def parts(text):
+        """(why, how to make it usable) of a verdict; ('', '') for none."""
+        return (text.why, text.how) if isinstance(text, Verdict) else (str(text or ''), '')
+
+
 HOW_TO_FORMAT = (
     'format it as ext4 yourself with the Disks app (GNOME) or KDE Partition Manager, or in a terminal with  '
     'sudo mkfs.ext4 /dev/{name}  (this erases what is on it; setup never formats a drive)'
@@ -161,13 +196,15 @@ def entry(dev, disk, **more):
     """One row of the table from one lsblk row and the disk it is on."""
     from modules.storage import mount_points
 
+    kind = kind_of(disk)
     return {
         'name': str(dev.get('name', '')),
         'size': dev.get('size'),
         'size_note': '',
-        'type': kind_of(disk),
+        'kind': kind,
+        'type': KIND_WORDS[kind],
         # The two names a drive brings with it, printed as they are on the terminal: a
-        # label with ESC in it cleared the screen or retitled the window (deep check 228).
+        # label with ESC in it could clear the screen or retitle the window.
         'model': printable(str(dev.get('model') or disk.get('model') or '').strip()),
         'label': printable(dev.get('label') or ''),
         'fstype': dev.get('fstype') or '',
@@ -223,17 +260,23 @@ def shared_rows(config):
     if backup:
         found.setdefault(config.get('photos', {}).get('external_backup_uuid'), backup)
     return [
-        entry({'name': address, 'uuid': identity, 'fstype': 'nfs'}, {}, type='network folder (NFS)', export=address)
+        entry(
+            {'name': address, 'uuid': identity, 'fstype': 'nfs'},
+            {},
+            kind='network',
+            type='network folder (NFS)',
+            export=address,
+        )
         for identity, address in found.items()
     ]
 
 
-# A network share mounted on this PC by hand or by the desktop (gate run C1: the page did
-# not list it at all): listed, with why it is no drive for NekoServer's roles.
+# A network share mounted on this server by hand or by the desktop: listed, with why it is no
+# drive for NekoServer's roles, so the person is not left wondering where it went.
 NETWORK_FILESYSTEMS = ('nfs', 'nfs4', 'cifs', 'smb3')
-SHARE_NOT_A_DRIVE = (
-    'a network share can hold data, not the apps. To use its films, shows or music, give its folder on the '
-    '"Media you already have" page'
+SHARE_NOT_A_DRIVE = Verdict(
+    'a network share can hold data, not the apps',
+    'To use its films, shows or music, give its folder on the "Media you already have" page',
 )
 
 
@@ -260,6 +303,7 @@ def mounted_shares(listed, run=None):
         entry(
             {'name': m.get('source', ''), 'fstype': m.get('fstype', ''), 'mountpoint': m.get('target')},
             {},
+            kind='network',
             type=f"network share ({str(m.get('fstype', '')).upper()})",
             problem=SHARE_NOT_A_DRIVE,
         )
@@ -291,7 +335,7 @@ def rows_of(top, seen, usable, backups, look):
                 found.append(filesystem_row(dev, top, usable, backups, look))
         elif storage.empty_disk(dev):
             how = HOW_TO_FORMAT.format(name=dev.get('name', ''))
-            found.append(entry(dev, top, problem='it has no filesystem yet. To use it, ' + how))
+            found.append(entry(dev, top, problem=Verdict('it has no filesystem yet', 'To use it, ' + how)))
     if not found and top.get('type') == 'disk':
         found.append(entry(top, top, problem='nothing on it is a filesystem Linux apps can keep files on'))
     return found
@@ -305,7 +349,7 @@ def not_a_drive(top):
 
 
 def rows(inventory, config, items=None, look=None):
-    """Every drive connected to this PC, in lsblk's order, each with the number it is
+    """Every drive connected to this server, in lsblk's order, each with the number it is
     chosen by: the disk Linux runs from (one row), every filesystem on the other disks,
     every disk with nothing on it yet, and the folders a NAS shares. `items`: the drives
     setup may use as it found them already (modules/storage.discover_filesystems)."""
@@ -340,6 +384,7 @@ def numbered_rows(found):
         for device in (row['device'], row['backup']):
             if device is not None:
                 device['said'] = brief(row)
+                device['said_first'] = brief(row, first=True)
     return found
 
 
@@ -347,9 +392,9 @@ def numbered_rows(found):
 
 
 def size_of(row):
-    from modules.storage import size_words
+    from modules.storage import drive_size_words
 
-    return size_words(row.get('size')) if row.get('size') else ''
+    return drive_size_words(row.get('size')) if row.get('size') else ''
 
 
 def plain_words(row):
@@ -357,13 +402,13 @@ def plain_words(row):
     if row['export']:
         # Its folder on the NAS tells two of them apart; the NAS's address is in its details.
         return f"a folder the NAS shares ({row['export'].partition(':')[2] or row['export']})"
-    named = f'named "{row["label"]}"' if row['label'] else ''
+    named = filled('named "{label}"', label=translatable.as_given(row['label'])) if row['label'] else ''
     said = [row['model'] or named, ' '.join(part for part in (size_of(row), row['type']) if part)]
     if row['model'] and named:
         said.append(named)
     if len(row['disks']) > 1:
-        said.append(f"over {len(row['disks'])} disks")
-    return ', '.join(part for part in said if part) or 'a drive'
+        said.append(filled('over {count} disks', count=len(row['disks'])))
+    return translatable.listed([part for part in said if part], 'plain') or 'a drive'
 
 
 def told_apart(found):
@@ -398,31 +443,54 @@ def words(row):
 
 
 def details(row):
-    """The drive's details, shown under it and behind the window's Details: Linux's name
-    for it, the disk it is on, the filesystem and its ID, where it is open, how full it is."""
+    """The drive's details as the terminal says them under it: linux_words after DETAILS."""
+    return DETAILS + linux_words(row)
+
+
+DETAILS = 'Details: '
+
+
+def linux_words(row):
+    """The drive's details, behind the window's Details: Linux's name for it, the disk it is
+    on, the filesystem and its ID, where it is open, how full it is."""
     if row['export']:
-        return f"Details: the NAS shares it at {row['export']}"
+        return f"the NAS shares it at {row['export']}"
     disk = row['disks'][0] if row['disks'] else ''
-    name = row['name'] + (f' on {disk}' if disk and disk != row['name'] else '')
-    return '; '.join(part for part in (f'Details: {name}', inside(row)) if part)
+    name = technical(row['name'])
+    if disk and disk != row['name']:
+        name = filled('{name} on {disk}', name=name, disk=technical(disk))
+    return translatable.listed([name, *inside(row)], 'plain')
+
+
+class Standing(str):
+    """How a drive stands, in words, and which way (`kind`: one of STANDINGS)."""
+
+    def __new__(cls, words, kind):
+        stands = super().__new__(cls, words)
+        stands.kind = kind
+        return stands
+
+
+STANDINGS = ('chosen', 'unusable', 'system', 'files', 'ready')
 
 
 def state(row, config):
-    """How the drive stands, after its name: chosen already, ready to use, holding files
-    that are kept, or why it cannot be used (the first sentence of it: the way to make it
-    usable is said under it, and when it is chosen all the same)."""
+    """How the drive stands, after its name (a Standing): chosen already, ready to use,
+    holding files that are kept, or why it cannot be used (the first sentence of it: the way
+    to make it usable is said under it, and when it is chosen all the same)."""
     has = role_of(row, config)
     if has:
-        return f'chosen as {role(has)}'
+        return Standing(f'chosen as {role(has)}', 'chosen')
     if not any(not verdict(row, key, config) for key in ROLES):
-        return "can't be used: " + first_sentence(verdict(row, 'media_hdd', config))
+        return Standing("can't be used: " + first_sentence(verdict(row, 'media_hdd', config)), 'unusable')
     if row['system']:
-        return 'the disk Linux runs from'
-    return 'has files: kept as they are' if row['files'] else 'ready to use'
+        return Standing(SYSTEM_STATE, 'system')
+    return Standing('has files: kept as they are', 'files') if row['files'] else Standing('ready to use', 'ready')
 
 
 def first_sentence(text):
-    return text.split('. ')[0].rstrip('.')
+    """Why a drive cannot have a role, without how to make it usable (Verdict)."""
+    return Verdict.parts(text)[0].rstrip('.')
 
 
 def how_to(row, config):
@@ -431,48 +499,59 @@ def how_to(row, config):
         return ''
     roles = [role(key) for key in ROLES if not verdict(row, key, config)]
     if roles:
-        return 'Can be ' + (', '.join(roles[:-1]) + ' or ' + roles[-1] if len(roles) > 1 else roles[0]) + '.'
-    rest = verdict(row, 'media_hdd', config).split('. ', 1)[1:]
-    return rest[0].rstrip('.') + '.' if rest else ''
+        return translatable.filled('Can be {roles}.', roles=translatable.listed(roles, 'or'))
+    rest = Verdict.parts(verdict(row, 'media_hdd', config))[1]
+    return rest.rstrip('.') + '.' if rest else ''
 
 
-def brief(row):
-    """The drive as every message after the list names it: its number there and what it is."""
-    return f"drive {row['number']} ({words(row)})"
+def brief(row, first=False):
+    """The drive as every message after the list names it: its number there and what it is
+    (`first`: to start a sentence with)."""
+    return filled(BRIEF_FIRST if first else BRIEF, number=row['number'], drive=words(row))
+
+
+# A drive as the messages after the list name it (brief): in a sentence, or starting one.
+BRIEF = 'drive {number} ({drive})'
+BRIEF_FIRST = 'Drive {number} ({drive})'
 
 
 def said(device, first=False):
     """A chosen drive as the list named it (`first`: to start a sentence with); its Linux
     name alone when it came from no list."""
-    named = device.get('said')
-    if not named:
-        return str(device.get('name', ''))
-    return named[0].upper() + named[1:] if first else named
+    named = device.get('said_first' if first else 'said')
+    return named or technical(str(device.get('name', '')))
 
 
 def fullness(row):
     """'about 40 % full, holds files', 'empty', or '' when setup cannot tell."""
+    return translatable.listed(fullness_facts(row), 'plain')
+
+
+def fullness_facts(row):
+    """How full the drive is, each fact a value of its own: ['empty'], ['about 40 % full',
+    'holds files'], or [] when setup cannot tell."""
     if row['files'] is False:
-        return 'empty'
-    known = [] if row['full'] is None else [f"about {row['full']} % full"]
-    return ', '.join(known + (['holds files'] if row['files'] else []))
+        return ['empty']
+    known = [] if row['full'] is None else [filled('about {full} % full', full=row['full'])]
+    return known + (['holds files'] if row['files'] else [])
 
 
 def inside(row):
-    """The filesystem's facts: its type and UUID, where it is open, how full it is."""
+    """The filesystem's facts, each a value of its own: its type and UUID, the NAS disk,
+    where it is open, how full it is."""
     if row['export'] or not row['fstype']:
-        return ''
+        return []
     from modules.storage import NOT_LINUX
 
-    facts = [f"{NOT_LINUX.get(row['fstype'], row['fstype'])}, UUID {row['uuid'] or 'none'}"]
+    uuid = filled('UUID {uuid}', uuid=technical(row['uuid'])) if row['uuid'] else 'no UUID'
+    facts = [NOT_LINUX.get(row['fstype'], technical(row['fstype'])), uuid]
     if (row['device'] or {}).get('wwn') and row['device'].get('network'):
-        facts.append(f"the NAS disk {row['device']['wwn']}")
-    facts.append(f"open at {row['mountpoint']}" if row['mountpoint'] else 'not open')
-    if fullness(row):
-        facts.append(fullness(row))
+        facts.append(filled('the NAS disk {wwn}', wwn=technical(row['device']['wwn'])))
+    facts.append(filled('open at {folder}', folder=technical(row['mountpoint'])) if row['mountpoint'] else 'not open')
+    facts += fullness_facts(row)
     if row['size_note']:
         facts.append(row['size_note'])
-    return '; '.join(facts)
+    return facts
 
 
 def system_roles(config):
@@ -510,22 +589,37 @@ def role_of(row, config):
     return 'usb' if config.get('photos', {}).get('external_backup_uuid') == row['uuid'] else None
 
 
-# Said with the disk Linux runs from wherever it can be chosen (0.50.0: a PC with one
-# drive, or with one drive beside it, is a server too).
+# Said with the disk Linux runs from wherever it can be chosen (a PC with one drive, or
+# with one drive beside it, is a server too).
+SYSTEM_STATE = 'the system drive (the drive Linux runs from)'  # how such a drive stands (state)
 SYSTEM_DISK = (
-    'It is the disk Linux runs from: NekoServer keeps this in a folder of it (/var/lib/nekoserver). If that disk '
-    'fails, Linux and what is kept there are lost together, and a disk that fills up stops Linux too. A drive of '
-    'its own is the safer choice.'
+    f'It is {SYSTEM_STATE}. NekoServer then uses a folder on it '
+    '(/var/lib/nekoserver). If that drive fails, you lose Linux and what is stored there together, and a full '
+    'system drive stops Linux too. A drive of its own is the safer choice.'
 )
 # Said when the backups go to the disk the apps are on.
 SAME_DISK_BACKUPS = (
     'The backups are then on the same disk as what they copy. They still help after a mistake or a broken app, '
-    'but not when that disk fails: an offline backup on a removable drive is what covers that.'
+    'but not when that disk fails: the weekly USB copy, on a drive you can unplug, is what covers that.'
 )
-SYSTEM_NOT_OFFLINE = (
-    'it is the disk Linux runs from; the offline backup must be a drive of its own that you can take away'
+SYSTEM_NOT_OFFLINE = 'it is the system drive, and the USB backup drive must be a drive of its own that you can unplug'
+# Said after SYSTEM_DISK on a PC that keeps snapshots of that disk (1.0.1, seen on CachyOS:
+# Btrfs with snapper). The snapshots hold NekoServer's folder as well.
+SYSTEM_SNAPSHOTS = (
+    'This server also takes snapshots of that drive ({tools}), and they would hold what NekoServer stores there too. '
+    'Files you delete later go on taking room until the snapshots holding them are deleted, and going back to a '
+    'snapshot takes the apps and their files back to that day as well.'
 )
 SYSTEM_FILESYSTEMS = ('ext4', 'xfs', 'btrfs')
+
+
+def system_caution():
+    """What choosing the disk Linux runs from means, with the snapshots a tool on this server
+    keeps of it (modules/storage.system_snapshots) when NekoServer's folder is in them."""
+    from modules import storage
+
+    tools = storage.system_snapshots()
+    return SYSTEM_DISK + (' ' + filled(SYSTEM_SNAPSHOTS, tools=translatable.listed(tools)) if tools else '')
 
 
 def system_verdict(key, config):
@@ -546,9 +640,9 @@ def system_verdict(key, config):
     needed = sum(storage.sizes(role_key)[0] for role_key in {key, *system_roles(config)})
     if free < needed:
         both = ' together with what is already kept there' if set(system_roles(config)) - {key} else ''
-        return (
-            f'it has too little room: {free} GB free, and {role(key)} needs at least {needed} GB there{both}. '
-            f'Free {needed - free} GB more on it to use it'
+        return Verdict(
+            f'it has too little room: {free} GB free, and {role(key)} needs at least {needed} GB there{both}',
+            f'Free {needed - free} GB more on it to use it',
         )
     return ''
 
@@ -559,7 +653,10 @@ def in_use(row, folder):
     where = row['mountpoint']
     if not where or where == folder or str(where).startswith(('/run/media/', '/media/')):
         return ''
-    return f'it is in use at {where}. To use it, unmount it first (sudo umount {where}, and take out its line in /etc/fstab if you added one)'
+    return Verdict(
+        f'it is in use at {where}',
+        f'To use it, unmount it first (sudo umount {where}, and take out its line in /etc/fstab if you added one)',
+    )
 
 
 def verdict(row, key, config):
@@ -593,7 +690,7 @@ def shared_verdict(row):
         return 'it is on the NAS'
     needed = storage.sizes('data_ssd')[0] + storage.sizes('media_hdd')[0]
     if not storage.big_enough(device, needed):
-        return f'it is too small for both: the apps and the media and backups together need {needed} GB free'
+        return f'it is too small for both, because the apps and the media and backups together need {needed} GB free'
     return ''
 
 
@@ -603,9 +700,10 @@ def not_a_device(row):
 
     if row['fstype'] in ('ext4', 'xfs', 'btrfs'):
         return 'it is not a drive, a partition, an LVM volume, a RAID array or an encrypted drive'
-    return (
+    return Verdict(
         f"it is formatted {storage.NOT_LINUX.get(row['fstype'], row['fstype'])}, which Linux apps can't keep "
-        'their files on. To use it, copy its files elsewhere first, then ' + HOW_TO_FORMAT.format(name=row['name'])
+        'their files on',
+        'To use it, copy its files elsewhere first, then ' + HOW_TO_FORMAT.format(name=row['name']),
     )
 
 
@@ -621,7 +719,7 @@ def drive_verdict(row, key, config):
         return busy
     if key == 'data_ssd' and device.get('network'):
         return (
-            'it is on the NAS, and the apps drive must be connected to this PC (by USB 3, or '
+            'it is on the NAS, and the apps drive must be connected to this server (by USB 3, or '
             'inside it): it holds the databases and is what makes the apps fast'
         )
     other = (config.get('storage', {}).get('media_hdd' if key == 'data_ssd' else 'data_ssd') or {}).get('uuid')
@@ -631,7 +729,7 @@ def drive_verdict(row, key, config):
     if not storage.big_enough(device, smallest):
         counted = f" ({row['size_note']})" if row['size_note'] else ''
         return (
-            f'it is too small{counted}: {role(key)} needs a drive of at least {storage.drive_needed(smallest)} GB '
+            f'it is too small{counted}, because {role(key)} needs a drive of at least {storage.drive_needed(smallest)} GB '
             f'({smallest} GB free once formatted)'
         )
     return ''
@@ -644,48 +742,38 @@ def backup_verdict(row, config):
     if row['backup'] is not None:
         return backup_size_verdict(row)
     if row['fstype'] not in BACKUP_FILESYSTEMS:
-        return (
-            f"it is formatted {UNSUITABLE.get(row['fstype'], row['fstype'])}; a backup drive must be exFAT or ext4 "
-            '(FAT32 cannot hold files over 4 GB, such as videos). Copy off anything you need from it, then format '
-            'it yourself (this erases it) with the Disks app (GNOME) or KDE Partition Manager'
+        return Verdict(
+            f"it is formatted {UNSUITABLE.get(row['fstype'], row['fstype'])}; the USB backup drive must be exFAT or ext4 "
+            '(FAT32 cannot hold files over 4 GB, such as videos)',
+            'Copy off anything you need from it, then format it yourself (this erases it) with the Disks app '
+            '(GNOME) or KDE Partition Manager',
         )
     busy = in_use(row, config.get('external_backup_mount'))
     if busy:
         return busy
     return (
         'it must be a drive of its own: this one is on the same disk as the system, the apps drive or '
-        'the media and backups drive, and one disk failing would then lose both copies'
+        'the media drive, and one disk failing would then lose both copies'
     )
 
 
 def backup_size_verdict(row):
-    """Why a drive that could be the offline backup is too small for it, or '' (gate run
-    B4: an 8 GB drive was offered with nothing said)."""
+    """Why a drive that could be the USB backup drive is too small for it, or '' (so a
+    small drive is never offered with nothing said)."""
     from modules import storage
     from modules.capacity import USB_MIN
 
     found = storage.size_bytes(row['size'])
-    if found is None or found >= USB_MIN * storage.GIB:
+    needed = USB_MIN * storage.GIB
+    if found is None or found >= needed:
         return ''
     counted = f" ({row['size_note']})" if row['size_note'] else ''
-    return f'it is too small{counted}: the offline backup needs at least {USB_MIN} GB'
+    return f'it is too small{counted}, because the USB backup drive needs at least {storage.gb_on_box(needed)} GB'
 
 
 def usable(table, key, config):
     """The rows that can have this role."""
     return [row for row in table if not verdict(row, key, config)]
-
-
-def can_be(row, config):
-    """What the full list says under a drive: the role it has, the roles it can have, or
-    why it can have none."""
-    has = role_of(row, config)
-    if has:
-        return f'Chosen as {role(has)}.'
-    roles = [role(key) for key in ROLES if not verdict(row, key, config)]
-    if not roles:
-        return f"Cannot be used: {verdict(row, 'media_hdd', config)}."
-    return 'Can be ' + (', '.join(roles[:-1]) + ' or ' + roles[-1] if len(roles) > 1 else roles[0]) + '.'
 
 
 _last_shown = None  # the list last printed in this run (show_once)
@@ -704,19 +792,31 @@ def show_once(table, config, out_fn=print):
     now = [(row['name'], row['uuid']) for row in table]
     if now != _last_shown:
         _last_shown = now
-        for line in shown(table, config):
-            out_fn(line)
+        for kind, line in shown_as(table, config):
+            setup_progress.say_as(kind, out_fn, line)
 
 
 def shown(table, config):
     """The full list as the terminal prints it before the first drive question."""
-    lines = ['Everything connected to this PC:']
+    return [line for _, line in shown_as(table, config)]
+
+
+def shown_as(table, config):
+    """shown, each line with its kind for the setup window (setup_progress.lines_as):
+    a drive's line is a choice, its details Linux's names, the rest words for the person."""
+    said = setup_progress.SAID
+    lines = [(said, 'Everything connected to this server:')]
     for row in table:
-        lines.append(f"  {row['number']}) {words(row)} - {state(row, config)}")
+        lines.append((setup_progress.CHOICE, f"  {row['number']}) {words(row)} - {state(row, config)}"))
         if how_to(row, config):
-            lines.append('       ' + how_to(row, config))
-        lines.append('       ' + details(row))
-    return [*lines, NAMES_CHANGE, NEVER_FORMATS]
+            lines.append((said, '       ' + how_to(row, config)))
+        lines.append((setup_progress.DETAILS, '       ' + details(row)))
+    return [*lines, (said, NAMES_CHANGE), (said, NEVER_FORMATS)]
+
+
+def say_look_again(out_fn):
+    """LOOK_AGAIN_SAID: how to look again in the terminal (the window has its own button)."""
+    setup_progress.say_as(setup_progress.TERMINAL, out_fn, LOOK_AGAIN_SAID)
 
 
 def needs(key):
@@ -738,7 +838,7 @@ def listed(table, key, config):
     lines = [' '.join(part for part in (f'Now choose {asked_for(config, key)}.', needs(key)) if part)]
     for row in table:
         why = verdict(row, key, config)
-        facts = ', '.join(part for part in (words(row), fullness(row)) if part)
+        facts = translatable.listed([part for part in (words(row), fullness(row)) if part], 'plain')
         # The reason in short: how to make the drive usable is in the full list above, and
         # said again when that drive is chosen all the same.
         lines.append(f"  {row['number']}) {facts}" + (f'  - not this one: {first_sentence(why)}' if why else ''))
@@ -747,26 +847,37 @@ def listed(table, key, config):
 
 def for_window(table, key, config):
     """The same list as the setup window draws it: one card for each drive."""
-    return [
-        {
-            'number': row['number'],
-            'name': row['name'],
-            'what': words(row),
-            'state': state(row, config),
-            'details': details(row),
-            'role': (f'Chosen as {role(has)}' if (has := role_of(row, config)) else ''),
-            'why': verdict(row, key, config),
-            # What choosing it means, said before it is chosen (the disk Linux runs from).
-            'caution': SYSTEM_DISK if row['system'] and key != 'usb' and not verdict(row, key, config) else '',
-        }
-        for row in table
-    ]
+    return [window_card(row, key, config) for row in table]
+
+
+def window_card(row, key, config):
+    """One drive's card in the setup window. Beside the words, what the window needs to
+    put them together without reading them: the details without their heading (`about`),
+    the reason it cannot have the role as a list names it (`why_short`), and whether the
+    caution says already how it stands (`state_in_caution`). `details` is the terminal's
+    line, for a window of 2.0.0-rc.13 or earlier."""
+    why = verdict(row, key, config)
+    stands = state(row, config)
+    # What choosing it means, said before it is chosen (the disk Linux runs from).
+    caution = system_caution() if row['system'] and key != 'usb' and not why else ''
+    return {
+        'number': row['number'],
+        'name': row['name'],
+        'what': words(row),
+        'state': stands,
+        'details': details(row),
+        'about': linux_words(row),
+        'role': (f'Chosen as {role(has)}' if (has := role_of(row, config)) else ''),
+        'why': why,
+        'why_short': Verdict.parts(why)[0],
+        'caution': caution,
+        'state_in_caution': bool(caution) and stands.kind == 'system',  # SYSTEM_DISK names it
+    }
 
 
 def another_drive(key):
     """The drive to connect when none here can have the role: what to buy, in sizes a
-    shop shows (seen on a PC with one disk and too little room on it: the stop said why,
-    not what would let setup go on)."""
+    shop shows, so the stop says what would let setup go on, not only why it stopped."""
     from modules import storage
 
     smallest, recommended = storage.sizes(key)
@@ -839,11 +950,13 @@ def best_for(table, key, config, chosen, order):
 
 
 def in_this_pc_first(row):
-    return bool((row['device'] or {}).get('network')), -size_bytes(row)
+    """An internal drive before a USB drive, before one on a NAS, then the biggest: a USB
+    drive can be unplugged or knocked loose, and it is the one to keep for the offline backup."""
+    return bool((row['device'] or {}).get('network')), row['kind'] == 'usb', -size_bytes(row)
 
 
 def ssd_first(row):
-    return 'SSD' not in row['type'], -size_bytes(row)
+    return row['kind'] not in SOLID_STATE, -size_bytes(row)
 
 
 def of_its_own(row):
@@ -855,25 +968,31 @@ def recommended(table, config):
     """The drive setup would choose for each role, so that a person who changes nothing
     gets a sensible layout: {'data_ssd': row or None, 'media_hdd': ..., 'usb': ...}.
 
-    The media and backups get the biggest drive of their own that can hold them (one in
-    this PC before one on a NAS); the apps get an SSD among the others, the
-    biggest, else any other drive; the offline backup gets a USB drive that is neither.
-    With three drives that is the layout every server before 0.50.0 has. The disk Linux
-    runs from is recommended only where no drive of its own can have the role; with one
+    The media and backups get the biggest drive of their own that can hold them (one inside
+    this server before a USB drive, and either before one on a NAS); the apps get an SSD among the
+    others inside this server, the biggest, else another drive inside it, else the disk Linux runs
+    from, and a USB drive only when that cannot hold them (apps_drive). Whatever the sizes, the
+    apps are not put on a hard disk beside an SSD that can hold them (apps_off_a_hard_disk). The
+    offline backup gets a USB drive that is neither. With three drives that is the classic three-drive layout.
+    The disk Linux runs from is recommended only where no drive of its own can have the role
+    (for the apps: none inside this server); with one
     drive of its own, both are on it, unless that drive is a hard disk and Linux runs from
     an SSD with room for the apps: the apps then stay on the SSD (apps_beside_media). A
     role that has its drive already keeps it, and that drive is offered for no other."""
     chosen = has_role_already(table, config)
+    both_open = chosen['data_ssd'] is None and chosen['media_hdd'] is None
     if chosen['media_hdd'] is None:
         chosen['media_hdd'] = best_for(table, 'media_hdd', config, chosen, in_this_pc_first)
     if chosen['data_ssd'] is None:
-        chosen['data_ssd'] = best_for(table, 'data_ssd', config, chosen, ssd_first)
+        chosen['data_ssd'] = apps_drive(table, config, chosen)
+        if both_open:
+            chosen.update(apps_off_a_hard_disk(chosen['data_ssd'], chosen['media_hdd'], config))
         # No other drive of its own: both on that one drive, before the disk Linux runs from.
         chosen['data_ssd'] = apps_beside_media(chosen['data_ssd'], chosen['media_hdd'], config)
     # The apps' drive chosen, and no other drive of its own for the backups: that one, before the system disk.
     chosen['media_hdd'] = media_beside_apps(chosen['media_hdd'], chosen['data_ssd'], config)
     if chosen['usb'] is None:
-        usb = [row for row in drives_of_their_own(table, 'usb', config, chosen) if row['type'] == 'USB drive']
+        usb = [row for row in drives_of_their_own(table, 'usb', config, chosen) if row['kind'] == 'usb']
         chosen['usb'] = usb[0] if usb else None
     return {**chosen, **chosen_before_back(table, config)}
 
@@ -881,8 +1000,7 @@ def recommended(table, config):
 def chosen_before_back(table, config):
     """{role: its row} for each role the settings have no drive for and the person chose a
     drive for before pressing Back on the review, while that drive is connected and may
-    still have the role (1.1.0: the page asked again offered setup's own choice, so a
-    drive chosen instead of it had to be found in the list again)."""
+    still have the role: the page asked again offers the person's own choice, not setup's."""
     has = has_role_already(table, config)
     rows = {key: saved_row(table, uuid) for key, uuid in BEFORE_BACK.items() if key in ROLES and uuid}
     return {
@@ -890,19 +1008,44 @@ def chosen_before_back(table, config):
     }
 
 
+def apps_drive(table, config, chosen):
+    """The apps' drive: the best one inside this server of their own (an SSD first), else the disk
+    Linux runs from when it can hold them, and only then a USB drive: a USB drive can be
+    unplugged or knocked loose, and it is the one to keep for the offline backup."""
+    inside = [row for row in drives_of_their_own(table, 'data_ssd', config, chosen) if row['kind'] != 'usb']
+    if inside:
+        return min(inside, key=ssd_first)
+    system = next((row for row in table if row['system'] and not verdict(row, 'data_ssd', config)), None)
+    return system or best_for(table, 'data_ssd', config, chosen, ssd_first)
+
+
+def apps_off_a_hard_disk(apps, media, config):
+    """{role: drive} once the media, which choose first, have taken an SSD at least as big as
+    the hard disk and left that to the apps: the two change places when each can hold the
+    other's files, else both go on the SSD when it has room for both. The databases of the
+    apps need the SSD (apps_beside_media says why); films play as well from a hard disk."""
+    found = {'data_ssd': apps, 'media_hdd': media}
+    if not (of_its_own(apps) and of_its_own(media)):
+        return found
+    if apps['kind'] != 'hdd' or media['kind'] not in SOLID_STATE or verdict(media, 'data_ssd', config):
+        return found
+    if not verdict(apps, 'media_hdd', config):
+        return {'data_ssd': media, 'media_hdd': apps}
+    return found if shared_verdict(media) else {**found, 'data_ssd': media}
+
+
 def apps_beside_media(apps, media, config):
     """The apps' drive: the one found, or the media's drive of its own when no other
     drive of its own was found for the apps and that one can hold both. Never a hard
-    disk in place of an SSD Linux runs from (1.1.0): the apps' databases are written to
-    all the time, and on a laptop's hard disk each write took so long that the apps'
-    accounts timed out and Nextcloud never finished installing (seen on a real PC with
-    one SSD, Linux's, and one hard disk). The apps then stay on the SSD, in a folder of
-    it, and the hard disk has the media and the backups."""
+    disk in place of an SSD Linux runs from: the apps' databases are written to all the
+    time, and on a laptop's hard disk each write can take so long that the apps' accounts
+    time out and Nextcloud never finishes installing. The apps then stay on the SSD, in a
+    folder of it, and the hard disk has the media and the backups."""
     if of_its_own(apps) or not of_its_own(media):
         return apps
     if verdict(media, 'data_ssd', config) or shared_verdict(media):
         return apps
-    if apps is not None and 'SSD' in apps['type'] and 'SSD' not in media['type']:
+    if apps is not None and apps['kind'] in SOLID_STATE and media['kind'] not in SOLID_STATE:
         return apps
     return media
 
@@ -950,17 +1093,22 @@ def own_page(table, key, config, skippable):
         needs=needs(key),
         rows=for_window(table, key, config),
         skippable=skippable,
+        skip_label=filled('Leave out {role} for now', role=role(key)),
         names=NAMES_CHANGE,
     )
     return page, 'choice'
 
 
+# A drive chosen for a role, said back; one that cannot have it, with why.
+TAKEN = 'Drive {number} ({drive}) is {role}. Choosing it changes nothing on it.'
+REFUSED = 'Drive {number} ({drive}) cannot be {role}: {why}. Choose another one from the list.'
+
+
 def say_taken(row, key, config, out_fn):
     """Say the choice back in words, with what the disk Linux runs from means."""
-    chosen = said({'said': brief(row)}, first=True)
-    out_fn(f'{chosen} is {role(key)}. Nothing on it is changed by choosing it.')
+    out_fn(filled(TAKEN, number=row['number'], drive=words(row), role=role(key)))
     if row['system']:
-        out_fn(SYSTEM_DISK)
+        out_fn(system_caution())
         if key == 'media_hdd' and 'data_ssd' in system_roles(config):
             out_fn(SAME_DISK_BACKUPS)
     elif shares_with_apps(row, key, config):
@@ -977,8 +1125,7 @@ def answered(table, key, config, answer, out_fn):
         return None
     why = verdict(row, key, config)
     if why:
-        refused = said({'said': brief(row)}, first=True)
-        out_fn(f'{refused} cannot be {role(key)}: {why}. Choose another one from the list.')
+        out_fn(filled(REFUSED, number=row['number'], drive=words(row), role=role(key), why=why))
         return None
     return say_taken(row, key, config, out_fn)
 
@@ -990,8 +1137,9 @@ def show_choices(table, key, config, out_fn):
     mark = f"  {best['number']}) " if best is not None else None
     before = best is not None and chosen_before_back(table, config).get(key) is best
     beside_best = '  (chosen before)' if before else '  (recommended)'
-    for line in listed(table, key, config):
-        out_fn(line + beside_best if mark and line.startswith(mark) else line)
+    for index, line in enumerate(listed(table, key, config)):
+        kind = setup_progress.CHOICE if index else setup_progress.SAID  # what is asked, then a line for each drive
+        setup_progress.say_as(kind, out_fn, line + beside_best if mark and line.startswith(mark) else line)
     return best, before
 
 
@@ -1046,7 +1194,7 @@ def what_enter_does(best, skippable, before=False):
     if skippable and before and best is not None:
         return best, f"Enter for {best['number']}, the one you chose before; none leaves it out for now"
     if skippable:
-        return None, 'Enter to skip for now'
+        return None, 'Enter alone leaves it out for now'
     if best is None:
         return None, 'Enter alone stops setup here'
     return best, f"Enter for {best['number']}, " + ('the one you chose before' if before else 'the recommended one')
@@ -1056,8 +1204,8 @@ def wait_to_look_again(why, input_fn=None, out_fn=print):
     """No drive here can have a role, on a page that can be made again: said with what to
     do, and waited for. Never returns: LookAgain once the person has formatted or connected
     a drive (Enter, or the window's Look again), or setup stops with the reason (stop,
-    Ctrl+D). 1.1.0: setup stopped at once, and the whole of it had to be run again for a
-    drive formatted a minute later."""
+    Ctrl+D). Waiting here spares running the whole of setup again for a drive formatted a
+    minute later."""
     input_fn = input_fn or input
     out_fn(why.rsplit('\n', 1)[0])
     out_fn(
@@ -1084,8 +1232,8 @@ def none_chosen(skippable, stopped):
 
 def last_time(row, key):
     """What a rerun says about a drive chosen before. One chosen on the storage page of
-    this very run is said as that: "Last time you chose" puzzled a first install, where
-    the choice was a minute old and there was no last time."""
+    this very run is said as that: "Last time you chose" would puzzle a first install,
+    where the choice is a minute old and there was no last time."""
     chosen = brief(row)
     if ROLES_AHEAD.get(key) == row['uuid']:
         return f'As chosen before the approval, {chosen} is {role(key)}.'

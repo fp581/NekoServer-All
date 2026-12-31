@@ -1,5 +1,5 @@
 //! Drives on a network storage box (a NAS, over iSCSI): what happens when the NAS stops
-//! answering. Tried in the lab: a break of up to ten minutes only pauses the writes
+//! answering. A break of up to ten minutes only pauses the writes
 //! (setup raises the waits, network_storage.py); a longer one fails them, ext4 aborts its
 //! journal and the drive stays read-only until it is checked. Linux still shows it
 //! mounted "rw" then, so only a write tells.
@@ -18,6 +18,7 @@
 //!   minute.
 use crate::common::{self, Error, Result};
 use crate::drive_return;
+use crate::words::{filled, listed, How, Technical};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
@@ -117,8 +118,7 @@ enum Act {
 fn decide(states: &[Health], held: bool) -> Act {
     if held && states.iter().any(|h| *h != Health::Writes) {
         // Held until every drive takes writes again: a drive gone or waiting meanwhile
-        // never lets a writer that started again (drive-return, by hand) carry on (the
-        // 0.46.0 review).
+        // never lets a writer that started again (drive-return, by hand) carry on.
         Act::StillHeld
     } else if states.contains(&Health::Absent) {
         // Nothing to stop (see Absent) and nothing to start yet: drive-return does that.
@@ -142,7 +142,7 @@ fn decide(states: &[Health], held: bool) -> Act {
 pub(crate) fn nas_drives(cfg: &Value) -> Result<Vec<(PathBuf, String, &'static str)>> {
     let mut found = vec![];
     for (key, folder, name) in [
-        ("data_ssd", "data_mount", "the application SSD"),
+        ("data_ssd", "data_mount", "the apps drive"),
         ("media_hdd", "media_mount", "the media drive"),
     ] {
         if !cfg["storage"][key]["network"].is_object() {
@@ -150,7 +150,7 @@ pub(crate) fn nas_drives(cfg: &Value) -> Result<Vec<(PathBuf, String, &'static s
         }
         let uuid = cfg["storage"][key]["uuid"].as_str().unwrap_or("");
         if uuid.is_empty() || !uuid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-            return Err(Error::new("Drive identity missing from the settings"));
+            return Err(Error::new("Your settings don't say which drive this is"));
         }
         found.push((
             common::unlooked_mount_path(cfg[folder].as_str().unwrap_or(""))?,
@@ -171,16 +171,16 @@ pub fn run(a: &crate::Args) -> Result<()> {
     common::require_root()?;
     let cfgpath = a.path("config")?;
     let cfg = common::json(&cfgpath, 64000);
-    // One at a time with the recovery menu, which writes "held" here too (the 0.46.1
-    // audit: a check already running wrote over the menu's note, and the apps the menu
-    // stopped were never started).
+    // One at a time with the recovery menu, which writes "held" here too: otherwise a
+    // check already running could write over the menu's note, and the apps the menu
+    // stopped would never be started.
     let _turn = state_lock()?;
-    // The person's own folders on a share (0.50.0): their apps stopped while it is away.
+    // The person's own folders on a share: their apps stopped while it is away.
     crate::shared_folders::check(&cfg);
     let drives = nas_drives(&cfg)?;
     let states: Vec<Health> = drives.iter().map(|(p, u, _)| health(p, u)).collect();
     // Logged in again when a drive is gone, or a target NekoServer uses has no session
-    // (the backup drive's too, which no drive above shows: the 0.46.1 audit).
+    // (the backup drive's too, which no drive above shows).
     if states.contains(&Health::Absent) || !missing_sessions(&cfg, &sessions()).is_empty() {
         log_in_again(&cfg);
     }
@@ -195,7 +195,7 @@ pub fn run(a: &crate::Args) -> Result<()> {
     let held = state["held"] == true;
     if drives.is_empty() {
         // No NAS drive to hold the apps for (only the backup drive is on the NAS): a hold
-        // left from before is lifted, or nothing would ever lift it (the audit of 0.46.2).
+        // left from before is lifted, or nothing would ever lift it.
         if held {
             save(&json!({"at": common::now(), "drives": {}, "held": false}))?;
         }
@@ -221,11 +221,8 @@ pub fn run(a: &crate::Args) -> Result<()> {
     }
     let mut record = json!({"at": common::now(), "drives": seen, "held": held, "since": state["since"], "stopped_for": state["stopped_for"]});
     let act = decide(&states, held);
-    if act == Act::Nothing {
-        return save(&record);
-    }
     match act {
-        Act::Nothing => Ok(()),
+        Act::Nothing => save(&record),
         Act::Hold => {
             let failing: Vec<String> = drives
                 .iter()
@@ -233,14 +230,16 @@ pub fn run(a: &crate::Args) -> Result<()> {
                 .filter(|(_, h)| **h == Health::Fails)
                 .map(|((p, _, name), _)| format!("{name} ({})", p.display()))
                 .collect();
-            println!(
-                "NAS watch: {} does not take writes (it turned read-only after the network storage box was away for long, most likely). Stopping the apps so nothing carries on half-written; check the drive with  sudo bash install.sh --recover  ({})",
-                failing.join(", "),
-                crate::collect::check_drive_choice()
-            );
+            println!("{}", filled(
+                "NAS check: these drives can't save files any more: {drives}. They may have become read-only after the network storage box was away for long. The apps are stopped, so that nothing is saved only in part. To check a drive, run sudo bash install.sh --recover and choose {choice}",
+                &[
+                    ("drives", &listed(failing.iter(), How::And)),
+                    ("choice", &crate::collect::check_drive_choice()),
+                ],
+            ));
             if !stop_writers()? {
-                // Not "held": the next check (in a minute) stops them again (the 0.46.0
-                // review, H06: a failed stop was recorded as done and never tried again).
+                // Not "held": the next check (in a minute) stops them again. Recorded as
+                // held, a failed stop would count as done and never be tried again.
                 record["stop_failed"] = json!(true);
                 return save(&record);
             }
@@ -254,10 +253,10 @@ pub fn run(a: &crate::Args) -> Result<()> {
             // again, so "held" always means stopped.
             let running = running_writers();
             if !running.is_empty() {
-                println!(
-                    "NAS watch: {} still running while the drive does not take writes; stopping it again",
-                    running.join(", ")
-                );
+                println!("{}", filled(
+                    "NAS check: these are still running while the drive can't save files: {services}. Stopping them again.",
+                    &[("services", &Technical(listed(running.iter(), How::And)))],
+                ));
                 if !stop_writers()? {
                     record["stop_failed"] = json!(true);
                 }
@@ -266,7 +265,15 @@ pub fn run(a: &crate::Args) -> Result<()> {
         }
         Act::Resume => {
             if common::setup_running() {
-                println!("NAS watch: the drives take writes again; setup is running and starts the apps itself");
+                println!("NAS check: the drives can save files again. Setup is running and starts the apps itself.");
+                return Ok(());
+            }
+            // Never in the middle of an upgrade (its download, its check, its way back, all
+            // outside setup): the apps' start would restart the dashboard in its check and
+            // run its resume service, which would write over its report. Held, and tried
+            // again in a minute.
+            if drive_return::upgrade_at_work() {
+                println!("NAS check: the drives can save files again. The apps stay paused while an upgrade is running.");
                 return Ok(());
             }
             let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
@@ -276,27 +283,43 @@ pub fn run(a: &crate::Args) -> Result<()> {
             // An Extra drive that is away keeps only its own apps stopped (guard_present),
             // as at a drive's return; another drive in a drive's place still refuses.
             crate::backup::guard_present(&cfgpath, &data, &media)?;
-            println!("NAS watch: the drives on the network storage box take writes again; starting the apps");
+            println!("NAS check: the drives on the network storage box can save files again. Starting the apps.");
             // No longer held before the start: the start guard of Docker, Samba and the
             // gateway refuses while held (startup.rs held_back).
             let held = record.clone();
             record["held"] = json!(false);
             save(&record)?;
-            if let Err(e) = drive_return::start_again(&cfgpath, &data, &media, "NAS watch") {
-                if !drive_return::apps_up() {
-                    // Docker did not start: held again, so
-                    // the next check (in a minute) starts them again (the review of 0.46.3:
-                    // the hold was lifted, and nothing started them any more).
+            let started = match drive_return::drives_job() {
+                Some(job) => {
                     println!(
-                        "NAS watch: the apps did not start again ({e}); trying again in a minute"
+                        "{}",
+                        filled("NAS check: the apps stay stopped. {job}", &[("job", &job)])
                     );
+                    Ok(())
+                }
+                None => drive_return::start_again(&cfgpath, &data, &media, "NAS check"),
+            };
+            if let Err(e) = started {
+                if !drive_return::apps_up() {
+                    // Docker did not start: held again, so the next check (in a minute)
+                    // starts them again. With the hold lifted, nothing else would.
+                    println!("{}", filled(
+                        "NAS check: the apps did not start again: {error}. NekoServer tries again in a minute.",
+                        &[("error", &e)],
+                    ));
                     let _ = stop_writers(); // what did start, stopped again while held
                     return save(&held);
                 }
                 // The apps' services run; something after them failed (a job's own resume).
-                // No longer held: retrying every minute would restart everything each time
-                // (the 0.46.1 audit). Said, in this check's log.
-                println!("NAS watch: the apps run again, but not everything finished ({e}); see the journal of the service named");
+                // No longer held: retrying every minute would restart everything each time.
+                // Said, in this check's log.
+                println!(
+                    "{}",
+                    filled(
+                        "NAS check: the apps run again, but not everything finished: {error}",
+                        &[("error", &e)]
+                    )
+                );
             }
             record["held"] = json!(false);
             record["since"] = Value::Null;
@@ -319,7 +342,10 @@ fn stop_writers_with(systemctl: Run) -> Result<bool> {
     args.extend(writers());
     let (code, _) = systemctl(&args)?;
     if code != 0 && code != 5 {
-        println!("NAS watch: stopping the apps did not work (systemctl exited {code}); trying again in a minute");
+        println!("{}", filled(
+            "NAS check: the apps couldn't be stopped (systemctl exited with {code}). NekoServer tries again in a minute.",
+            &[("code", &code)],
+        ));
         return Ok(false);
     }
     Ok(true)
@@ -337,9 +363,9 @@ fn running_writers() -> Vec<&'static str> {
         .collect()
 }
 /// A NAS drive is not connected: the NAS was away when this PC started, and open-iscsi
-/// gives up its logins after about two minutes (seen in the lab: the drive then stayed
-/// missing for good once the NAS came on). Once the NAS answers on its iSCSI port again,
-/// every target saved to log in at start is logged in again; the disk then appears, and
+/// gives up its logins after about two minutes (the drive then stays missing for good,
+/// even once the NAS is back). So once the NAS answers on its iSCSI port again, every
+/// target saved to log in at start is logged in again; the disk then appears, and
 /// drive-return mounts it and starts the apps.
 fn log_in_again(cfg: &Value) {
     let portal = cfg["network_storage"]["portal"].as_str().unwrap_or("");
@@ -347,11 +373,17 @@ fn log_in_again(cfg: &Value) {
         return;
     }
     match common::command(&["iscsiadm", "-m", "node", "--loginall=automatic"], 60) {
-        Ok((0, _)) => println!("NAS watch: the network storage box answers again; logged in to its drives"),
+        Ok((0, _)) => println!("NAS check: the network storage box responds again, and your server is connected to its drives."),
         // 15: logged in already.
         Ok((15, _)) => {}
-        Ok((code, _)) => println!("NAS watch: logging in to the network storage box did not work yet (iscsiadm exited {code}); trying again in a minute"),
-        Err(e) => println!("NAS watch: logging in to the network storage box did not work yet ({e})"),
+        Ok((code, _)) => println!("{}", filled(
+            "NAS check: your server couldn't connect to the network storage box's drives yet (iscsiadm exited with {code}). NekoServer tries again in a minute.",
+            &[("code", &code)],
+        )),
+        Err(e) => println!("{}", filled(
+            "NAS check: your server couldn't connect to the network storage box's drives yet: {error}",
+            &[("error", &e)],
+        )),
     }
 }
 /// The media drive is a folder the NAS shares (NFS) and is not mounted: the NAS was off
@@ -366,7 +398,10 @@ fn mount_shared_folder_again(cfg: &Value) {
     if !common::nfs_answers(export) {
         return;
     }
-    println!("NAS watch: the network storage box answers again; mounting its shared folder ({export}) and starting the apps");
+    println!("{}", filled(
+        "NAS check: the network storage box responds again. Connecting its shared folder ({export}) and starting the apps.",
+        &[("export", &Technical(&export))],
+    ));
     let start = [
         "systemctl",
         "start",
@@ -374,21 +409,23 @@ fn mount_shared_folder_again(cfg: &Value) {
         "nekoserver-drive-return.service",
     ];
     if let Err(e) = common::command(&start, 30) {
-        println!("NAS watch: the drive-return service could not be started ({e}); trying again in a minute");
+        println!("{}", filled(
+            "NAS check: NekoServer couldn't start the task that brings the drives back: {error}. It tries again in a minute.",
+            &[("error", &e)],
+        ));
     }
 }
 /// The lock on this check's record (shared.json nas_watch.lock), waited for.
 fn state_lock() -> Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    use std::os::unix::io::AsRawFd;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(common::shared("nas_watch", "lock"))?;
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        return Err(Error::new("The NAS check's lock could not be taken"));
+    if file.lock().is_err() {
+        return Err(Error::new("Another NAS check is still running"));
     }
     Ok(file)
 }
@@ -459,14 +496,23 @@ fn save(record: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Seen in 0.51.1 (a share whose server stopped answering, in a test system): the
-    /// check looked at the drive's folder while listing the drives, before its timed test
-    /// write, and that look waited for as long as the share was away: no "waits" was
-    /// ever said. The folders above are still checked for links; the folder itself is
-    /// looked at only inside the timed test (a link there fails it).
+    /// An upgrade at work keeps the apps held, as setup does: the start it would run
+    /// restarts the dashboard in the middle of the upgrade's check and starts the
+    /// upgrade's resume service, which would report the upgrade on its own.
+    #[test]
+    fn the_apps_are_not_started_in_the_middle_of_an_upgrade() {
+        let source = include_str!("nas_watch.rs");
+        let resume = &source[source.find("Act::Resume => {").unwrap()..];
+        let waits = resume.find("drive_return::upgrade_at_work()").unwrap();
+        assert!(waits < resume.find("drive_return::start_again(").unwrap());
+    }
+    /// A look at the folder of a share whose server stopped answering waits for as long as
+    /// the share is away, so listing the drives must not look at it, or "waits" is never
+    /// said. The folders above are still checked for links; the folder itself is looked at
+    /// only inside the timed test write (a link there fails it).
     #[test]
     fn listing_the_drives_never_looks_at_a_drive_folder() {
-        let root = std::env::temp_dir().join(format!("neko-nas-list-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-nas-list-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("real")).unwrap();
         // A link stands for a folder that can't be looked at: a look at it is refused.
@@ -485,8 +531,8 @@ mod tests {
         assert!(common::unlooked_mount_path(below.to_str().unwrap()).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
-    /// The review of 0.47.0: the start guard refuses while held, so the hold is lifted (and
-    /// saved) before the apps are started, and put back when Docker did not start.
+    /// The start guard refuses while held, so the hold is lifted (and saved) before the
+    /// apps are started, and put back when Docker did not start.
     #[test]
     fn the_hold_is_lifted_before_the_apps_start_and_put_back_if_they_did_not() {
         let source = include_str!("nas_watch.rs");
@@ -497,10 +543,13 @@ mod tests {
         let started = resume.find("drive_return::start_again(").unwrap();
         let put_back = resume.find("return save(&held);").unwrap();
         assert!(lifted < started && started < put_back);
-        // An Extra drive away (not on the NAS) kept every app held once the NAS took writes
-        // again: its apps stay stopped, the others start, as at a drive's return.
+        // An Extra drive away (not on the NAS) must not keep every app held once the NAS
+        // takes writes again: its apps stay stopped, the others start, as at a drive's
+        // return.
         let before = &resume[..started];
         assert!(before.contains("crate::backup::guard_present(&cfgpath, &data, &media)?;"));
+        // Nor in the middle of an upgrade, as at a drive's return.
+        assert!(before.contains("if drive_return::upgrade_at_work() {"));
         assert!(!before.contains(concat!("crate::backup::guard(", "&cfgpath")));
     }
     #[test]
@@ -513,12 +562,12 @@ mod tests {
         assert_eq!(decide(&[Writes, Fails], true), Act::StillHeld);
         // Still away: the writes wait, nothing is done either way.
         assert_eq!(decide(&[Waits], false), Act::Nothing);
-        // The 0.46.0 review: held, with a drive gone or waiting, a writer started again
-        // (the SSD plugged in again, drive-return starting the apps) was left running.
+        // Held, with a drive gone or waiting: a writer started again (the SSD plugged in
+        // again, drive-return starting the apps) must not be left running.
         assert_eq!(decide(&[Waits, Writes], true), Act::StillHeld);
         assert_eq!(decide(&[Absent], true), Act::StillHeld);
         assert_eq!(decide(&[Writes, Writes], true), Act::Resume);
-        // 0.46.1: a drive not connected at all (the NAS was away at start) stops nothing
+        // A drive not connected at all (the NAS was away at start) stops nothing
         // and starts nothing: drive-return does that when the disk appears.
         assert_eq!(decide(&[Absent], false), Act::Nothing);
         assert_eq!(decide(&[Absent, Fails], false), Act::Nothing);
@@ -526,7 +575,7 @@ mod tests {
     }
     #[test]
     fn a_hold_is_read_from_the_checks_record() {
-        let dir = std::env::temp_dir().join(format!("neko-held-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-held-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let state = dir.join("state.json");
         assert!(!held_in(&state)); // never ran
@@ -541,13 +590,13 @@ mod tests {
         let cfg = json!({"network_storage": {"targets": ["iqn.x:media", "iqn.x:backup"]}});
         let both = "tcp: [1] 10.0.0.2:3260,1 iqn.x:backup (non-flash)\ntcp: [2] 10.0.0.2:3260,1 iqn.x:media (non-flash)\n";
         assert!(missing_sessions(&cfg, both).is_empty());
-        // The 0.46.1 audit: the backup drive's target gone while the media drive is fine.
+        // The backup drive's target gone while the media drive is fine.
         let media_only = "tcp: [2] 10.0.0.2:3260,1 iqn.x:media (non-flash)\n";
         assert_eq!(missing_sessions(&cfg, media_only), ["iqn.x:backup"]);
         assert_eq!(missing_sessions(&cfg, "").len(), 2);
         assert!(missing_sessions(&json!({}), "").is_empty());
     }
-    /// The 0.46.0 review, H06: a refused stop was recorded as done.
+    /// A refused stop must not be recorded as done.
     #[test]
     fn a_refused_stop_is_never_taken_for_a_stop() {
         let asked = std::cell::RefCell::new(vec![]);
@@ -568,7 +617,8 @@ mod tests {
     }
     #[test]
     fn a_test_write_leaves_nothing_and_refuses_a_link() {
-        let root = std::env::temp_dir().join(format!("neko-nas-probe-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-nas-probe-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         write_test(&root).unwrap();

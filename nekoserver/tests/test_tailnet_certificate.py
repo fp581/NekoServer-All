@@ -1,13 +1,13 @@
-"""S03 for the Tailscale addresses: routes in place and HTTPS switched on for the tailnet
-do not mean the addresses open. Without the certificate Tailscale fetches from Let's
-Encrypt, every https://<name>.ts.net:<port>/ hangs at the TLS handshake and the phone
-shows a blank page (found on the 0.48.2 release gate, where Let's Encrypt refused the
-certificate: five already issued that week). Setup and the acceptance check then say so,
-with Tailscale's own reason when it gives one, instead of ending as if all were well.
+"""The Tailscale addresses: routes in place and HTTPS switched on for the tailnet do not
+mean the addresses open. Without the certificate Tailscale fetches from Let's Encrypt
+(which may refuse it, for example when too many were issued that week), every
+https://<name>.ts.net:<port>/ hangs at the TLS handshake and the phone shows a blank page.
+Setup and the acceptance check then say so, with Tailscale's own reason when it gives one,
+instead of ending as if all were well.
 
-The status and log shapes below are those of the NekoDebian VM (Tailscale 1.104.5) while
-the certificate was refused."""
+The status and log shapes below are Tailscale 1.104.5's while the certificate is refused."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import datetime as dt
 import socket
 import sys
@@ -37,7 +37,7 @@ STATUS = {
     'Self': {'DNSName': NAME + '.', 'TailscaleIPs': ['100.67.0.21', 'fd7a:115c:a1e0::433:17'], 'Online': True},
 }
 FETCHING = {**STATUS, 'Health': ['Fetching TLS certificate via ACME for: ' + NAME]}
-# journalctl -u tailscaled.service -o cat, as on the VM (two refusals, the later one last).
+# journalctl -u tailscaled.service -o cat (two refusals, the later one last).
 LOG = '\n'.join(
     [
         'cert("' + NAME + '"): getCertPEM: 429 urn:ietf:params:acme:error:rateLimited: too many certificates (5) '
@@ -55,9 +55,9 @@ LOG = '\n'.join(
 )
 NOW = dt.datetime(2026, 11, 9, 18, 0, tzinfo=dt.timezone.utc)
 START = (
-    'Tailscale has not got the HTTPS certificate for ' + NAME + ' yet, so the app addresses on the phone do not open. '
+    'Tailscale has not got the HTTPS certificate for ' + NAME + ' yet, so the app addresses do not open on the phone. '
 )
-END = 'Run  sudo bash install.sh  again later; it checks again.'
+END = 'Run  sudo bash install.sh  again later: it checks again.'
 
 
 class Clock:
@@ -122,7 +122,7 @@ class HttpsCheckTests(unittest.TestCase):
 
     def test_without_a_reason_from_tailscale_the_why_is_left_out(self):
         problem, _ = self.check(mock.Mock(return_value=False))
-        self.assertEqual(problem, START + END)
+        self.assertEqual(problem, START + g.CERT_SOON + ' ' + END)
 
     def test_tailscales_health_message_is_the_why_when_its_log_names_no_limit(self):
         problem, _ = self.check(mock.Mock(return_value=False), status=FETCHING)
@@ -175,9 +175,9 @@ class SetupStepTests(unittest.TestCase):
             return SECURE(self.ctx), check
 
     def test_without_anyone_to_answer_magicdns_or_https_off_is_said_with_where_to_switch_them_on(self):
-        # Deep check 179/182 (the dashboard's Run setup again, an upgrade): with MagicDNS
-        # or HTTPS certificates off, the routes were tried anyway, and  tailscale serve
-        # only waits for HTTPS to be switched on: the step ended with the command's error.
+        # With MagicDNS or HTTPS certificates off (the dashboard's Run setup again, an
+        # upgrade), the routes are not tried: tailscale serve would only wait for HTTPS to
+        # be switched on. The step says which switch is off and where to turn it on.
         magic_off = {**STATUS, 'CurrentTailnet': {**STATUS['CurrentTailnet'], 'MagicDNSEnabled': False}}
         https_off = {**STATUS, 'CertDomains': None}
         for name, status in (('MagicDNS off', magic_off), ('HTTPS off', https_off)):
@@ -207,7 +207,9 @@ class SetupStepTests(unittest.TestCase):
     def test_answering_addresses_keep_the_step_as_it_was(self):
         result, _ = self.secure(None, True)
         self.assertEqual(result, self.routes)
-        self.ctx.log.assert_called_once_with('Tailscale: MagicDNS and HTTPS already on; secure addresses updated')
+        self.ctx.log.assert_called_once_with(
+            'Tailscale: MagicDNS and HTTPS are already on, and the secure addresses are up to date.'
+        )
 
     def test_a_phone_confirmed_before_stays_confirmed_while_the_certificate_is_awaited(self):
         g.atomic_json(
@@ -234,7 +236,11 @@ class AcceptanceTests(unittest.TestCase):
         journal = {'format': 'neko-tailnet-owned-v1', 'host': NAME, 'status': 'configured', 'owned': routes}
         for problem, status, detail in (
             (START + END, 'needs_setup', START + END),
-            (None, 'pass', 'Private owned HTTPS routes must match selected apps; Funnel is forbidden.'),
+            (
+                None,
+                'pass',
+                'Each app you chose has its secure address, open only to devices in your Tailscale account.',
+            ),
         ):
             with (
                 self.subTest(status=status),

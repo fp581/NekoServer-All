@@ -27,6 +27,15 @@
     "notifications": "/etc/nekoserver-notifications/config.json",
     "heartbeat": "/etc/nekoserver-heartbeat/config.json"
   },
+  "secrets": {
+    "_about": "Where NekoServer keeps the secrets it saves on the app SSD (THREAT-MODEL.md, \"Where passwords and keys live\"): the folders in `folders`, root's only. Ask Neko reads everything in them to take each secret out of what the model sees (assist.rs known_secrets), so a secret kept there later is taken out without being named anywhere else; a test (assist.rs secrets_are_kept_where_neko_reads) fails when shared.json puts one somewhere else. In `accounts`, setup's store of the logins (account_store.py), that is each app's username and password and every value under \"others\", the server's own secrets chosen with them (the dashboard PIN, the shared folders' password); `newer_accounts` is the same for the apps an older release does not know (account_store.py NEWER_APPS). In any other JSON file, the text values whose name says secret; in a file of one line (a key, the download VPN's login), the line; in any other file, each line name=value whose name says secret (a WireGuard file's keys). Family Nest's private folder is `folder` under \"nest\", then private. The alert addresses' files are under \"private_settings\".",
+    "folders": [
+      "secrets",
+      "nest/private"
+    ],
+    "accounts": "secrets/accounts/credentials.json",
+    "newer_accounts": "secrets/accounts/newer-apps.json"
+  },
   "nas_watch": {
     "state": "/run/nekoserver-nas-watch.json",
     "lock": "/run/nekoserver-nas-watch.lock",
@@ -35,8 +44,9 @@
     "timer": "nekoserver-nas-watch.timer"
   },
   "compose": {
-    "_about": "What a Compose file may hold, as `docker compose config --format json` shows it. Anything else (use_api_socket, post_start/pre_stop hooks, secrets, configs, cap_add, a new key Docker adds later) is refused until NekoServer knows what it gives the app. Checked by maintenance.rs valid_model, for setup (check-compose) and the monthly update.",
-    "security_opt": ["no-new-privileges:true", "no-new-privileges"],
+    "_about": "What a Compose file may hold, as `docker compose config --format json` shows it. Anything else (use_api_socket, post_start/pre_stop hooks, secrets, configs, a new key Docker adds later) is refused until NekoServer knows what it gives the app. `cap_add` may name only capabilities of `cap_add` (the ones Docker gives every container anyway, which the linuxserver images need back after `cap_drop: [ALL]`: their start-up, run as root, sets up the app's user and files, then runs the app as that user, and KILL lets it stop the app again); `cap_drop` and `read_only` only take rights away. Checked by maintenance.rs valid_model, for setup (check-compose) and the monthly update.",
+    "security_opt": ["no-new-privileges=true", "no-new-privileges:true", "no-new-privileges"],
+    "cap_add": ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "KILL"],
     "file_keys": ["name", "services", "volumes", "networks"],
     "service_keys": [
       "image",
@@ -63,14 +73,46 @@
       "expose",
       "tmpfs",
       "ulimits",
-      "pull_policy"
-    ]
+      "pull_policy",
+      "cap_drop",
+      "cap_add",
+      "read_only"
+    ],
+    "vpn": {
+      "_about": "The one exception to the rules above: the download VPN (DOWNLOAD-VPN.md). In qBittorrent's own Compose project only, the service `service` may add the capabilities `cap_add` (none of the others) and have the device `devices` (gluetun needs them for its VPN tunnel and its firewall), bind the files of the download VPN's folder read-only, and also be known on the apps' network by the app's name (`alias`), so Sonarr, Radarr and Lidarr reach qBittorrent where they always did. qBittorrent then has `network_mode` and no network or port of its own. Any other app or service asking for these is refused.",
+      "app": "qbittorrent",
+      "service": "gluetun",
+      "network_mode": "service:gluetun",
+      "alias": "qbittorrent",
+      "cap_add": ["NET_ADMIN"],
+      "devices": ["/dev/net/tun"]
+    }
+  },
+  "download_vpn": {
+    "_about": "Downloads through a VPN (DOWNLOAD-VPN.md). The VPN file, and the OpenVPN login when there is one, are kept root-only in `folder` on the app SSD, never in the settings file: `wireguard` or `openvpn`, `user` and `password`, and `control` (what gluetun's control server lets the dashboard ask). `choice` is the dashboard's switch, which wins over \"download_vpn\" under \"media\" in the settings. `report` is what was set up last (download_vpn.py writes it, the collector reads it). gluetun's control server is published on 127.0.0.1:`control_port`; its HTTP proxy, for Prowlarr's searches, is gluetun:`proxy_port` on the apps' network. The dashboard's changes are made by `service`.",
+    "folder": "secrets/download-vpn",
+    "wireguard": "wg0.conf",
+    "openvpn": "custom.ovpn",
+    "user": "openvpn_user",
+    "password": "openvpn_password",
+    "control": "control.toml",
+    "choice": "choice.json",
+    "report": "reports/download-vpn.json",
+    "control_port": 8190,
+    "proxy_port": 8888,
+    "max_file_bytes": 32768,
+    "service": "nekoserver-download-vpn.service"
   },
   "writers": ["docker.socket", "docker.service", "smbd.service", "smb.service", "nekoserver-gateway-lan.service"],
   "usb_keeps": {
     "_about": "How many of each the weekly copy keeps on the USB drive, the newest ones (backup.rs); the photos and files themselves are never counted or removed. Setup's backups page says these numbers (backup_plan.py offline_row).",
     "password_lists": 3,
     "database_copies": 4
+  },
+  "old_backups": {
+    "_about": "Backups made before the apps drive was replaced or Linux installed again are kept until the owner restores that kind from them or says they may go (origin.rs). The record of each kind, in this folder on the apps drive, lists the origins whose backups may go; the runtime, the control service and the recovery menu's restores (backup_origin.py) write it.",
+    "folder": "installer/old-backups",
+    "kinds": ["apps", "nextcloud", "immich", "passwords", "host", "monthly"]
   },
   "left_out": {
     "_about": "The list the weekly copy keeps on an exFAT USB drive of the photos it left out because exFAT can't store their names (backup.rs mirror_on). They are safe on the HDD: a restore from the USB drive (recovery_wizard.py) says so, and never calls them missing copies to repair.",
@@ -82,7 +124,7 @@
     "arguments": ["-i", "-t", "exfat"]
   },
   "storage_jobs": {
-    "_about": "1.0.1's Drives page (plans/1.0.1-contract.md): the control service (control.rs) checks a request, writes `request` in `folder` and starts `unit`, which runs storage_jobs.py as root (jobs look, use, release, move, back, delete_old; mirror_add through mirror_add.py). It writes `progress` in `folder`, and `result`, `journal` and `look` in `state`, which is never on a data drive (a move changes the drives). `resume` finishes or undoes an unfinished job at boot. One job at a time, under the operation lock.",
+    "_about": "The dashboard's Drives page: the control service (control.rs) checks a request, writes `request` in `folder` and starts `unit`, which runs storage_jobs.py as root (jobs look, use, release, move, back, delete_old; mirror_add through mirror_add.py). It writes `progress` in `folder`, and `result`, `journal` and `look` in `state`, which is never on a data drive (a move changes the drives). `resume` finishes or undoes an unfinished job at boot. One job at a time, under the operation lock.",
     "unit": "nekoserver-storage.service",
     "resume": "nekoserver-storage-resume.service",
     "folder": "/run/nekoserver-control/storage",
@@ -125,8 +167,8 @@
     },
     "role_words": {
       "apps": "Apps drive",
-      "media": "Media and backups drive",
-      "offline_backup": "Offline backup drive",
+      "media": "Media drive",
+      "offline_backup": "USB backup drive",
       "extra": "Extra drive",
       "mirror_member": "Mirror drive",
       "system": "System drive",
@@ -135,7 +177,7 @@
     "busy": "Already working on a change to your drives. Wait until it has finished (this page shows it), then try again."
   },
   "streaming_key": {
-    "_about": "The TMDB key pasted on the dashboard for streaming in Jellyfin (Your apps). The control service (control.rs) writes it as `file` in `folder` on the app SSD: a folder of its own, private to root, which setup makes when streaming in Jellyfin is set up and which is the only part of the secrets folder the control service may write to. nekoserver-streaming-key.service (p2p_stream.py) gives it to P2P Stream and removes it. `old` is where releases 1.2.3 to 1.2.8 put it (a place the control service could not write to); a key found there is still taken.",
+    "_about": "The TMDB key pasted on the dashboard for streaming in Jellyfin (Your apps). The control service (control.rs) writes it as `file` in `folder` on the app SSD: a folder of its own, private to root, which setup makes when streaming in Jellyfin is set up and which is the only part of the secrets folder the control service may write to. nekoserver-streaming-key.service (p2p_stream.py) gives it to P2P Stream and removes it once it is given or TMDB refuses it; a key that could not be given yet stays for the next setup or upgrade. `old` is where earlier releases (1.2.3 to 1.2.8, and 2.0.0's betas and release candidates up to rc.4) put it (a place the control service could not write to); a key found there is still taken.",
     "folder": "secrets/streaming-key",
     "file": "tmdb-key",
     "old": "secrets/streaming-tmdb-key"
@@ -182,6 +224,53 @@
     "keep_inventories": 3,
     "reminder_days": 30
   },
+  "nest": {
+    "_about": "Family Nest (2.0.0): backups of chosen folders to a family member's NekoServer over Tailscale, with restic and rest-server. The runtime's nest job and the control service (nest/), setup (modules/family_nest.py) and the dashboard's Family Nest page read these. State is kept in <folder> on the app SSD, secrets in <folder>/private (root only); a host's slot images are in <images> on the media drive, mounted under <mounts>.",
+    "folder": "nest",
+    "images": "nekoserver-nest",
+    "mounts": "/srv/nekoserver-nest",
+    "settings": "/etc/nekoserver-nest/settings.json",
+    "library_settings": "/etc/nekoserver-nest/library.json",
+    "library_project": "nekoserver-library",
+    "unit": "nekoserver-nest@",
+    "timer": "nekoserver-nest-tick.timer",
+    "mounts_unit": "nekoserver-nest-mount.service",
+    "project": "nekoserver-nest",
+    "container": "nekoserver-nest",
+    "port": 8765,
+    "invite_prefix": "NEST1-",
+    "minimum_restic": "0.17.0",
+    "restic_release": {
+      "_about": "When the system's own restic is older than minimum_restic (Debian 12 has 0.14.0, with nothing newer in backports), setup installs restic's official release from GitHub at <path>, checked against <sha256> before it is used. The version CI's Family Nest tests run with.",
+      "version": "0.18.1",
+      "url": "https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_linux_amd64.bz2",
+      "sha256": "680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d",
+      "path": "/usr/local/lib/nekoserver-nest/restic"
+    }
+  },
+  "add_apps": {
+    "_about": "The dashboard's Add apps page (DASHBOARD.md, \"Add apps\"). Its Add button asks the control service (control.rs), which starts `unit` with the instance `<item>` or `<item>:<choice>` (the page's tick, for the items in `choices`), built only from `items`. The unit runs add_apps.py, which switches the item on and runs setup for it; it writes `report` and the setup's output to `log`, both on the app SSD, which the collector reads (collect.rs). `items` are the ids of setup's first page (explanations.EXTRAS) whose way on the dashboard is \"add\".",
+    "unit": "nekoserver-add@",
+    "items": [
+      "media_photos",
+      "media_movies",
+      "movies_downloads",
+      "media_music",
+      "music_downloads",
+      "nextcloud",
+      "tv",
+      "family_nest",
+      "backup_cards"
+    ],
+    "choices": {
+      "media_movies": "downloads",
+      "media_music": "downloads",
+      "tv": "big_picture"
+    },
+    "report": "reports/jobs/add.json",
+    "log": "installer/adds/add.log",
+    "format": "neko-add-v1"
+  },
   "setup_lock": "/run/nekoserver-setup.lock",
   "operation_lock": "/run/nekoserver-operation.lock",
   "upgrade_progress": "/run/nekoserver-upgrade-progress.json",
@@ -199,6 +288,10 @@
     "_about": "Where Immich's containers see the photo library (older and newer image) and the database. Checked by the snapshot's Compose rules (maintenance.rs immich_binds_ok) and by the acceptance check of the running containers (acceptance.py containers).",
     "immich-server": ["/data", "/usr/src/app/upload"],
     "database": ["/var/lib/postgresql/data"]
+  },
+  "immich_major": {
+    "_about": "The newest Immich major NekoServer is made for. A new install takes the newest release up to it (photos.py resolve_immich_version), and the update check never looks past it (maintenance.rs immich_target). It goes up only with a NekoServer release that supports the next major.",
+    "supported": 3
   },
   "recovery": {
     "maintenance": {
@@ -219,7 +312,7 @@
     },
     "nextcloud": {
       "journal": "/etc/nekoserver-backups/nextcloud-resume.json",
-      "service": "nekoserver-nextcloud-resume.service"
+      "service": "nekoserver-app-resume.service"
     },
     "upgrade": {
       "journal": "/etc/nekoserver-backups/upgrade.json",
@@ -234,7 +327,7 @@
     {
       "id": "jellyfin",
       "name": "Jellyfin",
-      "role": "Movies & shows",
+      "role": "Films and shows",
       "port": 8096,
       "media": true,
       "groups": ["movies"],
@@ -278,8 +371,16 @@
     {
       "id": "radarr",
       "name": "Radarr",
-      "role": "Manage your movie library",
+      "role": "Manage your film library",
       "port": 7878,
+      "media": true,
+      "groups": ["movies", "movies_downloads"]
+    },
+    {
+      "id": "bazarr",
+      "name": "Bazarr",
+      "role": "Subtitles for films and shows",
+      "port": 6767,
       "media": true,
       "groups": ["movies", "movies_downloads"]
     },
@@ -317,6 +418,30 @@
       "tailnet": 8447
     }
   ],
+  "job_names": {
+    "_about": "The one name of each backup, check and update, by the id of its report: setup's steps, the finishing page, the server check, the dashboard, Ask Neko and the phone alerts all say it (neko_common.JOB_NAMES, common.rs job_name). A name is true for every schedule the settings allow. The glossary (WRITING-GLOSSARY.md) lists them.",
+    "music": "Music backup",
+    "archive": "Photo copy to the media drive",
+    "database": "Immich database backup",
+    "external": "Weekly USB copy",
+    "applications": "Nightly app backup",
+    "host": "Server settings backup",
+    "maintenance": "Monthly check",
+    "updates": "Weekly app updates",
+    "update_check": "Daily update check",
+    "upgrade": "NekoServer upgrade",
+    "system_updates": "Linux updates",
+    "system_updates_monthly": "Monthly Linux updates",
+    "cards": "Backup cards"
+  },
+  "fan_programs": {
+    "_about": "Programs that set the fans of an Intel Mac. While one runs, the control service leaves those fans alone (runtime/src/fan_programs.rs). When a person lets NekoServer control a fan, the program is switched off and how it was is kept in \"record\" under /etc/nekoserver-control; the control service, or the uninstaller, puts it back like that. needs_manual: it sets a fan only while the fan is switched to manual, which it does when it starts.",
+    "record": "fan-programs.json",
+    "programs": [
+      { "name": "mbpfan", "unit": "mbpfan.service", "needs_manual": true },
+      { "name": "macfanctld", "unit": "macfanctld.service", "needs_manual": false }
+    ]
+  },
   "gateway_start": {
     "_about": "How long the home-network gateway's start check (startup.rs wait_for_lan) waits for this server's home-network address to appear before it refuses. After a power cut the PC is up before the router hands out addresses again; refused at once, the gateway used up its tries and the home addresses stayed down until someone started it. The gateway's unit (gateway_tools.unit) gives the check this long.",
     "address_wait_seconds": 240

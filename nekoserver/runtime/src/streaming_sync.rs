@@ -8,17 +8,23 @@
 //! does not always add them, and adds them without posters or details. What it missed
 //! stays out of Jellyfin: it can't be found again, and it never plays.
 //!
-//! nekoserver-streaming-sync.path starts this when an entry appears in either folder
-//! (maintenance.py). It waits until the plugin has stopped writing, then compares the
-//! title folders changed since its last look with what Jellyfin lists in that library.
+//! nekoserver-streaming-sync.path starts this when an entry appears in either folder, and
+//! nekoserver-streaming-sync.timer every 10 minutes (maintenance.py): the folder watch is
+//! not recursive, so a new episode in a season folder that was there already is caught by
+//! the timer. It waits until the plugin has stopped writing, then compares the title
+//! folders changed since its last look (a title, or one of its season folders: a new
+//! episode changes its season folder's time, not its show's) with what Jellyfin lists in
+//! that library.
 //! When something is not listed, or a film or show has no poster, it asks Jellyfin to scan
 //! that one library, all the way down, fetching missing details and images (what
 //! Jellyfin's own "Scan library" does). A library is asked at most once every
 //! REFRESH_GAP. A scan asked for is looked at again after VERIFY, which also catches the
 //! episodes the plugin writes for a few minutes after a show was found.
 use crate::{
-    common::{self, Error, Result},
-    media, Args,
+    common::{self, Error, ErrorKind, Result},
+    media,
+    words::{counted, filled, Forms, Given},
+    Args,
 };
 use serde_json::{json, Value};
 use std::{
@@ -207,22 +213,32 @@ impl Local {
 
 impl Jellyfin for Local {
     fn libraries(&self) -> Result<Value> {
-        media::get("jellyfin", "/Library/VirtualFolders", self.auth())
+        media::call(
+            "jellyfin",
+            "GET",
+            "/Library/VirtualFolders",
+            self.auth(),
+            None,
+            media::QUICK,
+        )
     }
     fn listed(&self, library: &str) -> Result<HashMap<String, bool>> {
         let mut listed = HashMap::new();
         for page in 0.. {
-            let answer = media::get(
+            let answer = media::call(
                 "jellyfin",
+                "GET",
                 &format!(
                     "/Items?ParentId={library}&Recursive=true&IncludeItemTypes=Movie,Series,Episode&Fields=Path&EnableImageTypes=Primary&ImageTypeLimit=1&EnableUserData=false&EnableTotalRecordCount=false&StartIndex={}&Limit={PAGE}",
                     page * PAGE
                 ),
                 self.auth(),
+                None,
+                media::QUICK,
             )?;
-            let items = answer["Items"]
-                .as_array()
-                .ok_or_else(|| Error::new("Jellyfin's list of items was not understood"))?;
+            let items = answer["Items"].as_array().ok_or_else(|| {
+                Error::new("NekoServer couldn't read Jellyfin's list of films and shows")
+            })?;
             for item in items {
                 if let Some(path) = item["Path"].as_str() {
                     listed.insert(
@@ -238,11 +254,15 @@ impl Jellyfin for Local {
         Ok(listed)
     }
     fn refresh(&self, library: &str) -> Result<()> {
-        media::post(
+        media::call(
             "jellyfin",
+            "POST",
             &format!("/Items/{library}/Refresh?Recursive=true&MetadataRefreshMode=Default&ImageRefreshMode=Default&ReplaceAllMetadata=false&ReplaceAllImages=false"),
             self.auth(),
+            None,
+            media::QUICK,
         )
+        .map(|_| ())
     }
 }
 
@@ -306,7 +326,10 @@ fn round(
             match jellyfin.listed(&id) {
                 Ok(listed) => missing(&wanted, &listed),
                 Err(e) => {
-                    log(format!("Streaming in Jellyfin: could not read what \"{name}\" lists ({e}); scanning it to be sure"));
+                    log(filled(
+                        "Streaming in Jellyfin: NekoServer couldn't read what \"{library}\" lists ({error}), so it asks Jellyfin to scan that library.",
+                        &[("library", &Given(&name)), ("error", &e)],
+                    ));
                     wanted.len()
                 }
             }
@@ -315,7 +338,14 @@ fn round(
             clock.wait(turn_in(state[folder]["refreshed"].as_f64(), clock.now()));
             jellyfin.refresh(&id)?;
             state[folder]["refreshed"] = json!(clock.now());
-            log(format!("Streaming in Jellyfin: {absent} new film(s), show(s) or episode(s) found in search were missing from \"{name}\" or had no poster; asked Jellyfin to scan that library"));
+            log(counted(
+                absent,
+                &Forms::new(
+                    "Streaming in Jellyfin: {count} new film, show or episode found in search was missing from \"{library}\" or had no poster. NekoServer asked Jellyfin to scan that library.",
+                    "Streaming in Jellyfin: {count} new films, shows or episodes found in search were missing from \"{library}\" or had no poster. NekoServer asked Jellyfin to scan that library.",
+                ),
+                &[("library", &name)],
+            ));
             scanned = true;
         }
         // A title still missing after a scan is looked at again once, after VERIFY.
@@ -347,7 +377,7 @@ pub fn run(a: &Args) -> Result<()> {
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
     let _lock = common::lock(Path::new(LOCK))?;
     let Some(key) = media::jellyfin_key(&data, &Value::Null, "") else {
-        println!("Streaming in Jellyfin: NekoServer has no key for Jellyfin yet (setup makes it); nothing to do");
+        println!("Streaming in Jellyfin: NekoServer has no key for Jellyfin yet, so nothing was checked. Setup makes the key.");
         return Ok(());
     };
     let mut state = common::json(Path::new(STATE), 64000);
@@ -359,12 +389,69 @@ pub fn run(a: &Args) -> Result<()> {
         &mut |line| println!("{line}"),
     );
     common::atomic_json(Path::new(STATE), &state)?;
-    result
+    unless_job_at_work(result, &data.join("installer/recovery.lock"))
+}
+/// A run that failed while a NekoServer job holds the jobs' lock (`lock`): that job (a
+/// backup, the monthly check, an app's restart) may have Jellyfin stopped. A run that
+/// failed because Jellyfin does not answer yet (it starts for a few minutes after a
+/// restart). Either is skipped quietly, and the next run catches up.
+fn unless_job_at_work(result: Result<()>, lock: &Path) -> Result<()> {
+    match result {
+        Err(e) if crate::assist::held(lock) => {
+            println!("{}", filled(
+                "Streaming in Jellyfin: another NekoServer task is running, so nothing was checked now ({error}). The next run does it.",
+                &[("error", &e)],
+            ));
+            Ok(())
+        }
+        Err(e) if e.is(ErrorKind::NotReady) => {
+            println!("{}", filled(
+                "Streaming in Jellyfin: Jellyfin is not responding yet ({error}). The next run tries again.",
+                &[("error", &e)],
+            ));
+            Ok(())
+        }
+        other => other,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Jellyfin refused while a job holds the jobs' lock: skipped. With no job at work,
+    /// the failure stands.
+    #[test]
+    fn a_run_while_a_job_is_at_work_is_skipped_not_failed() {
+        let lock =
+            crate::testkit::temp_dir().join(format!("neko-sync-lock-{}", std::process::id()));
+        let refused = || Err(Error::new("Connection refused (os error 111)"));
+        assert!(unless_job_at_work(refused(), &lock).is_err());
+        let held = common::lock(&lock).unwrap();
+        assert!(unless_job_at_work(refused(), &lock).is_ok());
+        drop(held);
+        assert!(unless_job_at_work(refused(), &lock).is_err());
+        let _ = fs::remove_file(lock);
+    }
+    /// Jellyfin that is still starting after a restart (it takes the connection but does
+    /// not answer in time): skipped, not a failed unit.
+    #[test]
+    fn a_jellyfin_still_starting_is_tried_again_at_the_next_run() {
+        let lock =
+            crate::testkit::temp_dir().join(format!("neko-sync-starting-{}", std::process::id()));
+        let silent = Error::of(
+            ErrorKind::NotReady,
+            &format!(
+                "The app did not answer within 5 seconds. {}",
+                media::STARTING
+            ),
+        );
+        assert!(unless_job_at_work(Err(silent), &lock).is_ok());
+        // Told by its kind, not by how its words end (a full stop dropped, a rewording).
+        let reworded = Error::of(ErrorKind::NotReady, "Reworded");
+        assert!(unless_job_at_work(Err(reworded), &lock).is_ok());
+        let words = Error::new(&format!("Refused. {}", media::STARTING));
+        assert!(unless_job_at_work(Err(words), &lock).is_err());
+    }
     use std::cell::{Cell, RefCell};
     use std::time::Duration;
 
@@ -372,7 +459,7 @@ mod tests {
     struct Folder(PathBuf);
     impl Folder {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir()
+            let dir = crate::testkit::temp_dir()
                 .join(format!("neko-streaming-sync-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             for (folder, _) in LIBRARIES {
@@ -617,6 +704,41 @@ mod tests {
     }
 
     #[test]
+    fn a_new_episode_in_a_season_that_was_there_already_is_seen() {
+        let dir = Folder::new("season");
+        dir.write(&format!("{SHOW}/Season 01/Dark S01E01.strm"));
+        let clock = clock();
+        let server = Server {
+            clock: Some(&clock),
+            ..Server::default()
+        };
+        list(
+            &server,
+            &[
+                (SHOW_SEEN, true),
+                (&format!("{SHOW_SEEN}/Season 01/Dark S01E01.strm"), false),
+            ],
+        );
+        let mut state = json!({});
+        sync(&dir.0, &mut state, &server, &clock, &mut |_| ()).unwrap();
+        assert!(server.scans.borrow().is_empty());
+        // The next episode goes into the same season: only that season folder's time
+        // changes; the show's folder keeps its old time.
+        dir.write(&format!("{SHOW}/Season 01/Dark S01E02.strm"));
+        let at = |path: &Path, seconds: f64| {
+            fs::File::open(path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs_f64(seconds))
+                .unwrap();
+        };
+        let show = dir.0.join(SHOW);
+        at(&show, clock.now() - 7200.0);
+        at(&show.join("Season 01"), clock.now() + 1.0);
+        sync(&dir.0, &mut state, &server, &clock, &mut |_| ()).unwrap();
+        assert_eq!(server.scans.borrow()[0].0, "ss");
+    }
+
+    #[test]
     fn a_list_jellyfin_will_not_give_is_scanned_to_be_sure() {
         let dir = Folder::new("broken");
         dir.write(FILM);
@@ -628,7 +750,10 @@ mod tests {
         let (mut state, mut said) = (json!({}), Vec::new());
         sync(&dir.0, &mut state, &server, &clock, &mut |l| said.push(l)).unwrap();
         assert_eq!(server.scans.borrow().len(), 2);
-        assert!(said[0].contains("scanning it to be sure"), "{said:?}");
+        assert!(
+            said[0].contains("asks Jellyfin to scan that library"),
+            "{said:?}"
+        );
     }
 
     #[test]

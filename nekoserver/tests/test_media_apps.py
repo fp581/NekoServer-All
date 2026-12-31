@@ -1,14 +1,15 @@
-"""0.50.0: the media apps can be left out (guided_setup.choose_media_apps). Yes keeps what
-every server had; no leaves out Jellyfin with Seerr, the apps that find and download,
-Immich, Navidrome, hardware video, the media monitor and the TV mode, and every step
+"""The media apps can be left out (guided_setup.choose_media_apps). Yes keeps them; no leaves out Jellyfin with Seerr, the apps that find and download,
+Immich, Navidrome, hardware video and the media monitor, and every step
 that depends on them handles it. No on a server that already has them stops them and
 keeps all their data.
 
-These tests are of every group off together, as the one yes/no this began as still
-reads ("wanted": false in a settings file); tests/test_media_groups.py has each group
+These tests are of every group off together, as "wanted": false in a settings file
+reads; tests/test_media_groups.py has each group
 on its own."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -25,6 +26,7 @@ import explanations  # noqa: E402
 import gateway_tools  # noqa: E402
 import guided_setup  # noqa: E402
 import neko_common  # noqa: E402
+import recovery_tools  # noqa: E402
 import recovery_wizard  # noqa: E402
 from modules import (  # noqa: E402
     app_backup,
@@ -38,7 +40,6 @@ from modules import (  # noqa: E402
     photos,
     samba,
     storage,
-    tv,
 )
 
 SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
@@ -71,12 +72,13 @@ def context(config, **more):
 
 class SettingTests(unittest.TestCase):
     def test_yes_unless_no(self):
-        # Every server set up before 0.50.0 has no answer: it keeps its apps.
+        # A server set up before the question existed has no answer: it keeps its apps.
         for wanted, expected in ((None, True), (True, True), (False, False)):
             with self.subTest(wanted=wanted):
                 config = settings(wanted)
                 self.assertIs(neko_common.media_apps_wanted(config), expected)
-                self.assertEqual(neko_common.media_services(config), SERVICES if expected else [])
+                # A list from before Bazarr: it comes with Sonarr and Radarr all the same.
+                self.assertEqual(neko_common.media_services(config), [*SERVICES, 'bazarr'] if expected else [])
                 self.assertIs(neko_common.immich_wanted(config), expected)
 
     def test_immich_also_follows_its_own_switch(self):
@@ -183,15 +185,23 @@ class QuestionTests(unittest.TestCase):
 
     def test_the_drives_step_asks_it_before_the_drives_and_keeps_it_after(self):
         source = (ROOT / 'modules/storage.py').read_text()
-        body = source[source.index("raise RuntimeError('Mount configuration requires root')") :]
+        body = source[source.index('raise RuntimeError(NEEDS_ROOT)') :]
         self.assertLess(body.index('choose_media_apps(context)'), body.index('resolve_storage_identity('))
         self.assertLess(body.index('mount_all(context, specs)'), body.index('remember_media_apps(context)'))
 
     def test_the_drives_are_described_by_what_goes_on_them(self):
-        self.assertIn('movies', storage.drive_label(settings(), 'media_hdd', storage.DRIVES[1][1]))
+        self.assertIn('films and shows', storage.drive_label(settings(), 'media_hdd', storage.DRIVES[1][1]))
         hdd = storage.drive_label(settings(False), 'media_hdd', storage.DRIVES[1][1])
-        self.assertEqual(hdd, 'the media and backups drive (your Nextcloud files and the backups)')
+        self.assertEqual(hdd, 'the media drive (your Nextcloud files and the backups)')
         self.assertNotIn('photos', storage.drive_label(settings(False), 'data_ssd', storage.DRIVES[0][1]))
+
+    def test_downloads_are_named_only_with_their_download_apps_on(self):
+        for switch, kind in (('movies_downloads', 'movies'), ('music_downloads', 'music')):
+            for on in (True, False):
+                with self.subTest(kind=kind, on=on):
+                    config = {'media_apps': {'movies': True, 'music': True, switch: on}}
+                    for words in storage.files_named(config, kind):
+                        self.assertEqual('downloads' in words, on)
 
     def test_only_nextclouds_place_is_asked_without_the_media_apps(self):
         config = settings(False, folder=self.tmp.name)
@@ -240,7 +250,7 @@ class NoOnAServerWithTheAppsTests(unittest.TestCase):
         self.assertIs(ctx.config['media_apps']['wanted'], False)
         said = '\n'.join(ctx.logs)
         self.assertIn(
-            'you switched off a group this server already has (Jellyfin, Immich). They are stopped in this run', said
+            'you switched off a group this server already has (Jellyfin and Immich). They are stopped in this run', said
         )
         self.assertIn('Nothing is deleted', said)
         self.assertEqual(self.kept(folder), before)
@@ -291,6 +301,13 @@ class StepTests(unittest.TestCase):
         root = mock.patch('os.geteuid', return_value=0)
         root.start()
         self.addCleanup(root.stop)
+        # This computer's systemd units are not the test's: onboarding looks for its
+        # schedules in an empty folder.
+        units = tempfile.TemporaryDirectory()
+        self.addCleanup(units.cleanup)
+        schedules = mock.patch.object(onboarding, 'SYSTEMD_UNITS', Path(units.name))
+        schedules.start()
+        self.addCleanup(schedules.stop)
 
     def test_media_sets_nothing_up_on_a_new_server(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -298,7 +315,7 @@ class StepTests(unittest.TestCase):
             run = mock.Mock()
             media.left_out(ctx, run=run)
         run.assert_not_called()
-        self.assertIn('Media apps: left out (none of them is switched on); nothing was set up', ctx.logs)
+        self.assertIn('Films, shows and music: switched off, and none of their apps is installed.', ctx.logs)
 
     def test_media_stops_the_apps_a_server_had_and_keeps_their_data(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -314,9 +331,7 @@ class StepTests(unittest.TestCase):
         self.assertEqual([c[c.index('-p') + 1] for c in commands], ['neko-jellyfin', 'neko-sonarr'])
         self.assertTrue(all(c[-1] == 'down' and '-v' not in c and '--volumes' not in c for c in commands))
         self.assertEqual(sorted(kept), ['jellyfin', 'sonarr'])
-        self.assertTrue(
-            any('stopped and its containers removed, as its group is switched off' in line for line in ctx.logs)
-        )
+        self.assertTrue(any('is stopped, because its group of apps is switched off' in line for line in ctx.logs))
 
     def test_the_media_step_goes_there_before_anything_else(self):
         ctx = context(settings(False))
@@ -331,16 +346,18 @@ class StepTests(unittest.TestCase):
             photos._run(ctx)
         off.assert_called_once()
 
-    def test_music_tv_onboarding_and_hardware_video_have_nothing_to_do(self):
+    def test_music_onboarding_and_hardware_video_have_nothing_to_do(self):
         config = settings(False)
         for step, words in (
-            (music, 'Music: switched off (Music (Navidrome) in setup); no music player to set up'),
-            (tv, 'TV setup: left out, as Movies and shows is switched off (the TV mode opens Jellyfin)'),
+            (music, 'Music: switched off, so there is no music player to set up.'),
             (
                 onboarding,
-                'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',
+                'Connecting the apps: films and shows and the downloads are switched off, so there is nothing to connect.',
             ),
-            (hardware_video, 'Hardware video: neither Jellyfin nor Immich runs on this server; nothing to switch over'),
+            (
+                hardware_video,
+                'Hardware video: neither Jellyfin nor Immich runs on this server, so there is nothing to switch on.',
+            ),
         ):
             with self.subTest(step=step.__name__):
                 ctx = context(config)
@@ -362,7 +379,7 @@ class StepTests(unittest.TestCase):
                 self.assertIn(unit, [Path(p).name for p in retire.call_args.args[0]])
 
     def test_the_nightly_backup_stays_for_nextcloud(self):
-        """1.0.0 (C-01): Nextcloud is saved to the HDD each night, so the nightly job stays
+        """Nextcloud is saved to the HDD each night, so the nightly job stays
         on without the media apps, and is told to back it up."""
         config = settings(False)
 
@@ -383,6 +400,25 @@ class StepTests(unittest.TestCase):
             self.assertIs(options['nextcloud'], True)
             config['nextcloud']['enabled'] = False
             self.assertIs(app_backup.guard_config(config)['nextcloud'], False)
+
+    def test_a_setup_run_leaves_the_nightly_backups_settings_alone_when_unchanged(self):
+        """Their change time tells the weekly USB copy when the apps last changed, so a
+        setup run (an upgrade) that changes nothing does not touch them."""
+        with tempfile.TemporaryDirectory() as tmp:
+            guard = Path(tmp) / 'applications.json'
+            with (
+                mock.patch.object(app_backup, 'GUARD', guard),
+                mock.patch.object(app_backup, 'verify_storage'),
+                mock.patch.object(app_backup.native_runtime, 'deploy_on_ssd', return_value='/bin/x'),
+                mock.patch.object(app_backup, 'guard_config', return_value={'media': {'services': ['sonarr']}}),
+                mock.patch.object(app_backup, 'write_units'),
+                mock.patch.object(app_backup.subprocess, 'run'),
+            ):
+                app_backup.run(context(settings()))
+                self.assertEqual(json.loads(guard.read_text()), {'media': {'services': ['sonarr']}})
+                os.utime(guard, (1, 1))
+                app_backup.run(context(settings()))
+                self.assertEqual(guard.stat().st_mtime, 1)
 
     def test_no_logins_are_made_for_the_apps_left_out(self):
         plan = ['media', 'photos', 'nextcloud']
@@ -416,14 +452,18 @@ class StepTests(unittest.TestCase):
             config = settings(False)
             config['media_mount'] = hdd
             ctx = context(config)
-            with mock.patch.object(samba.host, 'current'):
+            with (
+                mock.patch.object(samba.host, 'current'),
+                # This computer's own share file is not the test's: none was written here.
+                mock.patch.object(samba, 'SHARE_FILE', str(Path(hdd, 'nekoserver.conf'))),
+                mock.patch.object(recovery_tools, 'lock', return_value=mock.MagicMock()),
+            ):
                 self.assertIsNone(samba.run(ctx))
         self.assertTrue(any(line.startswith('Shared folders: nothing to share') for line in ctx.logs))
 
     def test_folders_shared_before_stop_being_shared_when_none_is_left(self):
-        """Deep check 400: the last share taken out of the settings (or its app switched
-        off). Setup said "nothing to share" and never looked at the share file of the
-        earlier run: Samba went on sharing every folder in it."""
+        """With the last share taken out of the settings (or its app switched off), setup
+        still empties the share file of the earlier run, so Samba stops sharing its folders."""
         with tempfile.TemporaryDirectory() as hdd:
             share_file = Path(hdd) / 'nekoserver.conf'
             earlier = {'shares': {'Media': 'library', 'Mine': 'my files'}, 'tailnet_only': True}
@@ -436,6 +476,7 @@ class StepTests(unittest.TestCase):
                 mock.patch.object(samba.host, 'current') as family,
                 mock.patch.object(samba, 'SHARE_FILE', str(share_file)),
                 mock.patch.object(samba, 'call', side_effect=lambda argv, timeout=180: ran.append(argv)),
+                mock.patch.object(recovery_tools, 'lock', return_value=mock.MagicMock()),
             ):
                 family.return_value.service.return_value = 'smb.service'
                 self.assertIsNone(samba.run(ctx))
@@ -448,8 +489,8 @@ class StepTests(unittest.TestCase):
                 self.assertIn('   hosts deny = ALL\n', now)
                 self.assertEqual(ran, [['systemctl', 'try-restart', 'smb.service']])
                 self.assertIn(
-                    'Shared folders: Media, Mine are no longer shared (nothing is left to share in the settings). '
-                    'Other computers can no longer open them; the folders and every file in them stay on the drive.',
+                    'Shared folders: Media and Mine are no longer shared, because your settings name no folder to share. '
+                    'Other computers can no longer open them. The folders and every file in them stay on the drive.',
                     ctx.logs,
                 )
                 # The next run finds nothing left to take out.

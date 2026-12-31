@@ -1,7 +1,8 @@
 """music_client: the music check reads its credential only from the SSD, and only talks to
-Navidrome on this server. SonarCloud asked (0.52.2) for both to be proved where they are
-used; these tests hold what a person sees to what it was before."""
+Navidrome on this server; both are proved where they are used, and what a person sees
+stays the same."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
 import sys
@@ -36,7 +37,7 @@ class LocalServerOnly(unittest.TestCase):
         opener.open.side_effect = OSError('nothing listens')
         with (
             mock.patch.object(music_client, 'local_opener', return_value=opener),
-            self.assertRaisesRegex(RuntimeError, 'Local music API unavailable'),
+            self.assertRaisesRegex(RuntimeError, 'Navidrome does not answer'),
         ):
             music_client.inspect(GOOD, 'http://127.0.0.1:4533')
         self.assertTrue(opener.open.call_args[0][0].startswith('http://127.0.0.1:4533/rest/ping.view?'))
@@ -78,7 +79,7 @@ class CredentialOnTheSsd(unittest.TestCase):
         self.addCleanup(elsewhere.cleanup)
         (self.data / 'appdata').mkdir()
         os.symlink(elsewhere.name, self.data / 'appdata/navidrome')
-        with self.assertRaisesRegex(RuntimeError, 'symlink'):
+        with self.assertRaisesRegex(RuntimeError, 'is a link to another place'):
             music_client.check(self.config)
 
 

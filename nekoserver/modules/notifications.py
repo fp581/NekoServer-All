@@ -15,20 +15,36 @@ import sys
 
 import native_runtime
 import outside_request
-from neko_common import SHARED, VERSION, atomic_json, safe_path, check_units, write_units, whole_number
+from translatable import filled
+from neko_common import (
+    NEEDS_CURL,
+    NEEDS_ROOT,
+    SERVICE_SANDBOX,
+    SHARED,
+    VERSION,
+    atomic_json,
+    json_object,
+    safe_path,
+    check_units,
+    write_units,
+    whole_number,
+)
 
 DEPENDENCIES = ['dashboard']
-DESCRIPTION = 'Background ntfy alerts, grouped retries and recovery notices (Rust)'
+DESCRIPTION = 'Send alerts to your phone when something needs you'
 PRIVATE_CONFIG = SHARED['private_settings']['notifications']
 # What the alert worker last managed (notify.rs writes it): "fail" while alerts don't get
 # through, which the dashboard shows as "Phone alerts are not being delivered".
 DELIVERY = '/run/nekoserver-notifications/delivery.json'
+TEST_UNIT = 'nekoserver-notifications-test.service'
 
 
 def options(config):
     opts = config.get('notifications', {})
     if not isinstance(opts, dict):
-        raise RuntimeError('notifications must be an object')
+        raise RuntimeError(
+            '"notifications" in my-config.json must be a group of settings, {...}. Setup stops until it is fixed.'
+        )
     result = {}
     for key, default, low, high in (
         ('debounce_seconds', 180, 0, 3600),
@@ -151,7 +167,7 @@ def reading_test(address, token='', opener=None):
 
 
 def set_up_later():
-    """The step's result when the person chooses "Set up alerts later": it stays on the
+    """The step's result when the person chooses "Set up phone alerts later": it stays on the
     list of things still to do, nothing is installed and nothing is claimed."""
     return {
         'status': 'needs_setup',
@@ -185,15 +201,15 @@ def switch(context, configured, current, token, prompt=None, ask=None):
         if current:
             return {
                 'status': 'needs_setup',
-                'reason': 'The ntfy topic in the settings differs from the one alerts go '
-                'to now. To switch, run  sudo bash install.sh --module notifications --apply  in a terminal',
+                'reason': 'my-config.json names another ntfy topic than the one your alerts go to now. To switch to it, run  '
+                'sudo bash install.sh --module notifications --apply  in a terminal on the server.',
             }
         return configured, token
     if current and not questions.yes_no('alerts_switch', prompt):
         return {
             'status': 'needs_setup',
             'reason': 'Alerts still go to the earlier ntfy topic. To switch to the new one, run setup again '
-            'and answer yes when it asks',
+            'and answer yes when it asks.',
         }
     return configured, ask_token(ask)
 
@@ -209,7 +225,7 @@ def first_destination(context):
             [
                 'NekoServer can send a message to your phone when a backup or app fails.',
                 'It uses ntfy, a free notification app. Setting it up takes about 10 minutes.',
-                'You can skip this; the dashboard on the server still shows everything.',
+                'You can leave this out. The dashboard still shows every alert.',
             ],
         )
         is False
@@ -221,7 +237,11 @@ def first_destination(context):
 
 
 FORM_TITLE = 'Send alerts to my phone'
-LATER = 'Leave the address empty, or press Skip for now, to set this up later. Nothing else waits for it.'
+# The form's skip button, and its note, which names it.
+LATER_LABEL = 'Set up phone alerts later'
+LATER = (
+    'Leave the address empty, or select Set up phone alerts later, to do this another time. Nothing else waits for it.'
+)
 ADDRESS_HINT = (
     'That is not a topic address. It starts with https:// and ends with the topic name, '
     'such as https://ntfy.example.com/my-server-alerts. Copy it again and paste it.'
@@ -259,20 +279,26 @@ def alerts_form(context, ask=None):
     rows = [
         {
             'key': 'address',
-            'label': 'Your ntfy notification address: the address your phone subscribes to for server alerts',
+            'label': 'The address of your alerts topic in ntfy, where your phone gets its alerts',
             'secret': True,
         },
         {'key': 'token', 'label': 'Access token (only if your ntfy server gave you one)', 'secret': True},
     ]
     with setup_progress.page(
-        'fields', {'address': '', 'token': ''}, what=FORM_TITLE, rows=rows, lines=lines, note=LATER
+        'fields',
+        {'address': '', 'token': ''},
+        what=FORM_TITLE,
+        rows=rows,
+        lines=lines,
+        note=LATER,
+        skip_label=LATER_LABEL,
     ):
         for _ in range(3):
             try:
                 address = setup_progress.page_field(
                     'address',
                     ask,
-                    'Your ntfy notification address: the address your phone subscribes to for server alerts (hidden; Enter alone sets alerts up later): ',
+                    'The address of your alerts topic in ntfy, where your phone gets its alerts (hidden; Enter alone sets alerts up later): ',
                 )
                 address = address.strip().rstrip('/')
                 if not address:
@@ -297,18 +323,17 @@ TEST_SAID = {
     'token that is allowed to send to it.',
     'wrong_address': "The alert server has no topic at this address (it answered \"not found\"). Copy the "
     "address again from the ntfy app: it ends with your topic's name. Then enter it again.",
-    'refused': 'The alert server turned the test message down. Try again in a few minutes; if it keeps happening, '
+    'refused': 'The alert server refused the test message. Retry this step in a few minutes. If it keeps happening, '
     "look at the topic's settings in the ntfy app or on the server's website.",
-    'busy': 'The alert server is busy right now. Try again in a few minutes: retry this step then. Your address '
-    'can stay as it is.',
-    'server_error': 'Their server has a problem right now (the alert server answered with an error). This is not '
-    'your mistake: retry this step later. Your address can stay as it is.',
-    'redirected': 'This address points somewhere else, and NekoServer does not follow that. Use the final address '
-    'of the topic.',
-    'timed_out': 'The alert server did not answer in time. That is usually a network problem: check that this '
-    'server is connected to the internet, then retry this step.',
-    'unreachable': 'NekoServer got no answer from the alert server: a network problem. Check that this server is '
-    'connected to the internet, then retry this step.',
+    'busy': 'The alert server is busy now. Your address is fine. Retry this step in a few minutes.',
+    'server_error': 'The alert server has a problem now: it answered with an error. Your address is fine. Retry this step '
+    'later.',
+    'redirected': 'This address leads to another address, and NekoServer does not follow it. Use the final address of the '
+    'topic.',
+    'timed_out': 'The alert server did not answer in time. Check that this server is connected to the internet, then retry '
+    'this step.',
+    'unreachable': 'NekoServer could not reach the alert server. Check that this server is connected to the internet, then '
+    'retry this step.',
     'untrusted': "The alert server's security certificate could not be checked, so nothing was sent.",
     'not_sent': 'No test was sent: the address is not one NekoServer can send to.',
 }
@@ -317,13 +342,13 @@ TEST_SAID = {
 # so the next run asks for it again (run: outside_request.not_seen).
 NOT_ARRIVED = (
     'The test message did not arrive on your phone, so alerts may be going to another address than the one '
-    'your phone follows (a typo in the address can\'t be seen, as it is hidden while you type). Check the '
+    'your phone follows. (The address is hidden while you type, so a typing mistake is easy to miss.) Check the '
     'address in the ntfy app on your phone, and that the phone lets ntfy show notifications. Then run setup '
     'again: it asks for the address again and sends a new test.'
 )
 OPEN_TOPIC = (
     'Anyone who knows this address can read your alerts without signing in. A long random name makes it hard to '
-    'guess; it is not a lock.'
+    'guess, but it is not a lock.'
 )
 
 
@@ -340,7 +365,7 @@ def test_alert(context, address, token, prompt=None, result=None):
     if result['server'] != 'accepted':
         return {
             'status': 'needs_setup',
-            'reason': 'Phone alerts are saved, but the test message was not taken. ' + said,
+            'reason': filled('The address for phone alerts is saved, but no test message got through. {why}', why=said),
         }
     if reading_test(address, token)['server'] == 'open':
         context.log('Phone alerts: ' + OPEN_TOPIC)
@@ -350,25 +375,44 @@ def test_alert(context, address, token, prompt=None, result=None):
         if outside_request.observed(seen) != outside_request.OBSERVED:
             context.log('Phone alerts test: ' + NOT_ARRIVED)
             return {'status': 'needs_setup', 'reason': NOT_ARRIVED}
-        context.log('Phone alerts test: you saw it arrive on your phone')
+        context.log('Phone alerts test: you confirmed that it arrived on your phone.')
     return None
+
+
+# The alerts' own user (systemd's, made while they run), the same for the timer's runs and
+# for the test you start by hand, so both keep the one record.
+ALERTS_USER = 'nekoserver-alerts'
+
+
+def service(binary, config, description, command):
+    """An alerts service: a user of its own (it reads the dashboard's readings and sends
+    HTTPS requests), with a copy of the root-only settings file systemd hands it
+    (LoadCredential), which the runtime reads. Its folders are systemd's own for such a
+    user, in /var/lib/private and /run/private (the names in /var/lib and /run are links)."""
+    return (
+        f'[Unit]\nDescription=NekoServer {description}\n'
+        'Wants=nekoserver-dashboard-collect.service\nAfter=nekoserver-dashboard-collect.service network-online.target\n'
+        f'[Service]\nType=oneshot\nDynamicUser=yes\nUser={ALERTS_USER}\nUMask=0077\n'
+        'StateDirectory=nekoserver-notifications\nStateDirectoryMode=0700\n'
+        'RuntimeDirectory=nekoserver-notifications\nRuntimeDirectoryMode=0700\nRuntimeDirectoryPreserve=yes\n'
+        f'LoadCredential=config:{config}\n'
+        f'ExecStart={binary} notify --config {config} {command}'
+        '--state /var/lib/private/nekoserver-notifications --runtime /run/private/nekoserver-notifications\n'
+        'TimeoutStartSec=45\nNoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nPrivateTmp=yes\n'
+        'PrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
+        'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nCapabilityBoundingSet=\n'
+        + SERVICE_SANDBOX
+        + 'InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock\n'
+    )
 
 
 def definitions(binary, config):
     return {
-        'nekoserver-notifications.service': (
-            '[Unit]\nDescription=NekoServer background health notifications\n'
-            'Wants=nekoserver-dashboard-collect.service\nAfter=nekoserver-dashboard-collect.service network-online.target\n'
-            '[Service]\nType=oneshot\nUser=root\nUMask=0077\n'
-            'StateDirectory=nekoserver-notifications\nStateDirectoryMode=0700\n'
-            'RuntimeDirectory=nekoserver-notifications\nRuntimeDirectoryMode=0700\nRuntimeDirectoryPreserve=yes\n'
-            f'ExecStart={binary} notify --config {config} --snapshot /run/nekoserver-dashboard/status.json '
-            '--state /var/lib/nekoserver-notifications --runtime /run/nekoserver-notifications\n'
-            'TimeoutStartSec=45\nNoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nPrivateTmp=yes\n'
-            'PrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
-            'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n'
-            'InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock\n'
+        'nekoserver-notifications.service': service(
+            binary, config, 'background health notifications', '--snapshot /run/nekoserver-dashboard/status.json '
         ),
+        # The test message on your phone (NOTIFICATIONS.md): started by hand only.
+        TEST_UNIT: service(binary, config, 'phone alerts test message', '--test '),
         'nekoserver-notifications.timer': (
             '[Unit]\nDescription=NekoServer scheduled health notifications\n'
             '[Timer]\nOnBootSec=90s\nOnUnitInactiveSec=60s\n'
@@ -391,14 +435,14 @@ def current_destination(context, private):
 def run(context):
     options(context.config)
     if not context.apply:
-        context.log('Background notifications available with --apply; configure your own HTTPS ntfy topic')
+        context.log('This run only looked: phone alerts were not changed.')
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Notification installation requires root')
+        raise RuntimeError(NEEDS_ROOT)
     from modules._schedules import switched_off
 
     if switched_off(context.config, 'notifications', 'nekoserver-notifications', context.log):
-        context.log('Phone alerts: off by choice')
+        context.log('Phone alerts: off, as you chose.')
         return
     private = safe_path(PRIVATE_CONFIG)
     chosen = current_destination(context, private)
@@ -422,7 +466,7 @@ def typed_in(context):
     anything calls it set up; or left for later."""
     chosen = first_destination(context)
     if chosen is None:
-        context.log('Phone alerts: skipped by choice')
+        context.log('Phone alerts: not set up, as you chose.')
         return None
     if isinstance(chosen, dict):
         return chosen
@@ -443,11 +487,8 @@ def tested_again(context, private, address, token):
 
 def delivery_failing(path=None):
     """The alert worker's last tries did not get through (its record says "fail")."""
-    try:
-        saved = json.loads(Path(path or DELIVERY).read_text())
-    except (OSError, ValueError):
-        return False
-    return isinstance(saved, dict) and saved.get('format') == 'neko-delivery-v1' and saved.get('status') == 'fail'
+    saved = json_object(path or DELIVERY)
+    return saved.get('format') == 'neko-delivery-v1' and saved.get('status') == 'fail'
 
 
 # The alert server's answers that mean the saved address or token is no longer right.
@@ -455,8 +496,8 @@ REFUSED = ('wrong_token', 'not_allowed', 'wrong_address', 'redirected', 'not_sen
 
 
 def not_delivered(context, address, token):
-    """Alerts stopped reaching the phone (deep check 250: the dashboard said "setup can
-    change them", and setup kept the address and token without a word). A test now: when
+    """Alerts stopped reaching the phone (the dashboard says "setup can change them", so
+    setup must not keep the address and token without a word). A test now: when
     the alert server refuses the saved address or token, both are asked again; otherwise
     the test is the usual one, with "did it arrive?"."""
     result = send_test(address, token)
@@ -483,13 +524,16 @@ def install(context, address, token=''):
     timing = options(context.config)
     private = safe_path(PRIVATE_CONFIG)
     if not endpoint(address) or not valid_token(token):
-        raise RuntimeError('Invalid private notification destination or token')
+        raise RuntimeError(
+            'The address or the access token for phone alerts is not one NekoServer can use, so phone alerts are not set up. '
+            'Run setup again and enter them again.'
+        )
     project = Path(__file__).resolve().parents[1]
     binary = native_runtime.deploy(
-        project, context.config, Path('/usr/local/lib/nekoserver-notifications') / ('v' + VERSION)
+        project, context.config, Path('/usr/local/lib/nekoserver-notifications') / ('v' + VERSION), any_user=True
     )
     if not shutil.which('curl'):
-        raise RuntimeError('Install curl and system CA certificates before enabling HTTPS delivery')
+        raise RuntimeError(NEEDS_CURL)
     units = definitions(binary, private)
     check_units(units, 'notification')
     kept = outside_request.kept_test(private, endpoint=address, token=token)
@@ -497,6 +541,4 @@ def install(context, address, token=''):
     write_units(units)
     for cmd in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', 'nekoserver-notifications.timer']):
         subprocess.run(cmd, check=True, capture_output=True, timeout=30)
-    context.log(
-        'Background notification timer enabled; verify delivery on your subscribed phone using the documented native test command.'
-    )
+    context.log('Phone alerts are on. NOTIFICATIONS.md says how to send yourself a test message at any time.')

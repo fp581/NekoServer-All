@@ -1,4 +1,4 @@
-"""1.0.1 storage from the dashboard: setup run again accepts what the Drives page did.
+"""Setup run again accepts what the Drives page on the dashboard did.
 
 - "locations": {"backups": "d3"} is a valid setting (never "ssd"), and setup mounts the
   backups' folders there at their usual places on the media drive (bind lines with
@@ -7,6 +7,7 @@
 - a kind moved to another drive passes setup's check that the files are where the
   settings say (same_place): the old copy was renamed out of the apps' way."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest
@@ -40,7 +41,7 @@ class BackupsPlaceTests(unittest.TestCase):
         config_checks.check_locations(settings(backups='d3'))
         config_checks.check_locations(settings(backups='media'))
         on_the_apps_drive, on_no_drive = settings(backups='ssd'), settings(backups='d9')
-        with self.assertRaisesRegex(RuntimeError, 'backups never "ssd"'):
+        with self.assertRaisesRegex(RuntimeError, 'backups never on "ssd"'):
             config_checks.check_locations(on_the_apps_drive)
         with self.assertRaises(RuntimeError):
             config_checks.check_locations(on_no_drive)
@@ -83,7 +84,11 @@ class AddedDriveTests(unittest.TestCase):
         config = settings()
         self.assertEqual(storage.extra_specs(config), [])
         config['storage']['d3']['added'] = True
-        specs = storage.extra_specs(config)
+        # Unplugged, with nothing on it, it never stops setup.
+        with tempfile.TemporaryDirectory() as by_uuid, mock.patch.object(storage, 'BY_UUID', by_uuid + '/'):
+            self.assertEqual(storage.extra_specs(config), [])
+            (Path(by_uuid) / config['storage']['d3']['uuid']).touch()
+            specs = storage.extra_specs(config)
         self.assertEqual([(s[0], s[3]) for s in specs], [('d3', '/mnt/nekoserver-drives/d3')])
 
 

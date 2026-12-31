@@ -1,6 +1,8 @@
-"""The review of 0.49.0's Ask Neko (2026-11-11): each finding has a test here that fails
-without its fix, or in the runtime's own tests (assist.rs) for the Rust side."""
+"""Ask Neko, the assistant: how its setup step counts in the installer's result, the room
+a model needs, and the model already downloaded. The Rust side is in the runtime's own
+tests (assist.rs)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -18,9 +20,9 @@ from modules import assistant  # noqa: E402
 
 
 class OptionalAssistantTests(unittest.TestCase):
-    """Finding 2: the assistant's step turns anything that goes wrong into "needs a look",
-    which made the installer's exit code non-zero, so the first checkup and backup never
-    ran and the screen said "almost ready" on a server where everything else worked."""
+    """The assistant's step turns anything that goes wrong into "needs a look". That must
+    not make the installer's exit code non-zero, which would skip the first checkup and
+    backup and say "almost ready" on a server where everything else works."""
 
     DONE = ('system', 'storage', 'docker')
 
@@ -62,11 +64,11 @@ class OptionalAssistantTests(unittest.TestCase):
         self.assertEqual(checkups, 1, 'the first checkup and backup run')
         self.assertEqual(code, 0)
         # Ready, and the optional extra left is counted in the same headline.
-        self.assertIn('NekoServer is ready, with 1 optional thing left', text)
+        self.assertIn('Setup complete. You can finish these steps later.', text)
         # Still listed, with its reason, under a heading of its own.
-        self.assertIn('Needs a look (optional: everything else works without it):', text)
+        self.assertIn('Optional, to finish later (everything else works without it):', text)
         self.assertIn('The model download was cut off; run setup again to finish it.', text)
-        self.assertNotIn('What needs you', text)
+        self.assertNotIn('Action required (fix these first', text)
 
     def test_a_failed_assistant_step_is_optional_too(self):
         code, text, checkups = self.after({'status': 'failed', 'reason': 'Docker could not start it'})
@@ -77,7 +79,7 @@ class OptionalAssistantTests(unittest.TestCase):
         code, text, checkups = self.after(self.NEEDS_A_LOOK, others='failed')
         self.assertEqual((code, checkups), (1, 0))
         self.assertNotIn('NekoServer is ready!', text)
-        self.assertIn('What needs you', text)
+        self.assertIn('Action required (fix these first', text)
 
     def test_everything_done_is_as_before(self):
         code, text, checkups = self.after({'status': 'success'})
@@ -103,8 +105,8 @@ def free(gb):
 
 
 class ModelSpaceTests(unittest.TestCase):
-    """Finding 3: with the assistant set up, choosing another model asked only for the
-    room kept for everything else, so a 6.6 GB model passed with 11 GB free."""
+    """With the assistant set up, choosing another model asks for the model's own room as
+    well as the room kept for everything else (a 6.6 GB model must not pass with 11 GB free)."""
 
     def test_another_model_than_the_one_there_counts_its_download(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -113,10 +115,10 @@ class ModelSpaceTests(unittest.TestCase):
             with self.assertRaises(assistant.NotHere) as caught:
                 assistant.check_space(config, 'qwen3.5:8b', 6.6, eleven)
             said = str(caught.exception)
-            self.assertIn('needs 17 GB free on the app SSD', said)
+            self.assertIn('needs 17 GB free on the apps drive', said)
             self.assertIn('6.6 GB for the model qwen3.5:8b', said)
-            self.assertIn('10 GB kept free for everything else', said)
-            self.assertIn('there are 11 GB', said)
+            self.assertIn('10 GB left free for everything else', said)
+            self.assertIn('there are only 11 GB', said)
             self.assertNotIn("Ollama's image", said)  # there already
             assistant.check_space(config, 'qwen3.5:8b', 6.6, free(17))
 
@@ -142,8 +144,8 @@ class ModelSpaceTests(unittest.TestCase):
 
 
 class UntaggedModelTests(unittest.TestCase):
-    """Finding 9: "qwen3.5" did not match the cached "qwen3.5:latest", so every setup
-    run downloaded the model again."""
+    """ "qwen3.5" matches the cached "qwen3.5:latest", so setup does not download the model
+    again on every run."""
 
     LISTED = 'NAME             ID    SIZE\nqwen3.5:latest   abc   6.6 GB\n'
 

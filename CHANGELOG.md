@@ -1,5 +1,1227 @@
 # Changelog
 
+## [Unreleased]
+
+Changes merged after the newest tag below go here, one plain line each, until the next tag.
+
+## v2.0.0
+
+The first stable release of 2.0. It is 2.0.0-rc.19 with its version number and three small changes: a long command on setup's finishing page wraps inside its card in a narrow window, the recovery tools run a command only when every argument is plain text (as 1.2.10 does), and some long functions were split into named parts without changing what they do. A server on 1.2 should update to 1.2.10 first, which makes the upgrade safer.
+
+What is new since 1.2, in short (each release candidate's section below has the details):
+
+- **Family Nest**: your server backs up to a family member's NekoServer in another home, privately over Tailscale and encrypted before it leaves. It takes your photos in Immich, your Nextcloud files and what the apps need to come back, with up to four nests, single files to bring back, and a Recovery Kit for the day the server is lost.
+- **The family library**: share chosen films, shows and music with relatives, each with their own login.
+- **Add apps**: a dashboard page that installs any app or extra you did not choose at setup, connected to the others as setup would do it.
+- **Automatic subtitles** for Jellyfin (Bazarr), installed by the upgrade.
+- **Linux updates**: security fixes every week, the rest every month, never a new Linux version by itself.
+- **Downloads through a VPN** (optional), with a kill switch.
+- **An upgrade that goes back by itself** when the new release does not come up, and release channels: stable, or betas after **Join the beta**.
+- **A server that holds on a bad day**: a lost drive, a power cut in the middle of a change and a server built again from its backups were tested on real machines, and what they found was fixed over the release candidates.
+- **A rebuilt server**: computers that sync with Nextcloud keep their files, and the list of your app passwords comes back from the USB backup drive or a Family Nest.
+- **Plain words** everywhere: setup, the dashboard, the alerts and the guides were rewritten for people who are not programmers.
+- **Underneath**: the background program is written in Rust, every app runs with the fewest rights it needs, SELinux stays on, and shared folders use SMB3 with signing.
+
+## v2.0.0-rc.19
+
+Two fixes on top of rc.18. The first was found by rebuilding a server from its Family Nest backup alone.
+
+- **Family Nest now has your list of app passwords on every server with a backup password**: before, a server without a USB backup drive never made that list, so a rebuild from the nest alone brought your files back but not the logins of your apps. Setup made it only for the weekly USB copy. Now every setup run makes it, this upgrade too, and your server brings it up to date every night. It stays encrypted with your backup password.
+- **The Drives page deletes old copies and set-aside files once you tick that you saved what you need**: before, it refused even with the tick set, because the dashboard did not pass the tick on.
+
+## v2.0.0-rc.18
+
+Four changes on top of rc.17, found by the owner's own check of the remote backup and by the disaster tests.
+
+- **Family Nest backs up your photos and Nextcloud files by itself**: before, a backup held them only when you had typed their folders, and still said "Backup completed". Untick **Photos (Immich)** or **Nextcloud files** on the Family Nest page if you don't want them at the nest, and the page then says that they are not in this backup. The first backup after this upgrade takes longer and needs more space. If your space is too small, the page says what was not saved and what to do.
+- **A full space at the nest is said plainly, on your phone too**: the alert is now called "Your backup space at … is full", and the phone says that your space at a Family Nest is full. After a backup that did not fit, the next one sends what your apps need to come back first, so a full space can no longer keep those from being saved.
+- **Your computers keep their Nextcloud files also when Nextcloud's installation needed a second try**: the setup run that finishes the installation now tells the computers that sync with it. Before, only the first run did, so a slow drive could leave them untold.
+- **Setup says so when your earlier Nextcloud was not brought back**: this happens when the Family Nest answers only after setup made a new, empty Nextcloud. Setup now says that the accounts, calendars, contacts and shares from before are missing, and which copy brings them back. RECOVERY.md has the steps for that copy too.
+
+## v2.0.0-rc.17
+
+Two fixes on top of rc.16, found by a test with Nextcloud's own sync program and by the disaster tests.
+
+- **Bringing Nextcloud back works at the first try on a slow drive**: setup now waits until the new database has really started before it loads the copy. If bringing Nextcloud back fails for another reason, setup tells you to try again first, and names a new, empty Nextcloud last.
+- **Your computers keep their Nextcloud files after a restore**: when the media drive is new, or Nextcloud comes back from a backup, setup tells the computers that sync with it. They upload what the server lost instead of deleting their own copies. RECOVERY.md says what to do first, and what this can't protect on phones.
+
+## v2.0.0-rc.16
+
+One fix on top of rc.15, found by the checks that ran after rc.15 was published.
+
+- **A busy app no longer makes setup ask for a login that is right**: Navidrome takes only a few sign-ins in a short time, so an upgrade could end with "not set up yet" for its music account. Setup now waits and tries again. If the app is still busy, setup says so and keeps the saved login. The weekly update no longer undoes an app's update for this reason either.
+
+## v2.0.0-rc.15
+
+The fixes from the disaster tests of rc.14: a rebuild from a Family Nest onto new drives brings back the photos and Nextcloud's files, setup asks about that restore again when only the system drive survived, a kept media drive that is nearly full no longer stops a rebuild, a drive that was pulled out is no longer called connected, and a power cut no longer leaves a change to your drives stuck or the server without name lookup.
+
+- **The Family Nest guide starts with a short guide for both homes**: what the home that stores the backups does, one message to send, and what the home that backs up does. The details follow below it.
+- **Your apps come back after a power cut during a move, also when your server cannot reach the package sources**: finishing the move no longer refreshes the package lists when there is nothing to install, and any refresh during setup stops after 20 minutes and goes on with the lists from before.
+- **The Drives page says when your server is finishing a change by itself**: after a restart it shows "Finishing now" instead of offering a Retry that was refused.
+- **The advice after a Retry that failed can be followed**: it no longer sends you to "Scan for drives", which is off while a change waits to be finished. It says when to restart your server instead.
+- **The recovery menu dates your last backup correctly** when that backup found nothing new to save. It used to show the date of an earlier one.
+- **A rebuild goes on when the media drive you kept is nearly full**: setup no longer refuses it for having less than the 50 GB free a new media drive needs. It says how much room is left instead.
+- **Setup offers the Family Nest restore again when the apps drive is new**, also when Linux and the settings file survived: before, its review said that it would ask, and then it started the apps empty without asking. The review now lists this question only when setup really asks it.
+- **The alert about backups from before a drive change has its own guide**: how to check that nothing is missing, how to restore from these backups and how to delete them. Before, it opened a general guide about missing drives.
+- **The Family Nest and Backup cards pages lead to Add apps when they are switched off**, with a button. They name setup only when Add apps cannot add them.
+- **The VPN card on the Apps page fits a phone**: its fields for the file and the login are no longer cut off.
+- **The monthly check's card on the Backups page says "Last completed run"**, not "Last completed backup": that check copies no photos or files.
+- **The Family Nest page links the short guide at the top.**
+- **The Family Nest page says where your restored files are**: inside the folder you chose, each file is under its full old path.
+- **The Family Nest page says when a changed upload limit applies**: from the next backup. It adds that a lower limit is easier on a small or old computer that stores your backups.
+- **The Family Nest page no longer asks you to switch off key expiry when it is off already.** It says that it is off.
+- **A new space for a family member starts at 100 GB**, or at half of the free room when that is less. Before, it could take all the room there was. The page says that you can make a space bigger later, but not smaller.
+- **The Family Nest page says "Your unlock has run out" only when you had unlocked it.** Otherwise it asks for your PIN.
+- **Setup says that Immich waits for its photos after a new media drive.** Before, it said that Immich's account was not set up yet, although the account was there.
+- **Bazarr no longer reports a problem about its allowed host names**: when setup first connects Bazarr, it tells it the names its page is opened under. If you open Bazarr under a name of your own, SUBTITLES.md says where to add it.
+- **On a server without a desktop, setup gives the right reason for making no shortcuts.** Before, it spoke of a TV.
+- **A monthly snapshot you restored from counts as restored**: the recovery menu marks the ones from before a drive change, and the note about old backups goes away after the restore. RECOVERY.md says that a database copy you restore by hand does not count.
+- **RECOVERY.md says when to close the USB backup drive** if you opened it by hand on a server without a desktop.
+- **The Family Nest guide says when the first backup starts**: by itself, also before you choose folders or save the Recovery Kit. It also says which account to use when Tailscale refuses the invite.
+- **The setup guide says that Arch may need a restart**, also when you run setup only to add an extra.
+- **A rebuild from a Family Nest brings your photos and Nextcloud's files back onto a new drive**: setup left them out and said that your server didn't have their drive, although the drive was connected. If a folder is still left out, it stays in the list of folders to back up, and setup no longer says both that your backups wait and that they go on.
+- **A short wait is said in seconds**: an app that does not answer before an update is reported "not ready after 30 seconds", not "after 0 minutes".
+- **The daily check's log no longer calls a beta the newest stable release**: it names the release your server runs, and says that your channel has no newer one.
+- **App updates that could not start at night say which hours they need**, and no longer guess that the night ended while other tasks ran.
+- **The note about old backups is true for Immich's database copies**: they stay until you delete them, also after you restored one by hand.
+- **A backup is no longer called overdue while a change to your drives stops its schedule**: the Backups page says that the schedule is paused until the change is finished. A schedule that is off is called off, not overdue.
+- **The Alerts page no longer says "choose Retry" while your server works on a change to your drives**: while it finishes one by itself, the alert says so.
+- **The Drives page and Server health show the same free space for the system drive**: the small partitions your computer starts from no longer count.
+- **A drive pulled out during a change is no longer shown as connected**: the Drives page and the alert say that it is not connected, or that your server needs a restart when you have connected it again.
+- **Your server can look up names on the internet again after a power cut**: Tailscale could leave it without a name server, so setup hung and updates failed. NekoServer now puts the original settings back before Tailscale starts. RECOVERY.md has the repair by hand for older releases.
+- **Setup says so when it keeps the logins you already have**: when you install Linux again and keep the apps drive, the accounts page no longer calls the new logins "Created". Once the drive is open, setup names the apps whose saved logins stay in use.
+- **Setup lists the apps' Tailscale addresses only when your server is signed in to Tailscale.** After installing Linux again, its end showed the addresses from before. It now says how to sign in, and the finishing page leaves these addresses out too.
+- **RECOVERY.md gives the commands to save your settings file before you replace Linux, and to put it back**: only the administrator can open that file, so copying it needs `sudo`.
+- **Setup asks for the backup password only once**, also when it stops part way, as it does at Docker after you install Linux again.
+- **After a rebuild, setup offers an app's old login in the same run**, when you restored the list of app passwords before it. Before, it took two or three runs. Only an app that is still starting needs another run, and its line says so.
+- **RECOVERY.md's steps for setting the Immich version work on a new Linux**: they say where the settings file comes from, when to stop setup so it stays, and give the commands. They also say that the version must be set before setup installs Immich.
+- **Setup says when the music backup is off although there are music backups from before**, as after installing Linux again without the old settings file. RECOVERY.md names the backups to check after such a rebuild, and how to keep your old choices.
+- **The Backups page and the guides say that folders you made yourself on a drive are not backed up**, for example one on the media drive, and what to do to have them backed up.
+- **RECOVERY.md says how to clear lost songs from Navidrome's lists** after a new media drive, as it did for Jellyfin's films.
+- **APP-BACKUPS.md says what to do when an app does not start again with "file exists"** after you put its settings back: restart the server.
+- **A restore from a Family Nest shows how far it is**: the Family Nest page shows how much is restored, for example "2.1 GB of 6.1 GB restored (34%).", and setup says the percentage while it waits. Before, both said only that the restore was running.
+- **An app that is not ready before an update gets advice that helps**: the message says that no app was changed and to look at that app. It no longer names a setting that does not change this 30-second wait.
+- **The phone message about a backup covers a schedule that is off**: before, it spoke only of a run that did not complete or is overdue.
+- **After a rebuild, setup installs the Immich version your newest database copy was made with**, from the media drive, the USB backup drive or a Family Nest restore, and says so. You no longer have to set it in the settings file; a version you set there yourself is still used.
+- **Setup no longer fails to add the TV Shows library while Jellyfin looks through many films**, as could happen on a computer with 4 processor cores. It now adds Movies and TV Shows first and then has Jellyfin look through both. The same goes for libraries of your own folders.
+- **When a restore from a Family Nest left folders out, setup asks about it again**: connect their drive or make room, run setup again and choose Restore from Family Nest, and they go back to their original places. Before, the Family Nest page said to do this, but setup did not ask. It stops asking once every folder is back, or when you choose to continue without restoring.
+- **The Family Nest page says at once when a restore has ended.** Before, it could say "A restore is running" for up to 10 minutes more.
+- **RECOVERY.md says what to do in Tailscale before you sign in a new Linux on the same PC**: remove the old machine first, so your server keeps its name and the apps' addresses on your phones stay the same.
+
+## v2.0.0-rc.14
+
+Every text a person sees is rewritten in plain, exact English, subtitles arrive by themselves, and the faults found on a slow computer, on a real second network and by the owner's outside review of rc.13 are fixed. Upgrading changes no file of yours. Many buttons and pages have new names; the guides use the new ones.
+
+### New: automatic subtitles
+
+- **Bazarr finds subtitles for your films and shows by itself**, in your server's language and English (Hebrew and English on a server in Israel). It comes with Sonarr and Radarr on servers that have Jellyfin, on new installs and on upgrades, with no question asked. See SUBTITLES.md.
+- The languages can be changed with "languages" under "subtitles" in the settings file.
+- If you added a subtitle plugin to Jellyfin, setup switches off its downloads for the Movies and TV Shows libraries, which Bazarr looks after. An upgrade from the dashboard leaves them on; that does no harm, because each looks only for a subtitle that is missing. Your own folders are left as they are.
+- When an upgrade fails and the server goes back to the release it had, Bazarr is stopped with it.
+
+### Every text rewritten
+
+- Setup, the dashboard, alerts, phone notifications, the recovery menu, upgrades, removal and the guides say what happened, how it affects you and what to do next, in the same words everywhere.
+- One name for each thing: **Alerts** (was Needs attention), **Apps** (was Your apps), **App updates**, **NekoServer upgrade** and **Linux updates** (was System updates), **media drive**, **apps drive**, **USB backup drive**, **weekly USB copy**, **Server settings backup**, **Outage warnings**.
+- Buttons say what they do: **Scan for drives**, **Refresh backups**, **Save schedule**, **Delete old copy**, **Continue without sources**. "Skip for now" is gone.
+- Statements NekoServer could not keep are gone or corrected, such as "Nothing was lost" after a failed upgrade and "Your files are never deleted" for media folders.
+- Alerts no longer guess a cause that was not detected, such as a power cut or an internet problem.
+- A failed monthly check no longer says that a previous version could not be put back; that check installs nothing.
+
+### The dashboard shows what is true
+
+- **Each backup has one name** in setup, on its finishing page, in the server check, on the dashboard and in phone alerts: Immich database backup, Photo copy to the media drive, Nightly app backup, Server settings backup, Weekly USB copy, Music backup. The finishing page no longer calls the Immich database backup "Weekly photo copy to the media drive".
+- A failed backup is never hidden behind a running one: "1 backup failed · 1 running". Home and the Backups page always give the same answer.
+- The Backups page gives three separate answers: **Latest backup**, **File check** and **Restore test**. With two or more Family Nests, each nest counts by its own last restore, and the nests that did not work or are not tested yet are named.
+- The Backups page no longer shows the music backup as off while it copies music from an Extra drive or from a folder you chose to back up.
+- The Backups page's weekly USB copy card says that photos and files added since the last good backup are not on the USB backup drive yet.
+- A different drive in a drive's place is "Different drive detected", and a drive that does not answer is "Drive not responding"; neither is called "not connected" any more.
+- Alert counts are exact and the same everywhere. Free space is shown for a named drive.
+- A wrong PIN's waiting time stands on the right sentence.
+- A long label on the Backups page wraps inside its tile or card. Before, it could be hidden behind the next tile, or push the page wider than a phone's screen.
+- An alert's Open button always brings its card into view, also on a page you visited before.
+- On the Processes page, the refresh every five seconds no longer moves the keyboard focus to another program with the same name.
+- On the Apps page with Favourites on, a search that matches none of your favourites says so, instead of "No favourites yet".
+
+### Your server's address on your home network
+
+- **After your server gets another address on your home network (a new router, another Wi-Fi, or a power cut after which the router hands out new addresses), NekoServer keeps trying until the apps' home addresses work again**: after one hour, then two, then every four, and at once after a restart or an upgrade. Before, one failed try was the last, and the home addresses stayed off until someone ran setup by hand.
+- While that lasts, one alert says that the address changed, that the home addresses do not work yet, when the next try is and how to do it now. The Tailscale addresses keep working.
+- The log of the task that follows a new address says that some apps may restart briefly while setup runs, instead of that they keep running.
+- One app that is not ready no longer takes away the other apps' home and Tailscale addresses: each app gets its address when it is ready.
+
+### Slow and busy computers
+
+- A slow answer from Docker or an app is no longer reported as a failure. Setup, the server check, the hourly app check and the dashboard wait longer before they say "not running", "not responding" or "An app failed its check".
+- Setup no longer leaves Sonarr stopping and starting without end after it saves Sonarr's login: it restarts the app's container instead of asking the app to restart itself. Radarr, Lidarr and Prowlarr are restarted the same way.
+- **The nightly app backup and the monthly check no longer fail because an app started very slowly.** Most media apps cannot be stopped cleanly after a start of more than about five minutes, for example after a power cut on a slow computer. NekoServer now starts such an app once more, stops it cleanly and carries on. Nothing is ever copied from an app that did not stop cleanly.
+- The nightly app backup is no longer thrown away because one of NekoServer's own jobs ran for the first time while the copy was made (Python then writes its compiled files into the release folder).
+- The media apps are stopped side by side for these backups, so they are away for a shorter time.
+- When the nightly app backup fails, the alert names the part that failed, tells "ended by force" from "ran out of memory", and says whether the apps are running again.
+- The dashboard and setup no longer make Docker add up the size of every app's files each time they ask how the apps are. On a busy computer that took about 19 seconds, and the dashboard then showed "Docker is not answering" while everything was running.
+- Byparr's health check no longer opens a browser every 30 seconds.
+- The server check no longer reports two working jobs as "Action required".
+- The battery alert tells a charger that is unplugged from one that is too weak for the server.
+- GitHub's limit on requests is said as that, with the time it ends, and no longer as a possible internet problem.
+- A fan that NekoServer can read but not control no longer brings advice about drivers.
+- A command that did not finish in time gets the advice for a cut-off download only when it was downloading. Any other gets advice that fits: the server was busy or short of memory.
+- An app on this server that does not answer yet no longer gets the advice for a cut-off download. Setup names the app and says to wait until it opens, or to see the alert about it, and then to run setup again.
+
+### Drives and backups
+
+- **A drive has the same size everywhere, the one printed on its box.** A 2 TB drive no longer reads "1.8 TB" in setup and the recovery menu. The smallest drives setup accepts are the same as before, now named in those sizes: 23 GB for the apps, 58 GB for media, 18 GB for the USB backup drive.
+- **With an SSD and a hard disk, setup recommends the SSD for the apps whatever the sizes.** Before, an SSD as big as the hard disk or bigger got the media, and the apps ran from the hard disk.
+- **A disk that changed since the page showed it is never erased.** The server looks again first.
+- An erase that was refused after it had begun no longer says that nothing was erased.
+- When several drives are missing, setup asks about all of them before it gives any of them up, and puts your earlier settings back when a later choice fails.
+- Setup recommends a drive inside the server before a USB drive for media and apps.
+- After Nextcloud is brought back from its backup, setup asks for the login it had then, and offers the one from a restored list of app passwords first. It no longer advises making an account that the restored Nextcloud does not know.
+- **A server rebuilt after everything was lost passes its monthly check again.** The new setup had made up a Nextcloud administrator that the restored Nextcloud does not have, so every monthly check stopped before its snapshot and the Linux updates, and blamed the drive. NekoServer now tests Nextcloud with an administrator it really has, and setup puts the real name in its settings. Servers already in this state are put right without running setup.
+- When Nextcloud's test fails, the reason given is the one that was found.
+- Backup cards: after a check found damage, the card's inventory was refused and written again on every run. It is read again, and older ones are put right.
+- A Nextcloud user whose name has many non-English letters no longer makes card records nothing can read.
+
+### After a drive was replaced
+
+- **A backup result counts only for the drive in use now.** After the media drive was replaced by a new one, the Backups page went on showing "Passed" and "All files match" for the backups and the file check of the old drive. It now says that there is no backup on this drive yet and when the last one was made on the drive before, and a file check counts only for the copy it read.
+- One alert says that the drive was replaced, that the backups and files of the old drive are not on the new one, and how to restore.
+- **After you replace the media drive, the photo copy's file check says "Not checked yet" until a full check has run on the new drive.** A full check now records which drive it read.
+- A restore test you made on the old drive no longer counts as passed for the new one. Test again once the new drive has its first backup.
+- **Backups made by 2.0.0-rc.12 or earlier are kept after you replace the apps drive or install Linux again**, as the recovery guide says. The ready-built program that releases carry could not tell how old a drive's files are, so the normal clean-up could delete those backups. The automatic tests now also run on that build.
+- A missing apps or media drive is named on the Drives page, and its alert comes before the alerts for what stopped with it.
+- The Drives page works while the media drive is missing: the program behind it no longer waits for that drive.
+- Setup says what is true after a drive was replaced by a new one: its review no longer says that your files stay as they are, and its last page no longer says that Immich is still starting or that the first backups are made.
+- The recovery menu does not offer an empty photo backup.
+
+### Removing NekoServer
+
+- **The removal no longer says "Removal complete." when a drive with files you chose to delete was not connected.** It names the drive, says that NekoServer's files are still on it, and says what to do: connect it and run the removal again, or erase it before you give it away. The plan says so too, instead of "nothing of this is on this server".
+- The end names the folders the recovery menu made, such as the restored list of app passwords in /root, so you can delete them when you no longer need them.
+
+### New: fans of Intel Macs
+
+- The Fans & lights page can now set the fans of Intel MacBooks and Macs, between the lowest and highest speed the Mac allows, shown in percent and RPM. "Mac's own control" leaves the fan to the Mac, which also takes it back whenever NekoServer stops.
+- When mbpfan or macfanctld controls a Mac's fan, its card says so. "Let NekoServer control this fan" (with the PIN) stops that program and keeps it from starting; it is put back as it was when you choose "Mac's own control" for every fan again, or remove NekoServer.
+- NekoServer never sets a fan nobody chose a setting for, on a Mac or any other computer.
+
+### Setup and upgrades
+
+- **If an upgrade to this release fails, the release before comes back with all your logins.** The automatic tests now make an upgrade from 1.2.10 and one from 2.0.0-rc.13 fail near the end, and check that each comes back.
+- **An upgrade no longer fails because a nightly backup had been cut off before it.** Setup waited 5 or 20 minutes for a job that was itself waiting for the upgrade.
+- After a failed upgrade, the message gives a command you can paste as it is. The alert goes away as soon as setup has put things right, not at the next restart.
+- Setup waits for a busy Jellyfin to finish adding its libraries, and asks again when GitHub does not give a plugin's list. Streaming could be left not set up before.
+- After an upgrade, setup says that an app this release adds is new, no longer that it "was set up before, but is not running now".
+- On a Linux without OpenRGB, the Fans & lights page says so, no longer that lighting is switched off in setup.
+- When Linux needs a restart, setup says so plainly, and that its own installs can be the reason.
+- An upgrade refused until setup runs in a terminal (new Arch packages) is no longer tried again every night.
+- Setup's finishing page: an answer you give to a test shows at once and stays when you reload the page. Test later no longer hides a test that did not work, and Restore test shows as done only when every restore test worked.
+- Setup's finishing page, seen on another computer through the SSH tunnel, no longer links to 127.0.0.1 addresses that would open that computer: it gives the Tailscale address where there is one, else the extra ssh -L command to run. It says to type the Show login command in a terminal on your server.
+- When an app's home or Tailscale address, or the app menu at home, does not answer in setup's last checks, the finishing page lists it as still to do and no longer says the installation is complete.
+- Setup, the recovery menu and the setup window no longer depend on the English words of their own messages, so a reworded text can never change what NekoServer does. New tests hold this.
+
+### Ready for translation
+
+- Whole sentences with plural forms, a layout that also works from right to left, and commands that stay left to right. No other language yet.
+- WRITING.md and WRITING-GLOSSARY.md say how NekoServer's texts are written.
+
+## v2.0.0-rc.13
+
+Fixes for what an outside review, two audits, review rounds and the soak test found after rc.12. No new features. What changes for an owner: the backups made before a drive change (a new apps drive, or Linux installed again) are kept until you restore from them or let them go; Family Nest always includes what the apps need to come back, and holds a rebuilt server's backups until the ones from before are restored; and several dashboard buttons say more clearly what they do.
+
+After upgrading, the next setup run recreates the app containers once (a setting's spelling changed).
+
+### Found by an outside review of rc.12
+- **A drive move that is undone takes away only what the move itself put at the new place.** Anything else found there (a file someone saved while the copy ran, a folder with the same name as one of the kind's) is left where it is and named in the result, also after a power cut.
+- **What a move put at the new place is taken back only while it is exactly as the move put it there.** A folder someone wrote a file into before the undo, or a file of the move's that was replaced, stays where it is and is named; the new copy is deleted only when it holds nothing but the move's own files, and is otherwise kept and named. The result no longer says "Nothing was changed" when something of the move's is left.
+- **An undo or a finish that the power cut off and the next start does again never takes or deletes more the second time.** Once the new copy has been taken back, an undo done again only finishes deleting it; once what the apps wrote at the new place has been copied back, or the old folders have started to be retired, that copy is not made again over a folder that has been emptied meanwhile.
+- **A drive move finished after a power cut past its switch never deletes at the new place.** The apps, a phone or a shared folder may have written there since the switch, and that stays. What was written at the old place after the last copy is added at the new place without replacing anything newer there, and the result names it; a file it does replace is moved into a folder of kept files at the top of that drive (one folder for each pass, never inside a library folder), which the Drives page lists. What the old place still has exactly as it was copied is not copied again, so a file deleted at the new place since does not come back. When the new drive is full or a file cannot be copied, what was not added stays on the old drive in the old copy, the result says where, and the finish ends all the same with the apps started: no later start stops them again for that move.
+- **Move back goes only into an old copy that holds exactly what its move left there.** Move back brings the old copy up to date, following what was changed and deleted since, so it is offered only while NekoServer's record shows everything in the old copy as its move left it. For any other old copy (one a drive brought back after your files were moved back from it while it was away, one something was saved into, one an earlier release made, or one a stopped Move back had started to bring up to date) the Drives page says why Move back is not offered and offers the ordinary move to that drive instead, which copies into a new folder there and changes nothing in the old copy; the old copy says what it may hold before it is deleted. Bringing two such copies together is not part of this release.
+- **A move undone while its new drive is unplugged no longer says "Nothing was changed".** What the apps wrote on that drive after the switch stays there, and the result says so; when the drive is connected again, that is copied back to your files without deleting anything, and the rest of what the move put there becomes an old copy you can delete, so the drive can be moved to again.
+- **"Finish without that drive" (until now "Give it up") is refused while a mirror's new drive is being copied onto**: giving up would stop nothing, and the run that follows the copy could then remove the journal of a move started meanwhile. That run now removes only its own journal and writes its result only when no other job is at work. A drive job whose record is incomplete is no longer tried again with the same error at every start: the apps it stopped are started, and the result says where the settings put your files.
+- **A move undone after its switch (setup could not use the new place) loses nothing written meanwhile.** What is at the new place is added to the old place without deleting anything there (a file it replaces goes into a folder of kept files at the top of that drive), and the new copy is deleted only when every file in it is at the old place too; otherwise it is kept, named, and listed on the Drives page. When the old place is full, what could not be copied back stays in that kept copy and the apps go back to the old place all the same. After a power cut, this is done before the shared folders start as well as before the apps, so nothing can be saved at the new place first.
+- Words that say what is true after a drive job stops: a move back undone after it began copying into the old copy says that the old copy was partly brought up to date instead of "Nothing was changed"; a move refused because a folder on the new drive already holds files names what is in it, any new copy an earlier move kept on that drive, and what to do; a move back from a lost drive that an rc.12 power cut stopped in its switch names what it left and that Move to… can still copy your files to that drive; and a whole-drive move (`migrate.py`) refused after a power cut stopped its copy says that its record shows exactly that, how to check the drive, and when it is safe to empty it.
+- **A file or folder name is never read as a pattern by the copy.** The copies that must not delete anything gave every name to rsync as an option, and refused any name with a space, a bracket, an apostrophe or an accent (nearly every film, show and album), which left a finish after a power cut with the apps stopped at every start. Names now go to rsync in a list it reads as data; every command the drive jobs can make has been run with the real rsync and names with spaces, brackets, quotes, accents, a leading dash, a backslash, a star, a question mark, a line break and 250 bytes, and with ten thousand names.
+- **A full drive is said as a full drive** in every drive job: which drive, how much the step needed, and what is free, with what to do; the apps keep running.
+- **What a drive job keeps aside is listed on the Drives page**, under Set-aside files, with what it is, its size and its folder, and can be deleted there after the words shown, a tick and the PIN, only while it is exactly what was kept. This includes a new copy an undo could not delete and the entries of its own it left because they changed.
+- **A finish that fails never leaves the apps stopped**: the apps it stopped are started again on the place the settings name, Try again says "Finishing the job stopped" (not "at the start"), and "Finish without that drive" is advised only while a drive of the job is away (it is refused otherwise).
+- A move cut off in its switch by rc.12 is now undone fully at the start, so the drive can be moved to again; when its new copy cannot be shown to be the move's own, it is kept and named instead of deleted.
+- The result of an undone move names at most twenty of the things it left and says how many more, so the Drives page always shows how the job ended.
+- An old copy given back by an undone move back with files the apps wrote since says so on the Drives page.
+- **An old copy can no longer be deleted while the drive with your files now is not connected** (or they cannot be read): it may be the only copy you can reach. The Drives page does not offer the button then and says why.
+- **Family Nest brings a file back only from the restore point shown:** choosing another restore point no longer leaves the first one's folder list, and its Bring back buttons, on the page.
+- The window before Move back no longer promises to copy over what changed since when the drive your files are on now is not connected; it says the old copy is used as it is.
+- Move back now gives the same warning, and needs the same tick, as a move when it would put your photos or music on the same drive as their backup.
+- A backup whose schedule is off is one alert on Home, not two.
+- **A restore test that worked once and failed later now shows as failed** on setup's finishing page: of the answer recorded in the acceptance checklist and the one given on the page, the newer counts, and a failure counts when it is not known which came first. The same goes for the tests you try in the apps.
+- **Setup no longer says "Ready" when Docker stops answering during its last checks**: the apps are then still opened at their addresses, one that does not answer (Jellyfin, say) needs fixing, and the page says that setup could not check the apps and should be run again.
+- **A server without a USB backup drive yet is ready**: the optional drive was listed twice on the finishing page, once as an optional extra and once as a backup still needed, which made setup look unfinished. It is now listed once, as optional. A backup step that failed is likewise listed once.
+- **Setup no longer offers a Nextcloud restore test on a server without Nextcloud**: the finishing page offered it whenever the USB backup was set up.
+- **A part beside the apps (Tailscale, the backup service, Ollama) whose update failed and whose previous version also failed is now really put back by the next check, as the night's report promised.** All the parts shared one note of "put this part's previous version back": the next part's update that night, or the daily check's download, wrote over it and removed it. Each part now has its own note.
+- **A new major version that waits for your approval no longer stops an app's ordinary updates.** The daily check kept only the newest version that had settled, whatever its major: once a new major had settled, the older version of the major the app runs, which the update night would install, was dropped, and the app got no update until you approved the major. The check now keeps the version the update night would install, and the newest major for you to choose.
+
+### Found by a fourth review of the drive changes
+- **An undo compares files by their contents before it deletes the new copy.** A file changed at the new place that kept its size and time (a tag editor that keeps the date) was taken for the same file, skipped when what the apps wrote was copied back, and deleted with the new copy. Copies that must not lose anything now compare contents.
+- **Every old copy of a kind has its own row and Delete button** on the Drives page, not only the newest.
+- **An old copy that may hold the only copy of a file is flagged by the server**, whatever made it so (a file added by hand, a file a finish could not copy, a version kept because the new place had a newer one, files a drive brought back, a Move back that stopped). Deleting it needs the tick that you saved what you need, and the server checks that tick. A delete names the old copy by an id that changes with what it holds, so a page drawn earlier can not delete it after it changed.
+- **Deleting an old copy never touches a folder of yours** that already has the name NekoServer deletes through, and a drive that went read-only now ends the delete with "Nothing was deleted" instead of leaving the Drives page waiting. Moving the old copy aside happens before the point of no return.
+- **Nothing NekoServer leaves on a drive goes unlisted.** Old folders it could not move aside (a read-only drive) are listed under Set-aside files and moved aside at the next change or start; files an app saved on a drive after the files were moved off it are listed; a left-behind folder NekoServer named is listed. Old folders are moved aside whole, so what an app wrote in them while their drive was away goes into the old copy with the rest.
+- **Look again and Try again do the tidying up that waited for a drive** that is connected again.
+- **A change that fails the same way every time has a way out with every drive connected.** After a Try again could not finish it, Cancel this change is offered; Try again and the start always leave a result, also when they stop.
+- **The words say what happened.** "Nothing was changed" is said only when nothing on your drives changed: an undo that copied back what the apps saved says so, a Move back that setup refused says the old copy was brought up to date, and a failed copy back is no longer hidden behind a later setup error. A Move back whose old copy can not be renamed no longer says the old copy may have changed. A file a finish skipped because the new place had a newer version is no longer said to be added. Finishing without a drive says when the drive your files are on now is not connected.
+- **Move back checks the old copy again once it has renamed it**, so a file put into it a moment before is never copied over.
+- The Drives page's results, refusals and advice are rewritten in plain words, with the dashboard's button names.
+
+### Found by a fifth review of the drive changes
+- **The Drives page never offers to delete NekoServer's own folders.** The apps drive's backups folder (Immich database copies, monthly runs, an update's way back) was listed under Set-aside files with a Delete button. Only what NekoServer recorded can now be deleted; what it merely finds is shown as information, and never the backups, its own folders, your Media folders, a drive a change is working on, or anything on a server with one drive.
+- **A change no longer reads your whole library to prove two copies the same.** An undo after setup refused the new place copies back only what the apps wrote, with the quick check, and keeps the new copy as a listed copy instead of deleting it. Move back sets aside everything its last pass replaces or deletes in the old copy. Contents are compared only when you delete a copy without the tick, while your apps keep running; nothing content-heavy runs at the start.
+- **Every action leaves a result**, also Cancel this change when undoing keeps failing on a drive that went read-only. System errors are said in plain words naming the drive, with the raw text once at the end, and services by their app names.
+- **Cancel this change after a power cut before setup moves nothing aside** while the apps still use the old folders, and says where the newest files are. An old copy renamed when the power went off gets its own name back once its drive is connected again. The waiting tidying writes the old copy's record, so Move back is offered for it. Look again says when it did tidying up; an empty folder NekoServer left is removed.
+
+
+### Found by a sixth review of the drive changes
+- **Delete the old copy without the tick now checks everything it would delete.** It compared only the folders of that kind, then deleted the whole folder: a file someone put at the old copy's top, in another folder in it, or in the music's downloads folder inside it, was deleted unchecked. Now anything outside the kind's folders stops the delete, and the Drives page asks for the tick for such an old copy from the start. A comparison that did not finish, or a folder of your files now that is missing or empty, never counts as "everything is there".
+- **A copy kept by an undo that found something not its own in it needs the tick**, and its row no longer promises a check. A kept copy whose check found files only in it now shows the tick, so it can be deleted once you have looked.
+- **A file saved into a copy while NekoServer compares it is never deleted.** The copy is checked again after it is moved aside; if it changed, it gets its name back and nothing is deleted.
+- **A delete never goes into another drive connected inside the folder it deletes.** It is refused before anything changes, and names the folder to disconnect. A delete the start finds in that state gives the folder its name back and says so, instead of failing at every start.
+- **Move back is not offered while the folder it would put your files in holds files**, and is refused before it copies anything or stops an app. The words after a stopped Move back no longer mention set-aside files that were never made, and name the drive instead of "the new place".
+- Words: a change finished by Try again says so; a disk error on NekoServer's own notes names the system drive; one file is "1 file"; a Move back that set files aside says where and points to Set-aside files.
+
+### Last fixes before the release candidate
+- **The guides now agree with each other and with what NekoServer does.** Setup never erases a drive, and the Drives page erases one only when you press Erase and prepare and confirm; for more room the guides point to the Drives page's Move to…, and to `migrate.py` only for putting a whole drive in place of another. The weekly USB copy is described the same everywhere (photos, Nextcloud's files, the database copies, the password lists and the apps' settings), Nextcloud's nightly backup is in the storage table, and the power-cut words on the Drives page say what runs before the apps start and what runs just after.
+- **RECOVERY.md has one numbered path for the day everything is lost except the USB drive**, in the order that works: new drives, setup once, your old settings from the USB drive, Immich's version, setup again, then the restores.
+- Rebuilding Immich now warns not to use the new, empty Immich before the saved database is loaded, and the copy command the recovery menu prints (`cp -a -n`) never overwrites a file already in the library.
+- "I deleted photos" now says that your backup cards and a Family Nest may hold a photo newer than the last weekly backup.
+- **The NekoServer Dashboard entry on the server's desktop opens in Firefox when Firefox is installed**, the browser setup signs in to the apps, so an app opened from the dashboard no longer asks for its login when a Chromium-family browser is installed too.
+- **A task that starts while setup puts another build of the same version on the apps drive no longer fails with a missing file** (seen once in the soak test: "shared.json not found"). The new copy is now filled in a folder of its own and takes the old one's place in one step.
+
+### Found in the soak test
+- The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
+- **The monthly check no longer fails on a slow or busy media drive while it saves the apps' images.** Saving them (8.2 GB in the soak test, at 3.8 MB a second) had the same 30 minutes as every Docker command, while the file archives beside them had 6 hours. Saving the images, and loading them again when an update is undone, now get time for their size, between 30 minutes and 6 hours.
+- **A program NekoServer stops now says why**: that it took longer than its time limit (and how long that was), or that it printed more than NekoServer reads, instead of "Command timeout or oversized output". When the monthly check stops this way, the dashboard says at which step, that the apps were started again unchanged, and that nothing needs doing unless it happens again.
+- **A monthly check that fails before its snapshot is complete no longer leaves it on the media drive for weeks.** Nothing can be restored from such a folder (7.4 GB in the soak test, with the half-written image file Docker left); it is now removed once the apps run again. Only the run's own folder is removed.
+- **A monthly check you start yourself after a failed one no longer runs a second time the next night.** The next night's try that the failure had arranged stayed switched on after the check passed; it is now switched off.
+- **The hourly favourite shows job no longer fails while a backup or the monthly check has Jellyfin stopped.** It now skips quietly then, as the streaming sync does, and looks again the next hour; when Jellyfin is truly not answering, it still fails.
+- Docker no longer warns at every start of an app that a security option is written the old way: NekoServer now writes `no-new-privileges=true` (apps set up by earlier releases are still accepted as they are).
+
+### Found by two audits of rc.12
+- **A drive move started again never deletes files you put on the new drive.** A move that stopped (a backup was at work, say) could take a new drive you had since emptied and filled with your own files for its own earlier copy, and its last pass would delete them. It now goes on with an earlier copy only when the drive holds exactly what that move left there; otherwise it says what is on the drive and refuses. Each drive keeps its own note of such a copy, and a Drives page move never copies into a folder that has its new copy's name already.
+- **Move back to an old copy on the drive your files are on now is refused before anything is done.** It used to stop every app and fail; for films and shows the apps stayed stopped until a restart, the old copy was left under a name the page no longer showed, and the page said nothing was changed. Whenever a move or a move back stops and putting things back fails, the apps are now started again, the page says what happened, and Try again finishes putting things back.
+- **"Stop using this drive" on a drive that is not connected now treats an old copy on it as the connected drive does.** It used to forget the old copy without a word; now the page says the old copy is on it and asks for a tick that NekoServer forgets it. Work that waited for that drive to come back is dropped when it is given up, so a new disk that later gets the same name never receives it.
+- **The nightly backups and the weekly USB copy no longer wait for a Btrfs mirror's rebuild.** Adding the replacement drive kept them waiting, and then put off, for the hours of the copy, exactly while the pool had no second copy, and nothing said so. Upgrades, Update now and other Drives page changes still wait for the rebuild.
+- **A disk that could replace a mirror's lost drive is no longer made an Extra drive without a word.** Erase and prepare on it now points to the mirror's card first, and goes on only with your tick. A move onto or off a mirror that has lost a drive, or is being rebuilt, says it makes the rebuild slower.
+- **Try again on an app no longer says "is added" while the step its own add left failing still fails.** Adding another app in between (whose add was not blamed for that failure) made the Try again treat the failure as one that was there before it.
+- **When films and shows both switch to their extra room in the same run, the Media folders page says how each ended.** A films switch that was not finished (Radarr not told) was written over by the shows' "done", so you were never told.
+- **Setup no longer says "Ready" when its last checks of the apps could not run at all.** It then judged by the setup steps alone. Now it says "not finished yet", in the terminal and the window, and to run setup again in a few minutes.
+- An upgrade that puts the older release back no longer removes a service file that something other than NekoServer wrote under a nekoserver- name while the upgrade ran; it keeps it and says so.
+- Setup's check that a shared folder on a NAS can be written to no longer removes a folder that was already there under its check folder's name; it says so and leaves it.
+- When setup removes an older release's copy from the apps drive to save room, the settings that copy kept (the oldest of them from before Linux was reinstalled) are first copied into the copy of the release in use.
+- Setup's Nextcloud restore clears what an earlier, cut-off try left only when that holds nothing it had set aside; otherwise it says where those files are and changes nothing.
+- **The Family Nest Restore card keeps the folders you unticked, and the folder you typed, while the page refreshes.** It refreshes every few seconds during an upload, and each time it ticked every folder again, so Restore brought back the whole restore point. Restoring the whole restore point is now a choice of its own on the card, Everything in this restore point; all folders ticked is never read as it.
+- When the restore point you chose on the Restore card is removed by the nest's tidy-up, the card says so and Restore waits until you choose another one. It used to switch to the newest restore point without a word.
+- The Family Nest page says "The next tidy-up removes exactly these" only while that is true: once the keep numbers are changed, or after 6 hours, it says the list is out of date. Its button is now called Show what the next tidy-up removes.
+- Save on one Family Nest slot is no longer dropped while another slot is saving, and Save pressed again with other numbers is sent once the first has answered.
+- Stop backing up to a nest, and Use the new invite, are switched off on the Family Nest page while a restore from that nest runs, and the page says why.
+- The Drives page now shows what the last look says before a button is pressed: Move back is not offered, and the reason is said, for an old copy the server would refuse to move back (on the drive your files are on now, or on a drive that is not connected); the move window says when a drive is on a mirror that has lost a drive; and the Delete the old copy window says when the old copy holds files the apps wrote after an undone move back, with a tick before it can be deleted. Stop using this drive on a drive that is away with an old copy, and Erase and prepare on a disk a broken mirror could take, now send the tick the server asks for.
+- The Backups page's Restore tried now uses each restore test's answer as setup's finishing page judges it: one marked as not working shows as Did not work and says which, and it no longer depends on the state of the whole acceptance checklist.
+- The Family Nest, Drives and Media folders pages no longer show an older answer for a moment when two arrive out of order, and the Media folders picker no longer shows a folder you already left. A refresh asked for right after a change or an unlock now always happens, even when another was on its way.
+- **The update night says "undone, everything runs as before" only when every update that failed that night was undone**, whichever failed first. It used to depend on the order: an update undone followed by one the night ended for (or whose downloaded image was gone) read as undone, and the same two the other way round did not.
+- **When an app's update is undone, the result now says where what the app saved after the update began is kept, and until when.** It was set aside on the SSD and removed months later with its snapshot, without a word.
+- When the record of an unfinished app update cannot be read, the clean-up no longer deletes every work folder, including the private copy of the password files the update's way back needs; it keeps them all and says so in the log.
+- **Update now on one app no longer hides what the update night said failed for the others.** After a night where an app's update failed (or a part was left broken), a successful Update now on another app turned the result to "done" and the alert went away. Those failures now stay in the result, and the result says "done in part", until the next update night.
+- **Saving a Family Nest Recovery Kit never writes over another kit on the USB key.** A kit already there under the same name (another home's, or this home's from an earlier pairing) was replaced without a word, and a family would only have found out in a disaster. It is now kept beside the new one as `nekoserver-recovery-kept-<date>.kit`, the page says so, and a restore still finds it.
+- **The weekly USB copy of the app settings removes only this server's own earlier copies.** It used to delete every other folder in `app-settings` on the USB drive, whatever it was. A folder of yours, or a copy another NekoServer made there with its own backup password, now stays, and the week's report names it.
+- **"Stop backing up to" a Family Nest, and pairing it again, wait for a restore from that nest to finish.** Only a running backup was checked: the restore's progress was deleted while it went on writing files, the page stopped showing it, and backups to the other nests could save the half-restored folder as the newest restore point.
+- **Setup's Family Nest restore, tried again after it was cut off, never writes over a file you put in a folder since.** Such a folder is now restored without overwriting anything, and setup says a file there may be half written, where it used to say that the files that were there were kept. The restore also no longer takes the special bits off programs, or removes device files, that were in a folder before it wrote there: only what the restore itself wrote is changed.
+- "Take these cards back" no longer forgets a backup card that was set up on the page while it read the older cards: it looks at the catalogue again just before putting the rebuilt one in its place, and then changes nothing.
+- A second change asked for on the Drives page while a move runs (from another device, or a page left open) is now told the page is busy, not that a change did not finish and the server needs a restart.
+- When the Drives page cannot read how the last change ended (its result is damaged or too big), it now says so and where that file is, instead of showing nothing.
+- **A restore you marked "did not work" on setup's finishing page now reaches the dashboard.** The dashboard's collector read only the acceptance checklist; it now gives the dashboard each restore test's answer by the finishing page's own rule (the newer answer counts, a failure when the order is not known), and both are tested against one table of cases.
+- **A Family Nest restore brings back the whole restore point only when the page asks for everything.** A request that named no folder (for example after the page redrew the list with every box ticked again) was taken as "everything", which could put hundreds of GB on a drive. It is now refused, and so is a restore point that the nest's tidy-up removed since the page listed it, with words that say so instead of a restore from another point.
+- "Take these cards back" takes back only the set and the cards the page showed: a card put in after the list was shown, or another set's, is refused with words that ask to look again.
+
+### Found by review rounds of rc.12
+- **After a new apps drive, or Linux installed again, the backups no longer delete your last good backups.** Setup switches the nightly backups on again at once, and they then backed up the fresh, empty apps and, keeping the newest few, deleted the backups of your real apps within days (after one night with "keep 1"), while the dashboard said "Passed"; the weekly USB copy then replaced the good app settings, database copies and password lists on the USB drive too, and after a new Linux the host backup did the same to the old Steam saves and Samba accounts. Every backup now records which apps drive (or which Linux install) it was made from, and those made from another are kept, never removed to make room either, until you restore from them or say they may go (the Backups page's **Old backups may go**, with the PIN, or `sudo python3 backup_origin.py --release`). New backups go on being made meanwhile. The Backups page lists them by kind, how many and how big, says to restore first what you need, and asks for the PIN again before they may go (it sends exactly the ones it showed); the recovery menu marks them "from before the apps drive was replaced" and the new ones "made since the drive change", and setup says they are there and how to restore them. RECOVERY.md says that your old backups are safe while you set up the new drive.
+- **The monthly snapshots from before a new apps drive are kept too.** The new server's first monthly check replaced the old drive's snapshot of the same month at once, and the next ones pushed out the rest after the number kept; they are now kept beside the new ones, and not counted, until you say the old backups may go. The copies a Family Nest restore brings back after a disaster (the password lists, the app settings, Immich's and Nextcloud's backups) are kept the same way.
+- **Setup now says at its start how well your Linux is supported, as SUPPORT.md promised.** One line in the terminal and on the setup window's first page names your Linux, whether it is tested or experimental, and what that means. It comes from the same table as SUPPORT.md, and a test keeps the two the same.
+- **SUPPORT.md is brought up to date for 2.0.** Fedora is now tested (a Fedora 45 test machine runs every release candidate), the Debian 12 row says what else its test machine ran, and the page no longer speaks of 1.0.0.
+- Ask Neko now keeps every secret NekoServer saves out of what its model sees, including the dashboard PIN, the shared folders' password and the download VPN's login, and a test fails if a secret is ever kept where it does not look.
+- **The newest nightly app backup no longer reads as damaged while the weekly USB copy is reading it.** The recovery menu's "App settings, from a nightly backup" and `app-recovery.py verify` refused it with "Snapshot file checksum or size mismatch" for as long as the USB copy held it set aside; the backup was sound all along.
+
+### Family Nest, after a review of the disaster case
+- Making or removing a slot and the update night's check of the backup service now take turns at the nest's logins file, so neither can lose a family's login or bring back one just removed.
+- When the nest has no repository for a home's slot, the connection test, the backup and setup's restore now say that the slot was removed or that its drive is not connected at the nest, ask whether the nest's page says Its drive is not connected, and warn not to make the slot again, which would delete the backups in it. Before, they said the slot was gone and to ask for a new invite.
+- **The nest's tidy-up keeps every backup of a slot that holds restore points dated in the future.** Restore points dated more than a day ahead could take the places the keep rules hold; the tidy-up now removes nothing from such a slot, and Needs attention tells the nest's owner and the family in the same words. On the family's server such restore points are listed last and marked "dated in the future: check the clock", never offered as the newest, and the nest's tidy-up preview lists them under their own heading. Every alert about the Family Nest or the old backups has a button that opens the card it is about.
+- **A server paired again with a nest that holds its backups from before (a rebuild with the Recovery Kit) holds its backups until those are restored or you choose "Start new backups".** Before, a restore left for later let the new server's nearly empty backups go to the same slot, and the nest's tidy-up then aged out every restore point from before the disaster. Needs attention says so in one alert (never "No folders are chosen"), setup's restore list always offers the newest restore point from before the pairing, and each restore point shows how many files and GB it holds. The Family Nest page says so on the nest's card, does not offer Back up now meanwhile, and has **Restore** (on the newest restore point from before) and **Start new backups** (with a tick that the older restore points then age out); each restore point is marked as from before or since this server was connected.
+- **Needs attention now says when no Recovery Kit is kept for a nest, or when the saved kit is from before you paired again** (it opens only the old slot). A kit kept on paper or in a password manager can be recorded on the Family Nest page with the PIN (**I keep it on paper**, **I keep it in a password manager**), so the reminder ends; the Recovery Kit card says how the kit is kept, from when, and when it is outdated; a new pairing makes it outdated again. On the nest, the words about a lost invite now say that removing the slot to make a new one deletes the backups kept in it.
+- **The nest now checks each week that the backups it keeps can still be read.** Each slot's repository is checked on the nest's own disk, one part of its data read back each week, so the whole slot is read every 12 weeks (larger slots: about 50 GB a week, at most a year), after the daily tidy-up, at the lowest priority and never beside a tidy-up or a backup. Its result is on the slot's card ("Last check of these backups", with how much has been read so far, damage said prominently); damage raises a critical alert that asks the nest's owner to tell the family to make a fresh backup elsewhere and to check the media drive. The family's server cannot read this result.
+- **Setup's restore from a Family Nest into the folders' own places now checks the room on each drive first.** A folder whose files do not fit, with 2 GB to spare, is left out and named, the others are restored, and what a cut-off try already wrote counts as there, so trying again never fills the disk. While a folder is left out, the backups to that nest keep waiting, so they cannot push out its only copy.
+- The family's measure of its slot at the nest is now said as "at least" and warns at 90% (it cannot count the room the nest's disk uses besides its backups), and a backup that did not fit measures it again, so the old percentage never stands beside "The nest is full": the page says "Full".
+- A Family Nest backup that could not read a thousand files or more, or a tenth of them, is no longer called a success: "Last successful backup" stays as it was and Needs attention says at once what was skipped. A few skipped files still count as a backup, as before. The Family Nest page shows such a backup as failed and says what to check.
+- The nest's "No backup from <name> for N days" now says the cause when the nest knows it: their slot is nearly full (make it bigger), or this server was off after their last backup came in. Only otherwise does it say their server may be switched off.
+- The dashboard's restore answers now include a Family Nest restore test, taken from the last restore from a nest (worked, or stopped while restoring), so "Restore tried" can no longer say yes while Family Nest was never restored from: whenever a nest is paired, the Backups page lists Family Nest among the restores to try. Backups to a nest set to "Off" no longer raise "No backup for N days" for ever.
+- **Switching Family Nest off on a server that keeps other homes' backups now names those homes and asks for "switch off" to be typed** (in the setup window or the terminal), and so does switching off only its keeping of family backups. An unattended run never stops the backup service while it keeps someone's backups; it says so instead.
+- **Family Nest now always backs up what the apps need to come back**, besides the folders you choose: the list of app passwords (sealed with your backup password), the nightly app settings backup, and Immich's and Nextcloud's database copies, also when no folder is chosen. They count toward the slot, and the folders card lists them as "Always included" with their sizes; when the slot is too small for everything, they are saved on their own first, and the page says so. Setup's restore on a new server puts them back in their places. THREAT-MODEL.md now says that the nest's key opens these too, but not the password list.
+- RECOVERY.md has a new section, **Rebuilding from a Family Nest**, for the server lost with every drive: which Tailscale account to use, what comes back and what does not, what to do for Immich, Nextcloud, the app settings and passwords, a nest asleep or its drive away, several nests, and no kit or an old kit. FAMILY-NEST.md now says what the dashboard's restore really does (into a new folder only), warns against pairing two servers with one slot, and describes the new protections; README.md says what a Recovery Kit brings back. The kit setup was given to rebuild a server now counts as a kit kept.
+
+### Clearer words on the dashboard
+- The Backup cards button "Take these cards back" is now "Use these cards again", with a line above it that says what the cards are ("These cards were made by this server before it was set up again"); its window asks "Use these cards again?" and its button says "Use these cards". It now names the set and the cards it showed, so other cards plugged in since are refused with words that ask to look again, and it can no longer be started twice by a double press. Cards of two different sets plugged in at once are not offered together.
+- The Backup cards page now says a card's state in plain words ("cannot be read now", "no longer written to", "another card has the same name: keep only one of them plugged in") instead of words such as "identity conflict".
+- The Drives page says what an old copy is under it: where your files were before the last move, kept until you delete it so you can move them back.
+- The Family Nest Restore card's button now says where the files go: "Restore into the new folder".
+- More buttons say what they do: on the Drives page "Use this one" is now "Erase and use as the replacement", "Move back" names the kind and the drive ("Move photos back to Extra drive d3"), and "Give it up" is "Finish without that drive" (only for a drive you have lost for good; "Let this change go" for a change that names no drive). On the Family Nest page "Remove the slot" is "Delete <name>'s backups and the space kept for them", the badge "Not mounted" is "Its drive is not connected", "Make the slot" is "Make room for their backups", "Tidy up now" is "Remove old backups now" (with "When old backups are removed" for its time), "Pair with this nest" and "Pair with the new invite" are "Connect to this nest" and "Use the new invite", and "Bring back" is "Bring back a copy". The documents and the server's messages use the new names, and taking backup cards back says "Using these cards again".
+- The terminal tool that moves a whole drive to a new one (`sudo python3 migrate.py`) now talks the way the dashboard does: "apps drive" and "media drive" instead of "application SSD" and "media HDD", "stopped half way" instead of "cut off", short sentences, and the command to run last, after the plain words.
+
+## v2.0.0-rc.12
+
+The last round of bug hunting by reading the code (round 18), what running the release on real test machines found, and a security review of the whole project (round 19). The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. Two things change how updates behave: the parts beside the apps (the Tailscale machines of Family Nest and the family library, the backup service, the assistant's engine and the download VPN) now follow their makers' releases, checked and undone like an app's update, and a new major version of any app waits until you choose it. Immich stays on version 3 for now. No other new features.
+
+### Bug hunt fixes, round 18
+
+#### One rule for what waits for an unfinished job
+- **rc.11's rule "a settings change waits only for an update of an app it writes into" is taken back**: a settings change (the VPN switch, the TMDB key, a family library, a Media folders change, the extra-room switch) waits for any unfinished app update again, and is refused at the button in plain words that name the apps and point to the Updates page.
+- A change refused while another job holds the jobs' lock names that job (a Media folders copy, a drive return or an upgrade) instead of "A drives job".
+
+#### Add apps, control service and dashboard
+- The Add apps box goes away once a later setup run decides the card, and Try again after a setup run takes a fresh "before" for its report.
+- **A media app left off the settings' media.services list shows as "Not added" with Add**, instead of "Not finished" with no reason.
+- A slow systemd no longer makes the outside monitor and phone alert cards say "Not set up" or "Off".
+
+#### Setup, logins, media and the download VPN
+- **The finishing page's "Try this step again" button works again after a refused try**, and a refused retry no longer counts as a try.
+- No Finish step opens for an app that did not answer; the music listener gets its libraries until its login is verified; a changed qBittorrent login is passed on under the jobs' lock.
+
+#### Upgrades
+- **The way back after a failed upgrade no longer stops on a missing Python module** when the older setup has removed the new release's folder.
+- A way back that waits for a restart shows as waiting on the NekoServer tab, not "An upgrade is at work"; setup from your own folder asks before it offers a release that was put back here.
+
+#### Backups
+- **A Nextcloud left stopped by its nightly backup is started again by itself**, and the weekly USB copy goes on when Nextcloud will not start again.
+- The weekly USB copy waits for a drive still spinning up at the start; a paused Nextcloud pass that hangs on the backup drive is ended and Nextcloud started again; the weekly Immich job records why it could not start Immich again.
+
+#### Monthly check and system updates
+- An app's "Last snapshot" counts only monthly snapshots that hold the app and passed their restore test.
+- **The system updates go on when the apps SSD drops out**; apt 3's kept-back and removed lists are read too; apt is never asked to stop while its dpkg is at work.
+- A newer kernel's restart is judged by when it was installed, so a DKMS rebuild no longer asks for a restart; the System tab looks again when a failed boot-files step stops the restart.
+
+#### Family Nest and the Btrfs mirror
+- **A backup runs at once only after setup's own restore**, not after a later restore from another nest.
+- A mirror's finish after a power cut waits for the pool to open before it gives up, and counts its tries, not its starts.
+
+#### Found by running rc.11 on a test machine
+- **The monthly check's restore test passes with Byparr and qBittorrent's music downloads folder**: Byparr is left out of it, and nested mount points are made in its stand-in folders.
+- A failed restore test names the app and Docker's own reason on the Backups page, and a check cut off by a power cut keeps its notes.
+- While a job has stopped the apps, their alerts say they start again by themselves instead of advising Restart, and the family library says Navidrome is not running right now.
+- The Real apps tests now run the monthly check for real.
+
+#### Found by the review of round 18's own changes
+- A failed monthly check's reason says what it left out of its snapshot last, after the apps that did not come back: the reason is cut at 300 characters, and those apps matter more.
+
+### Round 19: found on test machines, updates, and a security review
+
+#### Monthly check
+- **The monthly check waits for every part of a media app that was just started** (its page, its libraries and the links to it) before it judges the connections between the apps, so a slow server no longer fails it on a Jellyfin that answers "busy", or answers its page before its libraries, for a while.
+- A retry night the server was off for is caught up at the next start, and the Backups page shows the retry night as the monthly check's next run.
+- A refused restart during a monthly check names the monthly check and says NekoServer finishes it on its own; each app that failed is named once in the check's note.
+- **After the last retry night the retry timer is removed,** as the report already said ("runs again next month").
+- **A service still waiting for Docker at start-up is shown as starting,** not as the critical alert "is not running".
+
+#### Upgrades and the settings backup
+- **The first settings backup after an upgrade no longer fails with "Host inventory changed"**: Python's compiled files are left out of it.
+- **A server short of memory builds the runtime the lighter way**, and a build Linux stopped for lack of memory says so as its last line.
+- The lab upgrade script runs from a fresh checkout without my-config.json.
+- While a job has stopped them, the streaming sync is skipped instead of failing, and Samba stopped by the settings backup raises no alert.
+
+#### Updates page, system check and their words
+- **The Updates page shows the new version as installed as soon as an app update goes in.**
+- **Tailscale, rest-server and Ollama now follow their makers' releases** (Tailscale's `stable`, rest-server's and Ollama's `latest`) instead of waiting for a NekoServer release: the daily check finds a new image, it waits the settle days, and the update night installs it, checks that each Tailscale machine is still the same signed-in machine, that the family backup service still takes logins and keeps append-only and private repositories, and that Ask Neko's model still answers, and otherwise puts the previous image back. They are listed on the Updates page (MONTHLY-MAINTENANCE.md, "Parts beside the apps").
+- **A new major version of any app waits until you choose it** (its leading number differs from the one the app runs, as the image labels its version): the Updates page says "a new major version: installed only when you choose it". Immich and Nextcloud keep their own major setting.
+- **The download VPN follows gluetun's stable v3 tag** instead of one fixed version, so its fixes come with qBittorrent's weekly update, with its snapshot, checks and undo.
+- The start-up system check waits for the network, and hints at dnf's plugins only when they are really missing.
+- An app update that was undone as designed no longer leaves its service failed; the reason names qBittorrent as the page does, and advises a longer wait only for an app whose container kept running.
+- The system updates' log lists the packages set up (apt and pacman); dnf's skipped packages and a broken package source are worded plainly, with how to switch the source off; the upgrade log is readable by root only.
+
+#### Add apps and documents
+- **Torrentio is added even when it does not answer at the moment setup adds the download sources**, as the other sources are, and Prowlarr tries it again by itself.
+- The real-apps tests say "NOT JUDGED" for the checks that need Torrentio itself when Torrentio does not answer from the test machine, and judge everything as before when it does.
+- When a new app's login could not be verified, Add apps says no app address is added and the ones made before stay as they were.
+- RECOVERY.md and STORAGE.md send a failed mirror drive to the Drives page's button first; FAMILY-NEST.md says what removing a slot or pairing again leaves of a family's backups.
+
+#### Family Nest, run between two servers in two Tailscale accounts
+- **Test the connection names the right missing step**: a server shared one way only now gets "Step 1 is missing" (the share), and a nest that left Tailscale gets "The nest is offline", where both used to be told to add an access rule.
+- A backup that cannot reach the nest says "Connecting to the nest." instead of "Looking at the files to back up.", and FAMILY-NEST.md gives the real time before the warning (about four hours, up to about seven when the nest does not answer at all).
+- A folder brought back from Family Nest can be opened by the people on the server; the files inside keep their own owners.
+- An old error is cleared when a backup passes, the alert for no chosen folders says "Nothing is being backed up to …", and FAMILY-NEST.md says how the first nest is changed and that daily keeps one restore point per day.
+- A home that backed up to its nest before and now has no folders chosen gets the "Nothing is being backed up to …" alert at once, not three days later.
+- A second whole-folder restore from the same nest on one day offers a new folder ("… <date> 2") instead of one that is not empty.
+
+#### Found by the review of round 19's own changes
+- **The media check after an update waits only for what the update is held to**: a row that was already waiting for you (Seerr never set up, say), or another app's trouble an app's update is not judged on, no longer makes every update and every monthly check wait the full `health_wait_seconds` (5 minutes by default) for nothing. While it does wait, the log says so.
+- RECOVERY.md and STORAGE.md send a failed mirror drive to the **Drives** page, where the **Add the replacement drive** button is, not to Server health's drive list, which has no such button.
+- After a monthly check or an app update is committed, the log says that the snapshots kept are being checked and older ones removed: on the test machine this read every kept snapshot back from the drive for 8 minutes with no line in the log.
+- **Add apps says when the server is already short of memory**: while the "Available RAM is low" alert is up, each Add and Try again says that adding an app now can stall the server and the add fail. On a test machine three apps were added with no warning, and the server stalled for half an hour. (The memory warning of release 2.1 goes further.)
+
+#### Security review
+- **A threat-model page, THREAT-MODEL.md**, says who can do what on a NekoServer, how it is reached, where passwords and keys live, which backups are encrypted and which are not, what updates trust, and the known limits.
+- **The dashboard answers only the routes in its lists, and a test asks every one of them without the PIN.** It calls each route with no unlock and with a wrong one, from the server itself and through Tailscale, against the real control service, and fails unless the route is refused or is on a short list of open routes, each with its reason. A route added later fails the test until someone decides.
+- The setup window's server answers only the routes in its lists too, and a test asks each one without its cookie and with a wrong one: only the page itself opens without it.
+- **The server's own wrong PINs have a shared limit too.** All of the server's accounts and programs together may type 50 wrong PINs, then one more every two hours, as phones and tablets together already had; the list of sources the control service keeps stays bounded. Phones and tablets are not held up by it, and choosing a new PIN starts it over.
+- DASHBOARD.md says that a device on the tailnet that keeps typing wrong PINs can keep phones and tablets waiting for as long as it goes on, and that removing it from the tailnet ends it.
+- **Setup refuses a dashboard PIN that is easy to guess** when one is typed (a digit or group repeated, such as 000000 or 121212, or a straight run such as 123456): on the accounts page and in the terminal. A PIN already saved keeps working, and one setup makes for you is 8 random digits as before.
+- DASHBOARD.md says where the dashboard PIN is kept: the control service keeps only its hash, and a PIN from setup's passwords page is also kept in plain text with the app logins (readable by root only), as *Forgot it?* already used.
+- SECURITY.md and FAMILY-NEST.md say what the dashboard PIN gives: its root-run jobs, among them Family Nest backups and restores of any folder outside the system's own, with the owners and permissions the backup holds; and that on the server itself fans and lights change without it.
+- **The browser sign-in sends the saved logins only to the Firefox it started**: before anything is sent, the kernel's table of connections must show that Firefox's remote-control port is held by the desktop person's own account.
+- **An app's key is sent only to the app itself**: before NekoServer's own requests to an app on this server carry its key or a login, the kernel's table of connections must show that the port is held by Docker or the app's container, not by a program of another account while the app is stopped.
+- **The nightly settings backup no longer copies the home certificate authority's private keys or the dashboard PIN's hash** to the media drive, so a drive that leaves the house carries neither. After a lost SSD the server makes a new authority and devices install its certificate again; after Linux is installed again setup asks for a PIN.
+- GATEWAY.md says what installing the server's certificate means: a device that trusts it accepts any website certificate the server's key signs, so the certificate should be removed from each device when the server or its SSD leaves the house.
+- **SECURITY.md says which backups are encrypted** (the password list and the apps' password files, and the app settings on the USB drive) and that the rest, on the HDD, the USB drive and the cards, can be read by anyone holding the drive; STORAGE.md says the USB drive is not encrypted.
+- SECURITY.md says which passwords and keys are readable by root only (those NekoServer saves itself), that each media app's own settings belong to the account the apps run as, and that backups keep the passwords unencrypted until a backup key exists.
+- STORAGE.md says that a NAS folder shared over NFS is only as safe as the home network.
+- SECURITY.md says that nothing on the server can be reached from the internet but the optional torrent peer port, and that the apps reach out to the internet.
+- SECURITY.md names the containers that keep Docker's usual rights and the one that gets one more (the download VPN's).
+- FAMILY-NEST.md says what reaches the nest's backup service: it is published on Tailscale addresses only, but a home-network device routed to this server's Tailscale address by hand reaches its login, where each slot's own login is needed.
+- **A Family Nest slot is made only once the nest is signed in to Tailscale,** so every invite names the nest's own machine, which runs only the backup service. FAMILY-NEST.md and the dashboard say what sharing the whole server opens for a slot made before that, and that its access rule limits only under a strict Tailscale policy.
+- FAMILY-NEST.md and the backup card's **What … can see** say plainly that the key in the invite opens the backups, and that the person keeping the nest sees the invite once, when they send it.
+- **A family's slot folder is read-only while its disk image is not mounted** (its media drive late or away), and only root may look into it then, so the backup service can write nothing onto the nest's system disk there, and a slot keeps to its size.
+- The nest's daily tidy-up opens a family's repository on its own disk without restic's cache, so it copies nothing of the slot onto the app SSD, outside the slot's size.
+- Setup's restore from a Family Nest lists every folder of each restore point, none left as "and 2 more", and FAMILY-NEST.md says to choose one whose folders you know: the nest's own key can add a restore point too. The question now says what the restore does: each folder goes back in its place and a file already there is kept (it said a folder with files got its copy beside it).
+- **Removing a family's slot takes its login away first**, also when the removal must wait for a backup at work in the slot, so that backup stops and a try a few minutes later goes through.
+- The nest's dry run of its tidy-up keeps the names of a family's folders to itself: the page gets each restore point's time and ID only, and the family's **What … can see** now names those times too.
+- MONTHLY-MAINTENANCE.md says what settling really does: it gives a bad release time to be reported, but a version that a newer build followed is still installed once it has settled; choosing the newer version on the Updates page passes over it.
+- SECURITY.md has a new section, **What updates trust**: the apps' images come from their publishers, and the Jellyfin plugins setup installs are updated by Jellyfin itself from their developers' repositories, without the settle days or a snapshot.
+- The same section says that NekoServer's own releases and the runtime program are not signed yet, so updates trust whoever can publish on the project's GitHub, and how to keep upgrades to yourself.
+- The SQLite inside the runtime is updated (rusqlite 0.41, with SQLite's fix for RUSTSEC-2026-0459), and the oldest Rust that builds the runtime is now 1.89. Setup installs Debian's newer Rust (`rustc-web`) on Debian 13 too, as it already did on Debian 12, and `rustc-1.89` beside the older one on Ubuntu 24.04. Where Debian's older `rustc` (or an older `rustc-web`) is already installed, setup now switches to the newer one by itself instead of stopping, so an update with no one at the screen goes on; it still stops and says what to run when apt would also remove something else.
+- The Rust libraries with published advisories are updated (serde_json, serde, pin-project-lite), and GitHub's checks now run security scans of the code and its libraries on every change.
+- **The Family Nest kit's passphrase no longer touches a disk** when setup restores from a USB key: the runtime hands it to OpenSSL through a pipe instead of a file in the shared temporary folder, where another account could make the restore fail and a crash could leave it behind. A passphrase with a line break in it is refused instead of being cut short.
+- The CI job that tests the restore tool on Python 3.8 uses uv 0.13.12: older uv trusted a certificate authority whose keys leaked (PYSEC-2026-4321). This never reached a server.
+- The security scans' own tools (bandit, semgrep and zizmor) are installed from pinned lists checked against their hashes, each with every library it needs, and from ready-built packages only, so no package's setup script runs and a new release cannot slip in.
+- Every flag of the security scanners was judged by reading the code, and the owner approved the list. The flags that are not a risk carry a one-line reason on the exact line (bandit, semgrep, zizmor), and `.gitleaksignore` lists the 29 old gitleaks findings that are checksums or made-up test values, one fingerprint each, so a new key is still found. No rule is switched off. The Rust tests' scratch folders and test helpers moved into one test-only file, and every `unsafe` block in the runtime says why it is sound. A fifth scan checks the GitHub workflows themselves (zizmor and actionlint).
+- **A Family Nest invite that names this server's own address is refused**, when it is pasted and again before each backup: a nest is always another machine, so whatever answers at this server's own address is not one.
+- **A Family Nest restore no longer brings back a program that runs as its owner, nor a device file**: the set-user-ID and set-group-ID bits come off every file it wrote, and device files are removed, also when the restore stopped part-way.
+- **Setup's restore from a Family Nest puts back only the folders the restore point names**: a restore point that named none restored the whole backup into the system's own places. Restores also refuse a folder path that climbs with `..`, and the folder of the system's scheduled jobs (`/var/spool`) is now one of the system's own folders, never restored into or backed up.
+
+#### Found by the review of the security fixes
+- The project's GitHub workflows no longer leave their access token in the checked-out folder while they build and test.
+- **Ollama is shown on the Updates page by the day its image was built**: its image's version label names only the Ubuntu it is built on (24.04), so every Ollama looked the same, and a new Ubuntu under it would have been taken for a new major version and waited for you forever.
+- **A new major version that waits for you is said on the dashboard**, as Immich's and Nextcloud's are: until you choose a version for that app, an alert names it, with the version it runs. It waited on the Updates page only, so an app could stay on its old version for good without anyone knowing.
+- While an app is still starting, NekoServer's own requests to it no longer fail with "Another account's program holds the app's port": Docker closes such a connection at once, and that is now said as what it is, "the app may still be starting". The request is still refused, as before.
+
+#### Found when outside releases changed under the tests
+- **A new install takes the newest Immich 3, the newest major NekoServer supports, and says when Immich has published a newer one.** Immich 4.0.0 came out on 18 December with a new folder in its Compose file (and PostgreSQL 19 for new databases); setup took Immich's latest release, its check refused the file, and photos failed on every new install. The supported major is written once (shared.json) and read by setup and by the update check, which never looks past it either: Immich 4 is not offered on the dashboard, a release pinned by hand is refused in plain words, and an approval of Immich 4 changes nothing and is said as "NekoServer does not support Immich 4 yet". Immich 4 comes with a NekoServer release that supports it (MONTHLY-MAINTENANCE.md, "Major version updates").
+- **A recommended download source that does not answer while setup adds it is really added now**, and setup goes on without asking about it. Prowlarr tests every source it creates switched on and refuses one that fails the test, even when asked to save it anyway, so The Pirate Bay behind Cloudflare (and Torrentio when it was down) was refused and setup asked whether it was saved in Prowlarr. Such a source is now created switched off, which Prowlarr does not test, and then switched on; Prowlarr tries it again at every search.
+
+## v2.0.0-rc.11
+
+Three more rounds of bug hunting through the code (rounds 15 to 17): about 100 more real problems fixed, each with a test and checked again by a second review, and each round's own changes reviewed for side effects. The rules for what waits while another job is at work or was left unfinished are now one table. Immich, Nextcloud and Navidrome are installed for real on every change, with a backup restored to prove it. No new features.
+
+### Bug hunt fixes, round 15
+
+#### Add apps and the dashboard
+- **An add cut off by a power cut shows "stopped part-way" with Try again**, and stops blaming the add once setup has run after it, even when a later, unrelated setup run fails.
+- The control service sees a setup running in a terminal, so Restart and Run now say so instead of starting.
+- An old failed way back of the app backup no longer blocks every later one; Family Nest's "Looking inside" finishes, and a second look is refused while the first runs.
+
+#### Setup, logins and media
+- **An update whose app answers every sign-in with a server error is undone**, after three tries a minute apart, and setup names the server error instead of "stopped answering".
+- Setup waits for Seerr on its public settings, so a server with no internet no longer hangs there.
+- A Media folders copy that left files out shows the reason and stays on the copy list, instead of "Done".
+
+#### Download VPN
+- Running only "Connecting the apps" keeps a waiting WireGuard file's card as it was; no VPN alert is raised while qBittorrent is stopped on purpose (the monthly check).
+
+#### Upgrades
+- **The NAS check and drive return keep the apps held only while an upgrade is really at work**, told by its services, so a Media folders copy no longer holds them back.
+- Setup says the runtime download is tried again only when the download was what failed.
+
+#### Backups
+- **The backups wait for an Extra drive still spinning up after a start**, name a read-only or full backups drive, and a backup refused at its first drive check says why in its report.
+- The way back of a paused Immich or Nextcloud leaves a container already running alone.
+
+#### Monthly check and system updates
+- **An app that is down is left out of the monthly snapshot and named**, instead of failing the whole check; a media update is held back only by its own rows.
+- The monthly night names the updates apt held back, the packages autoremove took away and the packages dpkg could not set up; the system updates run with an Extra drive away.
+- After the updates' restart the apps are looked at several times; the restart keeps the jobs' lock while it waits for a Family Nest job; the retry after a short night is said as the next night.
+
+#### Family Nest
+- **A nest backup waiting to try again no longer holds up the restart**, and waits while a restore is at work.
+- Removing a folder from a slot's backups frees room at the nest as the old backups age out; a nest with backups shows as backed up once the restore hold ends; an old slot still made with copy-on-write says so on its card.
+
+#### Drives and recovery
+- **Drives page jobs and drive moves are no longer refused while the app backup's record is left**; the app backup's way back waits for them instead.
+
+#### Found by the review of round 15's own changes
+- A Family Nest backup that was waiting to try again when setup's restore into the folders' own places was left unfinished says so as a failure again, on Needs attention and the phone, instead of showing a wait that never ends.
+
+### Bug hunt fixes, round 16
+
+#### One rule for what waits for an unfinished job
+- **What may start while another job is at work or left unfinished is now one shared rule**, asked by every button, nightly job and drive return, so they can no longer disagree.
+- Media folders changes and the extra-room switch wait for an unfinished app update, upgrade, drive move or Drives page job; family library changes wait while an app update waits to be undone.
+- The nightly app backup leaves the apps running, and says so, while a Drives page job is unfinished, instead of stopping them.
+
+#### Add apps, control service and dashboard
+- "Bring back one file" says a look that was cut off did not finish, with Look again, instead of "Nothing in this folder".
+- An old copy-on-write slot's card gives advice that fits the drive's free room; the card and fan dialogs ask for the PIN when the unlock has run out.
+
+#### Setup, logins, media and the download VPN
+- **A qBittorrent that blocks this PC for a while keeps its saved login**, instead of being treated as a wrong password.
+- An app is called broken only when every sign-in try got a server error; a copied Media folder with files left out leaves the copy list, and the left-out files are named under "What to do next".
+
+#### Upgrades
+- **An upgrade keeps running when Docker restarts or a USB media drive drops out for a moment.**
+- A step that was already waiting before an upgrade (Tailscale signed out, say) no longer fails the upgrade or its way back.
+
+#### Backups
+- Restart and the other dashboard buttons answer at once just after a start with an Extra drive unplugged; only the scheduled jobs wait for a late drive.
+
+#### Monthly check and system updates
+- A later, smaller monthly snapshot no longer replaces the month's full one, and an app left out of the newer ones keeps its last monthly snapshot.
+- A Seerr that is down no longer holds back other apps' updates; an update's first media check waits for the hourly one; an update's image clean-up keeps pinned images.
+- The system updates are called partial only for updates a person must install (not held or phased ones), and dnf's skipped updates are named.
+- An Extra drive holding the backups stops only the jobs that use the backups; NekoServer removes its own older system-disk snapshots (Arch and CachyOS); the restart wait lets go of the jobs' lock when a USB copy starts.
+
+#### Family Nest, drives and recovery
+- **The nest keeps the newest backup of each folder** (one on a drive that is often unplugged, say) while the keep rule still keeps backups that old.
+- Nest backups say why they wait while a restore runs, and the card shows its earlier status, failure included, once the hold ends.
+
+#### Found by the review of round 16's own changes
+- The Media folders page shows your folders again while an app update, upgrade, drive move or Drives page job is unfinished: only a change waits for it, never a look.
+
+### Bug hunt fixes, round 17
+
+#### One rule for what waits for an unfinished job
+- **A settings change waits only for an update of an app it writes into**: a failed Immich update no longer holds back the TMDB key, a family library or a Media folders change; the VPN switch waits for Prowlarr as well as qBittorrent.
+- Family library changes wait while another job (an add, an upgrade, a Drives job) is at work; a Media folders look is never refused for it; the extra-room switch says on the page why it waits.
+
+#### Add apps, control service and dashboard
+- Backups held by setup's unfinished restore say they wait for it, not that they failed; an old copy-on-write slot made again says to send the new invite.
+- The Add apps box goes away once a later setup run has finished the add; Home no longer says a backup's schedule is off when systemd answers slowly; the VPN-down alert shows only while qBittorrent is there to use it.
+
+#### Setup, logins, media and the download VPN
+- **A Drives step that fails after mounting the SSD, or is tried again, keeps this setup's step records**, so the finishing screen no longer counts every step as done.
+- A blocked qBittorrent gets no "Finish it in the browser" step; a refused retry says why and goes back to the list instead of stopping setup.
+
+#### Upgrades
+- **One broken extra package source no longer stops an upgrade**: setup goes past it and names it.
+- The update night hands its jobs lock to the upgrade it starts, so a waiting backup can no longer refuse it; a way back after a power cut keeps the folder it runs from, and one waiting for a restart waits instead of failing.
+
+#### Backups
+- The update check and the resume after a power cut wait for a late Extra drive; the password list and the system updates no longer need an Extra drive they do not use, and a system update refused for the HDD says why.
+
+#### Monthly check and system updates
+- **An app is left out of the monthly snapshot only when it is down again**, and its last monthly snapshot is kept; an app update is no longer undone because Seerr was restarting.
+- A package manager past its time limit is asked to stop, never killed; a newer kernel calls for a restart only when a restart would start it.
+
+#### Family Nest, drives and installs
+- **A Btrfs mirror replacement never stops the apps or holds back their start**; a copy it cannot follow lets go and names the balance to run.
+- A backup started once setup's restore finishes runs at once and keeps its own words on the card; Immich and Nextcloud installs find the release when GitHub limits its API.
+
+#### Found by the review of round 17's own changes
+- The answer to the new recommended download sources waits again for a Jellyfin update left to be undone: it also gives the sources to streaming in Jellyfin.
+
+## v2.0.0-rc.10
+
+Three more rounds of bug hunting through the code (rounds 12 to 14): about 95 more real problems fixed, each with a test and checked again by a second review. The upgrade from 1.2.10 is now tested for real on every change. No new features.
+
+### Bug hunt fixes, round 12
+
+#### Add apps and the dashboard
+- **The VPN switch, the TMDB key and the download sources work during backups and app updates**; they wait only for an upgrade, a drive move or a Drives page job.
+- Steam on your TV asks the repositories only on Arch; during the Immich or USB copy only the paused app's alert says it may be expected.
+- A failed shared step marks Not finished only the add that failed it.
+
+#### Setup, logins and media
+- **An hour with no answer ends setup cleanly** at the storage page, the newer-release question and every later question, and the setup window says why it stopped.
+- Connecting the apps goes on when only qBittorrent's or Seerr's login is not checked yet, and names the app left out; a Basic login the app never asked for is no longer counted as verified.
+- Copying a folder in again copies loose files into a new, empty library folder; a folder copy stays at work when systemd answers slowly.
+
+#### Download VPN
+- Setup restarts the VPN for a waiting WireGuard file even when another app fails.
+
+#### Upgrades
+- **A refused retry of a put-back release shows its own reason** and still keeps the release put back, also when the retry is cut off by a restart.
+
+#### Backups
+- **The weekly USB copy takes the app settings without the backups' lock**, from a set-aside copy of the newest nightly backup, so a hung USB drive or share no longer holds up the nightly backups.
+
+#### Monthly check and system updates
+- **A chosen app version refused before anything changed stays chosen**; only a version installed and undone is dropped.
+- The monthly system updates have their own row on the Backups page, and are recorded as not installed when the monthly check does not pass; the security updates are recorded as not installed on a night that upgrades NekoServer.
+
+#### Family Nest
+- **A family member is not changed while their app cannot list its libraries**, and the form keeps their libraries ticked while the app is silent.
+- A restore whose cut-off folder's drive is gone restores the other folders; the nest's timer stays on when setup stops during its restore.
+- A family slot that is not mounted raises an alert; a slot can be made bigger after a grow was cut off; an invite to a nest this server already backs up to is refused.
+
+#### Drives and recovery
+- Drive return waits for a Drives job, a move or a drive check before starting the apps; giving up a move names the apps that did not start again.
+
+### Bug hunt fixes, round 13
+
+#### Add apps and the dashboard
+- **An add that failed a shared step stays Not finished** until an add or setup ends well, also after a Try again cut off by a power cut or an add that was refused.
+- The TMDB key, new download sources and the VPN switch wait plainly while a failed app update waits to be finished.
+- Restart, Update now, Add and Run now start the app backup's way back at once when it was left over, instead of waiting for the next night.
+
+#### Setup, logins and media
+- **The setup window says why setup was refused** after Install, for example a restart that is needed first.
+- A Seerr login still waiting no longer says "Finish it in the app"; a second folder's loose files are copied again onto a replaced library drive.
+
+#### Download VPN
+- A waiting VPN change keeps waiting when qBittorrent did not start, and a failed VPN restart names every app that did not start.
+
+#### Upgrades
+- **Setup from a folder older than the server is refused** before it changes anything.
+- No release starts beside an open upgrade record or a move left part-way, so the security updates still run that night.
+- A release only a terminal run can install (a new package on Arch) is not tried again every week; setup by hand closing an upgrade that never started keeps the release due.
+
+#### Backups
+- **The weekly USB copy runs without Immich and Nextcloud**, and setup asks for its drive then too.
+- An Extra drive that is away stops only the backups that read it; a cut-off USB copy's set-aside app backup is removed the next night.
+
+#### Monthly check and system updates
+- **Switched-off system updates show as switched off**, and a restart the computer has had since is asked for no more.
+- The system updates' restart waits for the weekly USB copy; Update now keeps the night's report when it finds its version installed; a chosen version is dropped when its update and its way back both failed.
+
+#### Family Nest
+- **Backups say why they wait for setup's restore**, Back up now waits for it too, and a backup runs at once when the wait ends.
+
+#### Drives and recovery
+- Drive return keeps the apps stopped for a stopped Drives job, and mounts a returning drive during a Media folders copy.
+
+### Bug hunt fixes, round 14
+
+#### Add apps and the dashboard
+- **When the nightly app backup could not start an app again, Restart on that app tries again**, so no restart of the computer is needed; other buttons no longer start a way back that already failed, and say where its log is.
+- The app backup's way back waits for an unfinished upgrade, drive move or Drives job, starts only when systemd clearly says the backup has stopped, and leaves running an app started again since.
+- An add that is still at work or was cut off keeps whose add left a step failing; Restart names a setup running in a terminal instead of a backup.
+
+#### Setup, logins and media
+- **The Media folders page leaves Jellyfin's plugins alone**, and sends you to setup for Seerr while its login waits.
+- An app answering an error (HTTP 500) while it starts counts as not ready, not as a wrong password; a waiting Seerr is left out of Jellyfin's extras.
+- Setup's words say the USB copy always takes the app settings and the password list.
+
+#### Download VPN
+- A new WireGuard file that waited is flagged also when it is of the same kind, and the card no longer says the old file still runs after qBittorrent failed to start.
+
+#### Upgrades
+- **A runtime download that failed on Arch or CachyOS is tried again**, not left for a run in a terminal.
+- Drive return waits for an upgrade at work; no release starts while a Drives page change is left part-way.
+
+#### Backups
+- **Each backup stops with a clear message when the drive the backups were moved to is away**; a failing Extra drive a job does not read no longer stops it.
+- While the weekly copy waits for a USB drive, it names only what it copies on this server.
+
+#### Monthly check and system updates
+- **A package tool that stopped part-way still gets the restart and the apps checked**, and apt's closing notes are no longer given as its reason.
+- The security updates beside an open upgrade record are recorded as not installed, with why; the system updates need only the app SSD.
+- The restart lets go of the jobs' lock while it waits for the USB copy; the month's system updates wait for the monthly check's next-night try; Update now says plainly when a chosen version was dropped.
+
+#### Family Nest
+- **A new slot image on a Btrfs drive is made without copy-on-write**; after setup's restore hold, a backup runs only where the schedule would run one.
+- A setup restore that stopped points you to setup, not to a new folder.
+
+#### Drives and recovery
+- **A Drives job waits while the app backup's record is left.**
+- Uninstall gives the way out when a failed job's record stops it, and removes the USB drive's app settings and Nextcloud database copies, and the Family Nest slots and restore tests with the backups.
+
+## v2.0.0-rc.9
+
+Three more rounds of bug hunting through the code (rounds 9 to 11), and three problems found by the owner's review: about 130 more real problems fixed, each with a test and checked again by a second review. No new features.
+
+### Bug hunt fixes, round 9
+
+#### Add apps and the dashboard
+- **An add cut off by a restart shows "stopped part-way"** with Try again, and its card says Not finished.
+- Steam on your TV is offered on Arch only when every package it needs is installed, and a PC without a desktop is told so before being asked for Steam.
+- A hung Docker is said to be "not answering", not stopped, and the alert counts only from this boot, so it does not come back right after a restart.
+- The outside heartbeat keeps ticking through a Drives move; the Family Nest page's jobs wait while a Drives job or an add is at work.
+
+#### Setup, logins and media
+- **Setup always says why it ended** when it cannot take its lock back after a question.
+- Connecting the apps waits only for the logins it signs in with; a login that waits for an administrator's login names it and says plainly what it waits for.
+- A dashboard answer about download sources installs no Jellyfin plugin; Prowlarr's sources leave streaming when Downloads are off; a failed Jellyfin sign-in names only the extras switched on.
+- Copying a folder in again copies only its new files, so renamed or deleted files do not come back.
+
+#### Download VPN
+- Try again is offered when Prowlarr's VPN proxy could not be changed; a VPN switch held up by setup names setup, not a backup; the VPN stays reported on when switching it off fails.
+
+#### Upgrades
+- **A step cut off before an upgrade is excused on the way back**, and a newer release's own failed step counts on a second try.
+- A refused upgrade puts the monthly-finishing services back on the old release; one message names every job that can hold an upgrade, a drive move or an add back.
+- The release copy kept on the SSD no longer offers the release that just failed.
+
+#### Backups
+- A Btrfs mirror is known by any of its disks, and the USB drive is checked from the mount table, when findmnt is slow.
+- Proton folders are backed up only from the Steam in use; the settings backup takes every source setup lists; the weekly USB copy removes the old app settings copy first when the drive has room only for one.
+
+#### Monthly check and system updates
+- **A night that left an app broken still installs the security updates**, and a late update time no longer keeps the system updates from installing.
+- A lock wait that gives up is reported, and the monthly check tries again the next night; a cut-off monthly check says what it was doing.
+- An app's card shows its unfinished update, not an older one; a night that installs nothing still says a restart is needed; the System tab's daily look runs without Docker or the media drive.
+
+#### Family Nest
+- **A restore is refused when the folder's drive has no room for it**, and setup offers the restore on a paired server whose backed-up folders are missing.
+- Setup's restore is marked running before its job starts, its old restore ends when pairing anew, and the page settles it by its lock; a folder holding only empty folders counts as empty.
+- Switching Family Nest off stops its jobs at work.
+
+#### Drives and recovery
+- The Drives page's setup runs count every failed step; an added drive that was away at setup says how it gets mounted.
+
+### Bug hunt fixes, round 10
+
+#### Add apps and the dashboard
+- **A Media folders change cut off by a restart raises an alert** without the page being opened, and a change at work marks an app's pause as maybe expected.
+- Steam on your TV stays off the Add list on Arch without multilib, and says to switch it on and run install.sh.
+- The Family Nest page's jobs wait while a Drives job waits to be finished, and every unfinished job names what finishes it; the page can see folders under /home.
+
+#### Setup, logins and media
+- **Setup waits at most an hour for each answer** at the first pages, the "found on this PC" menu, the newer-release question and the retry questions, so it never holds its lock for good.
+- A retried step runs while an update waits for a restart; settings copied in a run stopped before the approval are removed.
+- Connecting the apps waits for Seerr's login that setup still has to make, also when tried again alone, and leaves the music listener to the Music step; a waiting login is tried again once its administrator's login is right.
+- Copying a folder in again copies its files back when their library folder is gone.
+
+#### Download VPN
+- The VPN's state is read from qBittorrent's Compose file, so switching it off works while qBittorrent fails to start; a slow Prowlarr no longer raises a false "not switched" alert.
+
+#### Upgrades
+- **A due release that finishes a stuck update is started by the night's stop step**, not by the night itself, so the upgrade is not refused as busy.
+- The services that finish a monthly update may name a newer release without blocking setup, an add or an upgrade.
+
+#### Backups
+- **Nextcloud's failed backup fails the night** when it is the only app; the weekly USB copy says when a failed copy leaves no app settings on the drive.
+- Proton saves are taken from the Steam signed in to last, chosen at backup time; media apps added back get time for a nightly backup before it is called stale, and setup no longer resets that time.
+
+#### Monthly check and system updates
+- **The system updates wait while an app's update is put back**, and give way to setup before installing and restarting.
+- A cut-off monthly check keeps its notes; the update report is closed when the monthly check puts an app back; the app that could not be opened again is named.
+- grub-btrfs counts only with its menu service running, openSUSE's sdbootutil boot menu is accepted, and the boot-menu snapshot is named as the OS recovery backup.
+- Installs that start late keep the hour of night, and the page says when the system updates are really tried again.
+
+#### Family Nest
+- **Setup's restore brings back the folders whose places exist** and says plainly which, or that none, were left out; a restore under a drive that is not mounted is refused.
+- The new-server restore question is asked only on a Linux new to the server, also after a run cut off; a "no" keeps a running restore's result.
+
+#### Drives and recovery
+- The heartbeat and phone alerts keep ticking through a drive check; Try again keeps the apps stopped when its last copy fails; a drive given up passes over a step that was already failing.
+
+### Bug hunt fixes, round 11
+
+#### Add apps and the dashboard
+- **The Family Nest page's jobs run during backups and app updates**; they wait only for an upgrade, a drive move or a Drives page change.
+- Steam on your TV is offered only where the repositories have it, and says what to switch on; a refused add names every job that holds the shared lock.
+- The VPN switch, the TMDB key and the download sources are refused while a job is unfinished; another add's failure no longer marks a card Not finished; an add stays at work when systemd answers slowly.
+- The Drives PIN dialogs ask to unlock again once the unlock ran out; an app's alert during the Immich or USB copy says it may be expected.
+
+#### Setup, logins and media
+- A question left unanswered ends setup without keeping the window open another hour; settings copied before the approval are removed however the first page ends.
+- Copying a folder in again does not copy loose files back into the library.
+
+#### Download VPN
+- Setup restarts the VPN for a WireGuard file the dashboard could not set up.
+
+#### Upgrades
+- **A refused upgrade keeps the report of a release that was put back**, so the update night still does not try it by itself; an upgrade cut off before its first setup step changes nothing and is not put back.
+
+#### Backups
+- **The SSD's Immich database copies are pruned before the HDD copy**, so they no longer fill the SSD.
+- The weekly USB copy takes the backups' lock for the app settings; their stale warning shows once a nightly backup ran since a change.
+
+#### Monthly check and system updates
+- **A chosen app version that fails its update is dropped**, so it is not tried again every week.
+- System updates that were not started are reported with when they are tried next; an update time late in the night still installs them.
+- The System tab promises a boot-menu snapshot only where the monthly night takes one; Limine's snapshots count only with its sync service on.
+
+#### Family Nest
+- **Backups to every nest wait while any nest's restore runs**, and the nest's backup timer starts only after setup's restore question.
+- A restore that left folders out says "Restored in part"; a "no" to the restore question forgets setup's cut-off restore, which stays open while a folder it wrote is away.
+- A family member change goes on while the other media app is down.
+
+#### Drives and recovery
+- An fstab folder written with a trailing slash is read as that folder; a kind's files are counted without another kind's folder inside it; giving up a stuck move starts the apps again.
+
+#### Network shares and the home gateway
+- **A media app held for an away share starts again** when Docker could not list its containers; the library slot must show the share's own folder, and the alert says when a share answers but is not in the library.
+- The home gateway keeps its network-outage note until its start goes through.
+
+## v2.0.0-rc.8
+
+Leaner code and four more rounds of bug hunting (rounds 5 to 8): about 200 more real problems fixed, each with a test and checked again by a second review. No new features.
+
+### Changed
+- **Leaner code, same behaviour:** about 480 fewer lines of code (SlimJim), with nothing changed in what NekoServer does.
+- **Choosing the disk Linux runs from says when that disk is kept in snapshots.** Seen on a real PC with CachyOS: Linux on Btrfs, with snapper taking a snapshot around every package update (Timeshift in its Btrfs mode does the same). The apps' part and the media's part are then folders inside what is snapshotted (`/var/lib/nekoserver`), so every snapshot would hold them too: files deleted later go on taking room until those snapshots are removed, and going back to a snapshot takes the apps and their files back to that day with Linux. The drive list, in the terminal and in the setup window, now says so with that disk, before it is chosen, and names the tool. Nothing is said where the folder is outside the snapshots (openSUSE, which keeps `/var` in a subvolume of its own, or a `/var/lib/nekoserver` made as a subvolume beforehand). Setup changes nothing about the snapshots themselves.
+
+### Bug hunt fixes, round 5
+
+#### Add apps and the dashboard
+- **Try again stays after a failed add** when a later add is refused, an add cut off in its connecting steps shows **Not finished**, and Try again's tick starts from the saved choice.
+- An add no longer says it still needs you for waits shared by every app; a running update is no longer called "interrupted".
+- Check for updates, Join the beta and Neko's backup run are refused during a drive move or while a drive is away; the system updates count as an update job, not a backup.
+- Share all shown works with hundreds of titles; Save on the Family Nest page works right after typing; Media folders shows the last result; each nest keeps its own restore point; a new PIN starts with no old lockouts; the Drives page and its jobs name a disk the same way.
+
+#### Setup, logins and media
+- **Setup stopped before approval puts the first page's switches back**, and remembers backup times only once they are approved.
+- The first checkup runs once per setup; the backup count and the TMDB key are asked once.
+- A Docker timeout during a login check is "not checked", never "refused"; a verified login stays verified; Seerr is given time to see a new quality profile.
+- The nightly jobs wait, then postpone themselves, during a long Media folders copy; the extra-room timer leaves a waiting copy alone.
+
+#### Download VPN
+- Changing the VPN's kind sets qBittorrent up once, and a VPN that did not switch on says qBittorrent may be stopped.
+
+#### Upgrades
+- **A refused upgrade no longer stops the weekly security updates:** the update night runs them first, then tries the release again.
+- Changes keep being saved into your own my-config.json after an upgrade from 1.x; Steam on your TV is offered on Arch and CachyOS once Steam is installed.
+
+#### Backups
+- The nightly app backup leaves out picture caches that apps rebuild, and names the app when it is still too big; the settings backup leaves Steam out when its folders are too big.
+- The weekly USB copy goes on when a photo does not fit, and no longer calls app settings stale once the media apps are off; an app slow to stop gets the time it needs.
+
+#### Monthly check and system updates
+- **An app update checks the room it really uses,** on the app's own drive too, and an installed update whose apps reopen late is no longer called failed.
+- Debian and Ubuntu: a cut-off dpkg is finished first and keeps changed settings files, apt's own list refresh is waited for, and lists that could not be downloaded are said.
+- A needed restart is still said on a night with nothing to install; a night that ended during the wait is recorded; CentOS Stream and openSUSE Slowroll are handled as what they are.
+- The waiting Immich version is kept when its release cannot be looked up; the media apps' connections are checked only after a media app update.
+
+#### Family Nest
+- **Setup stops and asks again when its Family Nest restore did not finish**, so the apps never start on a half restore.
+- A warning when the nest's or library's Tailscale sign-in runs out; a waiting backup takes a newly pasted invite; the saved Recovery Kit is forgotten after pairing with a new invite; Seerr counts as gone once taken out.
+
+#### Drives and recovery
+- A mirror can take a replacement drive the same size as the lost one, and a Btrfs mirror that lost a drive is offered one.
+- A drive move from another release's folder is refused; every switched-on timer starts again after a drive check; an added drive that is unplugged is never called finished.
+
+### Bug hunt fixes, round 6
+
+#### Add apps and the dashboard
+- **Try again is never said to have added an app that still needs you**, and a Needs you card stays Needs you after a later setup run.
+- Media folders shows fresh folders each time it opens; an alert is raised when a Drives or Media folders change ends badly, and an app alert during a move, add or media change says it may be expected.
+- Family Nest: Save for a second member is not dropped, Share all shown sends every title, a slot that is not mounted says Not mounted, and adding a member waits long enough for the library and the sign-ins.
+- Check for updates and Update now are refused while a drive is plugged in but not mounted; Steam on your TV is offered on Arch when Steam comes from Flatpak.
+
+#### Setup, logins and media
+- **Setup lets the backups' lock go while it waits for you** at any question or page, and the app logins step no longer holds it.
+- A setup run stopped part-way is listed on the dashboard, and the dashboard's VPN choice is kept when setup stops before the approval.
+- A busy Navidrome no longer marks the music listener's login refused.
+
+#### Download VPN
+- A VPN file given on the dashboard while another is being set up is kept, and slow Docker no longer hides the VPN card's buttons.
+
+#### Upgrades
+- An HDD setting changed to "unchanged" removes its unit; a newer release's failed steps stay off the old release's dashboard; an upgrade or add from the dashboard opens no "Setup stopped" window.
+
+#### Backups
+- **The weekly USB copy keeps 2 GB free** for the database copies and lists written after the photos.
+- The settings backup leaves Steam out when everything together passes the file limit, and says Steam is too big rather than open; the app backup leaves out Jellyfin's downloaded pictures and names the app that is too big, stopping its count at the limit.
+
+#### Monthly check and system updates
+- **A server without apps gets its update nights and monthly check**, the backup copies included.
+- A login that could not be checked no longer undoes a good update; an update stopped before its install says nothing changed; an app's own drive needs room only for its rollback copy.
+- A glibc or systemd update restarts Debian and Arch; an app Docker keeps restarting counts as not back; a failed step after the system install is reported without a restart too.
+- A Linux version past its end of support is said; the System tab says CentOS Stream gets its security fixes monthly; package lists are refreshed only on a night that may install.
+
+#### Family Nest
+- **A retried restore that cannot start yet stops setup**, and setup leaves a dashboard restore alone.
+- A new pairing starts without the old nest's backup results; a member can be changed after Jellyfin or Navidrome is taken out.
+
+#### Drives and recovery
+- Move back checks for room first; a drive that Family Nest slots are mounted from is not checked; a Btrfs mirror is offered only disks as big as the one it lost.
+
+### Bug hunt fixes, round 7
+
+#### Add apps and the dashboard
+- **An add from the Add apps page that ends badly raises an alert**, and its card and box agree once setup has run again.
+- Family Nest is not offered on Arch until restic is installed; a backup card that never passed says Running or Failed; no Home item is raised for an app Docker did not answer for or that is still starting.
+- With the one shared drive away, jobs that need it and the backup card's buttons are refused; Join the beta says it waits while a job holds the jobs' lock.
+- Family Nest: the nest machine's help and invites stay while that machine is not on, and the page waits long enough for its state; a TMDB key pasted again while Jellyfin was busy is the one given.
+
+#### Setup, logins and media
+- **Setup waits as long as it takes for the lock it let go at a question**, and ends the run, rather than going on without the lock, when a monthly update is left unfinished.
+- A TMDB key typed at the terminal is checked before it is saved; logins another run saved meanwhile are kept; two Jellyfin sign-ins no longer throw each other out.
+- The music listener is made whenever Navidrome lacks it; a local media drive is known by its place, not its device name; a copy tried again reads whole files only when it copies.
+
+#### Download VPN
+- The dashboard's VPN choice is put back whenever setup stops; Prowlarr's proxy is set even when the connecting step does not run; the OpenVPN login is kept while an OpenVPN file waits to be set up.
+
+#### Upgrades
+- **A step that already failed before an upgrade no longer fails it**, nor the way back; a folder without the release is told to check its tag out, not to pull.
+
+#### Backups
+- **A database copy that does not fit on the USB drive is left out** after the older ones are pruned, and the rest of the weekly copy goes on.
+- Flatpak Steam's folders are backed up; Jellyfin's pictures stay in app backups unless there are too many files.
+
+#### Monthly check and system updates
+- **The update restart waits for a Family Nest restore**, and the system updates have time to wait behind the night's backups.
+- Another apt or dpkg run is waited for before repairing dpkg; zypper's failed package script counts as an install that finished; the System tab's zypper waits for PackageKit's lock.
+
+#### Family Nest
+- **Setup's restore is offered again when the nest did not answer at first**, writes files again when run after being cut off, and stops setup when a retry skips the restore point.
+- Restores have no time limit; the backup history is kept when the same invite is pasted again or only the nest's address changes; "Stop backing up" works while a backup waits to try again.
+
+#### Drives and recovery
+- A cut-off "Stop using this drive" is finished by setup run again; an added drive is finished when setup fails on a step that is not the drive's.
+
+### Bug hunt fixes, round 8
+
+#### Add apps and the dashboard
+- **Home says "Docker is not answering" after five minutes** instead of "Everything looks good", and sends one alert with the command that restarts it.
+- Steam on your TV no longer stays on "Needs you": the tests it cannot run from the dashboard are left for setup; an add's alert follows the card of the last add, and a step that was failing stays failing after the next setup run.
+- On Arch, adding Movies or Photos goes on without new video drivers, and the advice to run setup says which switch to turn on.
+- "Install at the next update night" names the real date and time; a cut-off app restart is tried again until its containers start; the SSD check is short enough for every dashboard button and for Ask Neko; Join the beta says the job at work must end within 3 hours.
+
+#### Setup, logins and media
+- **Setup ends the whole run when it cannot take its lock back after a question**, and the finishing page's wait ends after an hour, in the window's question too.
+- Logins are kept when the admin check was slow; the TMDB key is given again when another job took its file meanwhile; "Nothing was changed" is said when this PC could not be looked at.
+- The media step goes on when the library drive drops during a copy.
+
+#### Download VPN
+- The dashboard's VPN choice is put back exactly as it was when setup stops; Prowlarr stays on the VPN while qBittorrent still runs behind it; a server that never had the VPN is not told Prowlarr's searches fail.
+
+#### Upgrades
+- **A drive move or home address change passes a step that was failing before it**, and a step that was only cut off before an upgrade counts against it if it fails; setup brings the release folder up to date with a checkout of the release, not a pull.
+
+#### Backups
+- **Every Steam folder in the home is backed up**, Flatpak beside an old native one, and a Steam folder moved to another disk with a link; when the settings backup holds too many files, the bigger part is named.
+
+#### Monthly check and system updates
+- **The monthly check is never reported as an undone update**, and neither is an app's update while it runs or when it changed nothing, nor a night where a later app failed untouched.
+- A due NekoServer release starts even when an app's update failed; a night that waited past its end for another job is recorded, not failed; the restart waits for a restore from any Family Nest.
+- The system updates start only with an hour of the night left, record why they waited, and say they wait for the next update night; images an app's pins name are kept when cleaning downloads; CachyOS and realtime kernel updates say they need a restart.
+
+#### Family Nest
+- **A restore of setup's that was cut off keeps newer files when tried again**, and setup refuses its restore while the dashboard's restore runs; setup tells a restore that never reached the nest from an unfinished one.
+- A backup waiting to try again ends when its nest was forgotten during the wait, and does not send the old nest's folders to another family member paired in its place.
+
+#### Drives and recovery
+- A cut-off drive add or release is finished as the live job does; setup goes on without an unplugged extra drive that holds nothing; a step ended by an unfinished update is recorded as failed.
+
+## v2.0.0-rc.7
+
+Fixes from testing rc.6 on the test machines, from the owner's reports, and from four rounds of bug hunting through the code: about 190 real problems, each fixed with a test and checked again by a second review.
+
+### Fixed
+- **Add apps no longer says "Installed" when the add failed.** An app counts as installed only when its setup step did not fail, and a card shows **Not finished** with **Try again** (or **needs you**) after an add that ended that way, until a later add or setup run ends well.
+- **Add apps never offers Try again for a part it cannot add.** Phone alerts, outage warnings and Ask Neko say to run `sudo bash install.sh` in a terminal on the server; the download VPN points to its card on Your apps.
+- **New episodes of a show already in Jellyfin appear.** The folder watch does not see inside a show's season folders, so the streaming sync now also runs every 10 minutes.
+- **The login check waits for an app whose container restarts.** On a retry, Docker can say for a moment that Jellyfin is not running; setup now waits for it to run again instead of giving up.
+- **Add apps can add the first app of a server set up without any.** It gets a strong password made for it, as later apps do, instead of "run setup in a terminal".
+- **Try again keeps the tick you chose.** After a reload, an add that was cut off is tried again with the same "Also find and download new ones" or Big Picture choice it was started with.
+- **Add apps shows an add at work as running.** The page took the add's service for stopped while it worked, showed "stopped part-way" and could offer Add again.
+- **Going back after a failed upgrade removes the streaming watch the newer release added**, so the older release keeps no watcher for a removed service.
+- **A second Add while one runs no longer replaces the running add's report** on the page.
+- **Fedora and RHEL restart after a system update that needs it.** The update now decides by the same rules as the System tab, so a new kernel is started.
+- **A system update never restarts the computer after the night has ended.** When installing took it past the night, the restart is left to you, and the dashboard says it is needed.
+- **Debian and Ubuntu: security updates that need a new package are installed, and a failed check is said.** The weekly update lists them with the same rule it installs with, and an APT check that fails is a failure, never "No security updates are waiting".
+- **A restart after system updates that could not be scheduled is said.** The job no longer promises a restart in a minute when the request failed, and it still names the apps that stayed down.
+- **System updates wait when Docker does not say which apps run.** Without that list nothing could check that every app came back, so nothing is installed that night.
+
+### Bug hunt fixes, by area
+The fixes from four rounds of a bug hunt through the code, each a real problem with a test.
+
+#### Add apps and the dashboard
+- **An add that did not finish is never shown as installed.** Steam that needs you shows **Needs you**, an add cut off by a power cut shows **Not finished**, and **Try again** starts from the beginning with no stale "Step N of M" or earlier log.
+- **Add, Upgrade, Update now and Restart wait for an unfinished Drives page change**, a missing drive, or a check or add still at work, and say why.
+- A PIN chosen at the Ask Neko step works at once; an old wrong-PIN lockout no longer comes back after a restart.
+- "All off" and "Apply to all" on the lights no longer time out, and one missing light no longer makes the others resend every 10 seconds.
+- **Join the beta** says when a release check is still running; a release that was put back is not shown as "installs by itself"; a failed way back no longer shows "An upgrade is at work" for good, and names the folder to go back to.
+- Photos switched off in the settings can be added again; a monthly check still at work is not called stuck; app alerts during an upgrade or backup say "this may be expected".
+- Phone alerts now also go out for extra drives, the time zone, the backup place, setup problems, and a paired nest that has backed up nothing after a day.
+
+#### Setup, logins and media
+- **Setup run over SSH prints the tunnel tip** instead of guessing a screen; the finishing page's buttons work through the tunnel.
+- Continue unfinished setup runs only the steps left; `--config FILE` works on a fresh PC; a missing apps drive says "connect it", not "run setup again"; a 1.2.x server updated by hand is offered the update review, not a stopped setup.
+- **Login checks are fairer:** a slow or restarting app is waited for, not marked as needing setup; Seerr finished by hand can be checked; Basic sign-in in Sonarr, Radarr, Lidarr and Prowlarr is accepted; a failed account creation advises a retry.
+- A pasted TMDB key is checked with TMDB, kept until it is given, and its warning goes when streaming is switched off.
+- Copying a folder again copies new files; the library drive keeps room free; downloads that still land on a full drive are said; leftover links to a removed Seerr are named.
+
+#### Download VPN
+- **The VPN switch is reliable:** a second press waits its turn, a running backup is waited for, a switch that did not take effect raises an alert, and qBittorrent keeps running until the VPN image is in.
+- Prowlarr stops using the VPN proxy when the VPN goes off (and a proxy of your own is named); the newer of two VPN files is kept; a slow Docker shows on the card instead of a crash.
+
+#### Upgrades
+- **An upgrade never starts over unfinished work:** a kernel update waiting for a restart (on every Linux family), a Drives page change, or a monthly update the newer release must finish first.
+- A failed release keeps its tag after a resume; a failed way back is never closed as "passed"; a refused new setup no longer runs the old one; an expired Tailscale sign-in no longer puts a release back.
+- A cut-off upgrade is finished when a late drive comes up; apps added on the dashboard stay in my-config.json after an upgrade; a git clone is recognised as one; the update night tries again a release whose upgrade changed nothing.
+
+#### Backups
+- **A backup job never hangs or hides a failure:** an encrypted copy ends when the drive fails mid-copy, a resume that fails is in the night's report and names the app, and both snapshot errors are kept.
+- Jobs start after Samba and Docker after a boot; a drive too full keeps the older backups; a job done in part each night within its time is not called overdue; a stale Nextcloud database dump is said.
+- The weekly USB copy unmounts a desktop's own mount of an exFAT drive first; a read-only films-only drive no longer stops the nightly backups.
+
+#### Monthly check and system updates
+- **A cut-off monthly check gets its next nights,** keeps its notes, and its reason reads correctly; a retry never lands on the weekly update night; a step only a person can finish (like Finish Seerr) no longer blocks every run.
+- **System updates are safer:** they restart only within the night and by the System tab's rules, never after a failed boot-files step, wait for Family Nest up to 20 minutes, survive Docker restarting, wait for a busy apt or dpkg, and finish a cut-off dpkg first.
+- Security updates run even when an app update failed; kernel security updates are found; zypper's restart answers count as success; the System tab names what it installs and which list it could not read.
+- Update now reports a failure before its run begins and is never recorded as passed when it installed nothing; apps switched off leave the Updates page.
+
+#### Family Nest
+- **A home is told when its backups leave folders out** (a drive not connected) or a nest has none chosen; a backup with skipped files still counts; Back up now is refused during a restore and works on a second nest.
+- The first nest can take a new invite; each nest has its own Recovery Kit file; restore goes into folders still there; the page keeps updating while a later nest works.
+- On the nest: no slot is made while the media drive is away, a slot cut off while being made is removed (and nothing else), and slot use is never shown as 0 % when it could not be read.
+- A family member can be removed once Jellyfin or Navidrome is gone; the family library waits for Tailscale.
+
+#### Drives and recovery
+- **A Drives job refuses up front** when an update, upgrade or move is unfinished, when another drive is mounted inside the drive, or when the drive is connected twice; uninstall waits for an unfinished change of drives.
+- A move undone after a failure starts the apps again, keeps what it stopped across Try again, unmounts a busy drive before giving it up, and waits 90 seconds for a slow drive after a power cut.
+- A move with a setup problem, a mirror rebuild that is not whole, and an erase stopped part-way are shown as warnings with the right words; a repaired Btrfs pool keeps its own layout.
+- Ctrl+C or a dropped SSH connection no longer leaves the server stopped during a move; the recovery menu stops NekoServer's timers while it checks a drive.
+
+## v2.0.0-rc.6
+
+A fix for upgrading to rc.5, found by the soak on the Fedora test server.
+
+### Fixed
+- **An app that restarts in the middle of its login check is waited for and checked again.** During an upgrade Jellyfin can restart while setup checks its login; the check gave up at once, so the upgrade counted the step as lost and put the previous release back. It now waits for the app and tries again, up to three times. A wrong password is still said at once.
+
+## v2.0.0-rc.5
+
+The fifth release candidate: the Add apps page, streaming in Jellyfin fixed end to end, and the fixes the rc.3 and rc.4 soak found.
+
+- **Fedora and RHEL: the System tab says whether a restart is needed.** It asks `dnf needs-restarting -r` (setup installs dnf5-plugins on Fedora, dnf-plugins-core on RHEL), and without it compares the installed kernels with the running one, instead of saying "not known".
+- **Fedora and RHEL: each waiting update shows the version it replaces.** `dnf check-update` names only the new version, so the installed ones are asked of rpm in one call; a new package still shows none.
+- **The dashboard can keep the download VPN's file.** Giving the file on the Apps page failed with "Read-only file system": the control service may write only to listed folders, and the VPN's was not one. Setup now makes and lists that one folder when the download apps are on.
+- **The dashboard can keep the TMDB key for streaming in Jellyfin.** The card "Streaming in Jellyfin needs a TMDB key" on Your apps always failed with "Is it connected?" (since 1.2.3): the key went into the secrets folder, where the control service may not write. It now waits in a private folder of its own, `secrets/streaming-key`, which setup makes and lists when streaming in Jellyfin is set up; a key left at the old place is still taken, and a server whose setup has not made the folder yet is told to run the upgrade or setup again.
+- **Needs attention says when streaming in Jellyfin has no TMDB key.** Films and shows the server doesn't have keep loading until it has one; the alert (sent to the phone too) says how to get the free key on themoviedb.org and that it is pasted on Your apps, and its guide leads there.
+- **Films and shows found in Jellyfin's search appear, with their posters, and play.** The plugin's own quick scan often missed what a search wrote into "Streaming films" and "Streaming shows" (always, when the two libraries were made while empty), and added the rest without posters. NekoServer now watches the two folders and, a few seconds after the plugin wrote something, asks Jellyfin to scan that library when a new film, show or episode is missing or has no poster (at most every 20 seconds per library; it looks once more a minute and a half later, for the rest of a show's episodes). Setup also has Jellyfin scan every library once when it makes the two libraries, or when one lists nothing while its folder holds titles.
+- **Add apps on the dashboard.** A new page lists every app and extra of setup's first page, says what each needs and whether it is installed, and its **Add** button (with the PIN) runs setup for one you left out, connected to the other apps, with its progress on the page; before, that took `sudo bash install.sh` in a terminal.
+- **Apps added later are connected too.** An app added on the Add apps page, or by a setup run from the dashboard, was installed but not connected to the others (Lidarr had no download client or music folder): the connecting step now records which apps it connected and connects any new one.
+- The tests never touch the computer they run on: a guard stops any test that reaches the real systemctl, Docker, package managers or system folders, and the tests that did are sealed off.
+- Code nothing used is gone: two unused setup files (before_install.py, extras_page.py), a few functions only their own tests called, and an unused dashboard picture.
+
+## v2.0.0-rc.4
+
+A fix for upgrading to rc.3, found by the soak on its first day.
+
+### Fixed
+- **An upgrade no longer goes back because of a switched-off Steam option.** On a server without a desktop, "Steam on your TV" switched off was recorded as "not available on this system" instead of "skipped", so the upgrade's check counted the step as lost and put the previous release back.
+
+## v2.0.0-rc.3
+
+The third release candidate: the family sharing features, system updates, the optional download VPN, SELinux support, tighter rights for every app, and a clean-up of code nothing needs any more.
+
+### Added
+- **Family Nest: the nest as its own Tailscale machine.** The backup service runs in a Tailscale machine of its own (`<server>-nest`), so a family member is shared that machine and reaches the backup service and nothing else of the server.
+- **Family Nest: more than one nest.** Your backups can go to up to four family members' servers, each with its own folders, times, restore points and Recovery Kit.
+- **Family Nest: bring back one file.** Look inside a restore point, folder by folder, and bring back a single file.
+- **Family Nest: "What *name* can see"** on the backup card, and **the person keeping the backups is told** on their dashboard and phone when a family member's backups stop for three days.
+- **The family library.** Films, shows and music shared with family members through a second Tailscale machine (`<server>-library`): their own logins, only the titles you choose (one by one, everything, or everything except some), requests through Seerr that you approve, a quality limit and a *Family picks* playlist.
+- **System updates.** Linux's own updates are installed by NekoServer: security fixes every week on the update night, everything else on the monthly night, never a new Linux version by itself. On Arch and other systems that update as a whole, only after a snapshot you can start from the boot menu.
+- **Downloads through a VPN (optional, off unless switched on).** qBittorrent's whole traffic and Prowlarr's searches can go through any provider's WireGuard or OpenVPN file, with a kill switch. See DOWNLOAD-VPN.md.
+- **Fedora, RHEL and openSUSE with SELinux enforcing.** Setup adds the file labels, ports, switches and small policy module NekoServer needs, instead of asking you to switch SELinux off; the uninstaller removes them again.
+
+### Changed
+- **Every app runs with the fewest rights it needs.** Containers drop their Linux capabilities (the few apps that need some get only those), Nextcloud and Immich run with no-new-privileges, qBittorrent sees only the downloads folders, Byparr sits on a network with Prowlarr alone, NekoServer's own services run sandboxed, and the alerts run as their own user.
+- Shared folders require SMB3 with signing; qBittorrent's UPnP is off; Samba and Caddy are installed only when they are used.
+- The home-address check (every five minutes) and the System tab's daily update check run in the background program, no longer in Python.
+- Clearer words in setup and on the dashboard, and the guides call the two sides of Family Nest by their role.
+- Release downloads leave out the tests, lab tools and documentation pictures (14.6 MB to 10.2 MB), and the dashboard's cat animations are a fifth of their size (6.3 MB to 1.1 MB).
+- The TV option is now called "Steam on your TV", no longer needs Movies and shows, and asks whether Steam starts in Big Picture.
+
+### Fixed
+- **Family Nest starts on a server upgraded from rc.2.** Setup took the nest's own older container for another program on its port and refused to start it.
+- **A settings file without a photo backup schedule gets the weekly one everywhere.** The dashboard's settings, the setup window and the job check took it for the old daily schedule.
+- A Family Nest restore onto a system with SELinux no longer reports every file as an error.
+- Image downloads are tried again when the registry drops the connection.
+
+### Removed
+- Code that only helped servers older than 1.2.0, three background-program commands nothing started (`archive`, `copy`, `database`), and backup-card code nothing used.
+
+## v2.0.0-rc.2
+
+The second release candidate: what 1.2.8 brought, and the two problems the rc.1 soak found. Nothing else new.
+
+### Added (as in 1.2.8)
+- **A progress bar for Upgrade NekoServer**: the step it is at, and how many parts of the background program are compiled.
+- **A ready-built background program with each release.** Setup takes it when it was built from exactly the files downloaded (every file checked), in seconds instead of about ten minutes of compiling; otherwise it compiles as before.
+
+### Fixed
+- **The host backup no longer fails on a server with nothing to share.** With no media apps setup writes no Samba settings, but the backup asked for them whenever Samba was installed, and failed every night (found by the rc.1 soak).
+- **The daily update check no longer fails on a server without apps.** It said "No maintenance applications selected" every day, and missed new NekoServer releases with it (found by the rc.1 soak).
+- **Setup names the release the server really runs**, and **an upgrade finishes a stuck monthly update first** (as in 1.2.8).
+- An upgrade no longer says "it builds the background program" when it takes the ready-built one.
+
+### Licence
+- **NekoServer is now free software under the GNU GPL, version 3** (LICENSE). Until now the project had no licence, which legally meant nobody could copy, change or share it.
+
+## v2.0.0-rc.1
+
+The first release candidate of 2.0.0: the four fixes still due, and nothing new.
+
+### Fixed
+- **A monthly check that did not finish is said on the dashboard.** One stuck for hours (tried again every hour, with the nightly backups and setup waiting for it) showed nothing; its row on Backups now fails with the step it stopped at and what waits for it, and Needs attention lists it.
+- **The three monthly snapshots kept are of three different months.** A monthly check run again in the same month (by hand, or on the next nights after a failure) pushed earlier months' snapshots out; it now replaces that month's.
+- **An upgrade cut off while it was being undone is finished.** The next start could close it on the newer release with its services already removed. And the older release's setup now gets its own settings file on the way back, not the newer release's.
+
+## v2.0.0-beta.4
+
+Help with Family Nest's Tailscale steps, tested between two Tailscale accounts. Still a beta.
+
+### Family Nest
+- **Help with the Tailscale steps, in your own names.** The slot's card on the nest says the two steps (share the server with the family member's Tailscale login, which they must accept; add the access rule, with a Copy button) with links to Tailscale's admin console. The other server's backup card says how to accept the share, with a link to Machines. **Test the connection** says which step is missing: "Step 1 is missing" (the share is not there or not accepted) or "Step 2 is missing" (the access rule).
+
+## v2.0.0-beta.3
+
+Family Nest works end to end on real servers, and about 80 fixes from testing it on two of them and from a review of the code. Still a beta.
+
+### Family Nest
+- **The buttons work on a real server**, and so do saving, restoring and the Recovery Kit (the web server dropped the page's fields).
+- **It runs on Debian 12**: setup installs restic 0.18.1 from restic's own releases, checked against its published checksum, when the system's is too old.
+- **A slot keeps the room it promises** (formatting gave the room back to the drive), suggested sizes fit the drive, and a full slot is tidied (what a backup that did not fit left behind).
+- **Backups say what really happened**: a nest switched off is "lost connection, trying again", not "your backups are gone"; this server's own full disk is not "the nest is full"; skipped files are listed; progress no longer sits at 100% while the upload goes on.
+- **Backups go on through hard times**: a long first backup is not given up after 20 hours; a nest whose Tailscale address changed is followed; a slot not mounted yet is waited for; a stale lock is cleared; a daily time after 23:50 runs.
+- **Restoring is safe**: the apps start after setup's restore (not on half-restored folders); a failed restore never leaves empty folders backed up; a folder of a missing drive, or a system folder, is never restored onto the system disk; the restore question is asked again until answered.
+- **The page keeps what you type**, shows the folders you chose, follows a backup you start, and forgets the Recovery Kit and invites when it locks.
+- **The guide is honest about the nest's own key**: the person who keeps your nest can't open your files from their dashboard, but their server holds a key to remove old backups. Choose a nest you trust.
+
+### Monthly check, updates and upgrades
+- **A monthly check that fails no longer stops every app every hour**: it starts them again and closes its record, so backups and setup are not held back. Byparr's health check no longer fails the check after every restart.
+- A failed night is reported with its next night; one app that will not start no longer leaves the others stopped; an app has two minutes to stop for the nightly backup.
+- An upgrade that was put back is not tried again every week; an upgrade waits for the backups' lock, needs room on the SSD, starts only while the night lasts, and a second start no longer marks the running one failed.
+- Numbered betas everywhere: release folders are matched exactly, a mistyped beta tag is never taken for the release, and **Join the beta** works before the first release check.
+
+### Setup and the dashboard
+- The setup window and the terminal agree: the same default buttons (the safe answer for a lost drive, a NAS password, a restore), the failure card's words, and an optional step that failed shows as needing a look.
+- The dashboard's PIN: a program on the server can no longer pose as a Tailscale device to use up every device's tries, wrong PINs are remembered over a restart of the control service, and Ask Neko cannot be kept busy without the PIN.
+- On a beta, the Help guides keep their ready-to-copy commands and the support file names the version.
+
+## v2.0.0-beta.2
+
+### Added
+- **Join the beta from the dashboard.** **Join the beta** and **Leave the beta** on the Updates page's NekoServer tab, with the PIN, as in 1.2.4. The choice is kept on the SSD and read first, so a server that joined the beta on 1.2.4 is offered beta.3 and the release candidates after this upgrade too.
+- **Family Nest: a slot can be made bigger or removed.** On the nest, under each slot, **Change size or remove**: a slot grows while it stays in use (the new room set aside on the media drive at once), and is never made smaller. Removing one asks for its name, stops its login at once and deletes it with its backups; it waits while a backup or the daily tidy-up is at work. The family member enters the new size under their own settings, so their page measures against it. Before, nothing could change a slot, though the page said "Make the slot bigger" and "Remove the slot and make a new one".
+
+### Fixed
+- **The Family Nest page follows a backup you start.** After "Back up now" it looked once, too soon to see the job, and then stopped: it showed the last backup's "Backed up" through the whole new upload. It now keeps looking for a minute after any button that starts a job, and for as long as the job runs.
+- **Family Nest's progress no longer says 100% while the upload goes on.** restic counts what it has read, not what has reached the nest, so with an upload limit the page showed 100% for the whole upload. Once everything is read, it now says the rest is on its way. The page's lists of skipped files and of folders that are gone were also always empty; they show now.
+- **The Family Nest page keeps the folders you chose, and restore works.** The Folders box showed empty after a save, so pressing Save again backed up nothing; and every restore point showed no folder to restore.
+- **The Family Nest page shows the slot's size.** It said "601 KB of ? GB used" for a 2 GB slot, and "New size (GB), now ? GB" on the nest.
+- **Family Nest works on Debian 12.** Debian 12's restic (0.14.0) is too old for Family Nest, which needs 0.16.0, so the dashboard refused every slot while setup said "ready". Setup now installs restic 0.18.1 from restic's own GitHub releases when the system's is too old, after checking it is the published file.
+- **Family Nest's buttons work on a real server.** The dashboard's web server did not pass the page's fields on, so making a slot was refused with "Give the slot a name" (with a name typed in), and pairing, saving, restoring and the Recovery Kit were refused the same way. Only the tests, which skip the web server, worked.
+- **No more "family_nest is not a setting NekoServer knows" warning.** Switching Family Nest on saves the answer under `family_nest`, and every setup after that warned about it. A mistyped one is still caught ("Did you mean family_nest?"). Found while testing the beta on a laptop.
+- **Family Nest: switching off "keep family backups" stops the backup service.** With backing up to a nest still on, it kept running, so family logins still reached the slots. The slots and their backups are kept for when it is switched on again.
+- **Family Nest on a server that both keeps a nest and backs up to one:** this home's backup and the nest's own work (mounting the slots, the daily tidy-up) now run in jobs of their own. Before, a backup waiting hours to try again held up the tidy-up, and a failed backup skipped it.
+- **Saving the Recovery Kit on a FAT or exFAT USB key** (most sticks) no longer fails: the kit's file was written the way NekoServer writes its own files, with a permission change those filesystems refuse.
+- **Family Nest at start-up:** the slots are mounted before Docker starts without trying to start the backup service too early (which failed the job at every start); the backup service is started by Docker, and again by the 10-minute check when Tailscale came up later.
+- **Every fix of 1.2.3 is in the beta too** (see v1.2.3 below): upgrades from the dashboard finish connecting the apps, streaming and its TMDB key after an upgrade, deleting films and shows in Jellyfin, an upgrade with a backup switched off, and the dashboard's **Add them** and TMDB key buttons.
+- **A server on a beta is offered the next one.** The code now knows which beta it is (2.0.0-beta.2, not only 2.0.0), so a server on 2.0.0-beta.1 is offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. Each beta keeps its own folder on the SSD (`installer/releases/v2.0.0-beta.2`), so a beta that fails its check puts the one before back, as a release does.
+- **The Family Nest page no longer says "switched off" when it is on but waiting.** On a server not yet signed in to Tailscale, setup leaves Family Nest for later, and the page said to switch it on. It now says it waits for Tailscale and to run setup again once signed in.
+
+## v2.0.0-beta.1
+
+**Use 2.0.0-beta.2 instead.** The `v2.0.0-beta.1` tag was made from `main` (1.2.1), not from the beta, so it holds 1.2.1's code. No server is offered it (1.2.1 does not read numbered beta tags), and an upgrade to it by hand stops with "The download says it is 1.2.1", changing nothing.
+
+A beta: Family Nest is a big change and will have bugs. It is tagged `v2.0.0-beta.1` and offered only to servers on the beta channel. Each later beta gets the next number (`-beta.2`, `-beta.3`); a tag is never moved or reused once pushed.
+
+### Added
+- **Family Nest: backups at a family member's server.** Switch it on on setup's first page (Optional extras) on both servers. The folders you choose are backed up every day, encrypted by restic, to a family member's NekoServer in another house over Tailscale, with no port opened on either router. In return your server keeps room for theirs. Everything is on the dashboard's new **Family Nest** page (it asks for the PIN). Guide: [FAMILY-NEST.md](nekoserver/FAMILY-NEST.md).
+  - **Slots with a fixed size.** The nest makes a slot per family with a size in GB; the room is set aside on the media drive and can never grow past it. An invite (one line, shown once) pairs the other server. The page shows the Tailscale access rule that lets only that family reach the backup service.
+  - **Backups can't be erased from the family's side.** The backup service is append-only; only the nest removes old restore points, by its own daily/weekly/monthly rule, after a dry run that lists exactly what goes, never while a backup is coming in.
+  - **Clear states.** Looking at files, Uploading, Waiting to retry, Backed up, Backed up with some files skipped, Failed. The last successful backup changes only once the nest confirms the restore point. A cut-off backup is tried again by itself (2 minutes up to an hour apart, 8 tries, also after a restart). A full slot or a refused login is said at once, and the earlier backups stay safe. At 95% both servers say the slot is nearly full.
+  - **Connection test** that tells apart a nest that is offline, a backup service that does not answer, and a refused login, and says whether the connection is direct or through a Tailscale relay.
+  - **Upload speed limit** in Mbps, so a backup leaves room on the home's internet.
+  - **Restore** of any restore point into a new folder, checked file by file.
+  - **Recovery Kit**, saved encrypted with a passphrase on a USB key (or kept as a line of text), so a new server can get the backups back.
+- **Restore from a Family Nest during setup.** On a server that replaces a lost one, setup asks right after Tailscale and the drives, before the apps: choose the USB key with the Recovery Kit from a list (and type its passphrase), or type the kit. Setup pairs, tests the connection, lists the restore points and restores the chosen one into the folders' places in the background, never over files that are there.
+
 ## v1.2.10
 
 A safer upgrade to 2.0. When this server upgrades to the next release, it is this release's own upgrade program that runs the new release's setup, checks the result and puts the old release back if needed. So the upgrade to 2.0 follows this release's rules, not 2.0's. This release brings those rules up to 2.0's, so the upgrade to 2.0 no longer fails, or leaves the server needing you, for reasons that have nothing to do with 2.0. Let the update night install 1.2.10 (or press **Upgrade NekoServer**) before 2.0.

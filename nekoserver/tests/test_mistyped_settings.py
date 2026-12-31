@@ -1,6 +1,7 @@
-"""Deep check 292: a mistyped settings key ("media.servics", "typo_key") was taken
-silently, so the setting it was meant to change stayed at its default."""
+"""A mistyped settings key ("media.servics", "typo_key") is named, with the key it was
+probably meant to be, not taken silently while that setting stays at its default."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import io
 import json
@@ -63,10 +64,13 @@ class JobTimeTests(unittest.TestCase):
         import config_checks
 
         for good in ('00:00', '07:30', '23:59'):
-            config_checks._time(good)
+            config_checks._time({'backup_time': good}, 'backup_time', '03:00')
         for bad in ('24:00', '7:30', '07:60', '07:30:00', '٠٧:٣٠', 730, None):
-            with self.subTest(bad=bad), self.assertRaisesRegex(RuntimeError, 'Invalid job time; use HH:MM'):
-                config_checks._time(bad)
+            with (
+                self.subTest(bad=bad),
+                self.assertRaisesRegex(RuntimeError, '"backup_time" under "photos" .* a time of day as HH:MM'),
+            ):
+                config_checks._time({'backup_time': bad}, 'backup_time', '03:00')
 
 
 if __name__ == '__main__':

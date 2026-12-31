@@ -2,8 +2,11 @@
 connected to Seerr through Jellyfin's own API, as Jellyfin's source has it (Jellyfin.Api
 Controllers: Packages, Repositories, Plugins, System)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import io
 import sys
 import unittest
+import urllib.error
 import urllib.parse
 from pathlib import Path
 from unittest import mock
@@ -39,6 +42,8 @@ class Jellyfin:
         self.changes = []
         self.available = True  # the plugin's repository has a build for this Jellyfin
         self.download_fails = 0  # how many tries of the download GitHub turns away (HTTP 500)
+        self.list_fails = 0  # how many tries GitHub does not give the plugin list (HTTP 404)
+        self.slow = False  # the install takes longer than one call is waited for
         self.keeps_settings = True
         self.comes_back = True
         self.down = False
@@ -46,7 +51,7 @@ class Jellyfin:
 
     def call(self, endpoint, method='GET', payload=None):
         if self.down:
-            raise RuntimeError('jellyfin: unavailable or incompatible API response')
+            raise media_libraries.AppUnavailable('jellyfin')
         path, _, query = endpoint.partition('?')
         if method != 'GET':
             self.changes.append((method, path))
@@ -64,12 +69,15 @@ class Jellyfin:
             asked = dict(urllib.parse.parse_qsl(query))
             assert asked == {'assemblyGuid': jellyfin_requests.GUID, 'repositoryUrl': jellyfin_requests.REPOSITORY}
             assert any(r['Url'] == jellyfin_requests.REPOSITORY for r in self.repositories), 'repository first'
-            if not self.available:
-                raise RuntimeError('jellyfin: HTTP 404')
+            if not self.available or self.list_fails:
+                self.list_fails = max(0, self.list_fails - 1)
+                raise media_libraries.AppHTTPError('jellyfin', 404)
             if self.download_fails:
                 self.download_fails -= 1
-                raise RuntimeError('jellyfin: HTTP 500')
+                raise media_libraries.AppHTTPError('jellyfin', 500)
             self.plugin = 'Restart'
+            if self.slow:
+                raise media_libraries.AppUnavailable('jellyfin')
             return {}
         if path == '/System/Restart':
             if self.comes_back:
@@ -118,12 +126,19 @@ class SearchAndRequestTests(unittest.TestCase):
             jellyfin, '/mnt/ssd', apply, wanted, log=self.said.append, clock=clock, sleep=clock.sleep
         )
 
+    def test_each_run_signs_in_to_jellyfin_as_a_device_of_its_own(self):
+        # Jellyfin signs out the user's sessions on the same device: setup and the TMDB key
+        # service, run side by side, must not throw each other out.
+        with mock.patch.object(media_libraries.os, 'getpid', side_effect=[101, 202]):
+            one, other = media_libraries.Client('jellyfin'), media_libraries.Client('jellyfin')
+        self.assertNotEqual(one.headers['Authorization'], other.headers['Authorization'])
+
     def test_every_run_that_changes_things_has_browsers_fetch_jellyfins_page_again(self):
-        """1.0.1: a browser that opened Jellyfin before the plugin kept the page without it
-        (Jellyfin answered "not changed"), so its search found nothing new."""
+        """Jellyfin's page is refreshed after the plugin is installed: a browser that opened
+        Jellyfin before would keep the page without it (Jellyfin answers "not changed")."""
         jellyfin = Jellyfin()
         self.connect(jellyfin)
-        self.connect(jellyfin)  # already installed and connected: still done (a server from before 1.0.1)
+        self.connect(jellyfin)  # already installed and connected: the refresh is still done
         self.assertEqual(len(self.refreshed), 2)
         # A run that only checks, and one with it switched off, touch nothing.
         self.connect(Jellyfin(), apply=False)
@@ -187,9 +202,7 @@ class SearchAndRequestTests(unittest.TestCase):
         # Seerr's settings are set; the plugin's other settings are kept as they were.
         self.assertEqual({k: jellyfin.settings[k] for k in WANTED}, WANTED)
         self.assertEqual(jellyfin.settings['CustomSplashText'], 'mine')
-        self.assertIn(
-            'search and request in Jellyfin is on (Jellyfin Enhanced, connected to Seerr)', '\n'.join(self.said)
-        )
+        self.assertIn('you can search and ask for new films there now', '\n'.join(self.said))
 
     def test_a_server_where_it_is_set_up_already_is_not_changed(self):
         jellyfin = Jellyfin(plugin='Active', settings=dict(WANTED), repositories=[])
@@ -206,7 +219,7 @@ class SearchAndRequestTests(unittest.TestCase):
         for jellyfin in (Jellyfin(), Jellyfin(plugin='Active')):
             (only,) = self.connect(jellyfin, apply=False)
             self.assertEqual(only['status'], 'needs_setup')
-            self.assertTrue(only['reason'].startswith('Preview: Jellyfin Enhanced would be'))
+            self.assertTrue('Setup installs Jellyfin Enhanced' in only['reason'] or 'Setup connects' in only['reason'])
             self.assertEqual(jellyfin.changes, [])
 
     def test_switched_off_it_is_neither_installed_nor_changed(self):
@@ -221,15 +234,29 @@ class SearchAndRequestTests(unittest.TestCase):
         jellyfin.available = False
         (only,) = self.rows(jellyfin)
         self.assertEqual(only['status'], 'needs_setup')
-        self.assertIn('found no Jellyfin Enhanced for this Jellyfin version', only['reason'])
+        # Jellyfin answers the same for both, so neither is claimed.
+        self.assertIn('could not be read just now, or it has no version for this Jellyfin yet', only['reason'])
         self.assertIn('Seerr itself works as before', only['reason'])
         # Reported, never holding setup up: Seerr works without it.
         self.assertEqual(onboard.readiness_exit([only, {'check': 'jellyfin:current_libraries', 'status': 'pass'}]), 0)
         self.assertIn('jellyfin:search_and_request', media_readiness.REPORTED_ONLY)
 
+    def test_a_plugin_list_github_does_not_give_is_asked_for_again(self):
+        # GitHub answered "503 Backend.max_conn reached" once on 2026-12-26; Jellyfin says
+        # 404 for it, as for a plugin with no build for this Jellyfin.
+        jellyfin = Jellyfin()
+        jellyfin.list_fails = 2
+        self.assertEqual([r['status'] for r in self.rows(jellyfin)], ['pass'])
+        self.assertEqual(jellyfin.plugin, 'Active')
+
+    def test_an_install_slower_than_one_call_is_waited_for(self):
+        jellyfin = Jellyfin()
+        jellyfin.slow = True
+        self.assertEqual([r['status'] for r in self.rows(jellyfin)], ['pass'])
+        self.assertEqual(jellyfin.changes.count(('POST', '/Packages/Installed/Jellyfin%20Enhanced')), 1)
+
     def test_a_download_github_turns_away_is_tried_again(self):
-        # 2 of 3 CI runs on 2026-12-01: Jellyfin answered 500 while GitHub refused the
-        # download, with the same Jellyfin and plugin as runs that passed.
+        # GitHub sometimes refuses the download for a while, and Jellyfin answers 500.
         jellyfin = Jellyfin()
         jellyfin.download_fails = 2
         rows = self.rows(jellyfin)
@@ -238,16 +265,16 @@ class SearchAndRequestTests(unittest.TestCase):
 
     def test_a_download_that_keeps_failing_is_left_for_the_next_run_and_said(self):
         jellyfin = Jellyfin()
-        jellyfin.download_fails = jellyfin_requests.DOWNLOAD_TRIES
+        jellyfin.download_fails = jellyfin_requests.INSTALL_TRIES
         (only,) = self.rows(jellyfin)
         self.assertEqual(only['status'], 'needs_setup')
-        self.assertIn('could not download Jellyfin Enhanced from GitHub just now', only['reason'])
+        self.assertIn('could not download Jellyfin Enhanced from GitHub', only['reason'])
         self.assertIn('Setup tries again when it runs next', only['reason'])
 
     def test_a_plugin_jellyfin_will_not_run_is_said_as_jellyfin_says_it(self):
         (only,) = self.rows(Jellyfin(plugin='NotSupported'))
         self.assertEqual(only['status'], 'needs_setup')
-        self.assertTrue(only['reason'].startswith('Jellyfin Enhanced is NotSupported in Jellyfin'))
+        self.assertIn('is not active in Jellyfin (its state there: NotSupported)', only['reason'])
 
     def test_jellyfin_that_does_not_start_again_is_waited_for_three_minutes_then_said(self):
         jellyfin = Jellyfin()
@@ -261,7 +288,7 @@ class SearchAndRequestTests(unittest.TestCase):
         jellyfin.keeps_settings = False
         (only,) = self.rows(jellyfin)
         self.assertEqual(only['status'], 'fail')
-        self.assertIn('did not keep its Seerr settings', only['reason'])
+        self.assertIn('did not keep the Seerr settings', only['reason'])
 
     def test_the_switch_is_checked_like_the_other_onboarding_switches(self):
         import config_checks
@@ -270,11 +297,63 @@ class SearchAndRequestTests(unittest.TestCase):
         self.assertIn("'search_and_request_in_jellyfin',", source)
 
 
+class Refusing:
+    """An opener whose every request Jellyfin answers with this HTTP status, or not at all."""
+
+    def __init__(self, status=None):
+        self.status = status
+
+    def open(self, request, timeout):
+        if self.status is None:
+            raise OSError('timed out')
+        raise urllib.error.HTTPError(request.full_url, self.status, 'refused', {}, io.BytesIO(b''))
+
+
+class ClientErrorTests(unittest.TestCase):
+    """A call's trouble is known by its kind and its HTTP status, never by its words."""
+
+    def client(self, status=None):
+        client = media_libraries.Client('jellyfin')
+        client.opener = Refusing(status)
+        return client
+
+    def test_a_password_jellyfin_refuses_is_to_be_typed_again_whatever_the_words(self):
+        client = self.client(401)
+        with mock.patch.object(media_libraries, 'HTTP_ERROR', 'Jellyfin answered with status {status}'):
+            with self.assertRaises(media_libraries.SetupRequired):
+                media_libraries.sign_in(client, 'admin', 'secret')
+
+    def test_no_build_for_this_jellyfin_is_known_whatever_the_words(self):
+        jellyfin = Jellyfin()
+        client = self.client(404)
+        jellyfin.call = lambda endpoint, method='GET', payload=None: (
+            jellyfin.repositories if endpoint == '/Repositories' else client.call(endpoint, method, payload)
+        )
+        now, sleep = Clock(), Clock().sleep
+        with mock.patch.object(media_libraries, 'HTTP_ERROR', 'Jellyfin answered with status {status}'):
+            with self.assertRaises(jellyfin_requests.PluginNotInstalled):
+                jellyfin_requests.install(jellyfin, lambda line: None, now, sleep)
+
+    def test_a_revoked_key_is_known_whatever_the_words(self):
+        client = self.client(403)
+        with mock.patch.object(media_libraries, 'HTTP_ERROR', 'Jellyfin answered with status {status}'):
+            with self.assertRaisesRegex(media_libraries.SetupRequired, 'no longer accepts'):
+                media_readiness.jellyfin_folders(client)
+
+    def test_a_slow_library_add_is_waited_for_whatever_the_words(self):
+        client = self.client()
+        with (
+            mock.patch.object(media_libraries, 'UNAVAILABLE', 'Reworded'),
+            mock.patch.object(media_libraries, 'folders', return_value=[]),
+            mock.patch.object(media_libraries, 'matching', return_value={'Name': 'Movies'}),
+        ):
+            self.assertEqual(media_libraries.add_library(client, 'movies', 'Movies', 'movies'), {'Name': 'Movies'})
+
+
 class SeerrLinkedToAnotherJellyfinTests(unittest.TestCase):
-    """T1-R7: after a rebuilt server's Jellyfin settings came back from a backup, Jellyfin
-    has the old server's ID and the Seerr setup made has the new one. Setup leaves Seerr's
-    choice as it is, and said only "custom server selection preserved"; now it says what
-    to do."""
+    """After a rebuilt server's Jellyfin settings come back from a backup, Jellyfin has the
+    old server's ID and the Seerr setup made has the new one. Setup leaves Seerr's choice as
+    it is and says what to do, not only "custom server selection preserved"."""
 
     class Seerr:
         def __init__(self, linked='new-server'):
@@ -309,14 +388,15 @@ class SeerrLinkedToAnotherJellyfinTests(unittest.TestCase):
         found = media_readiness.seerr_row(self.Seerr({'serverId': 'new-server'}), self.root, 'old-server', ['1', '2'])
         self.assertEqual(found['status'], 'needs_setup')
         self.said(found['reason'])
-        # Without a Jellyfin ID to compare, it is still "not verified".
+        # Without a Jellyfin ID to compare, NekoServer says it could not verify the link.
         self.assertIn(
-            'not verified',
+            'could not verify',
             str(media_readiness.seerr_row(self.Seerr({'serverId': 'new-server'}), self.root, '', ['1', '2'])),
         )
 
     def test_a_seerr_not_linked_to_any_jellyfin_yet_is_told_to_finish_its_first_run(self):
-        # T5's review: a first-time Seerr has no ID; it was told to put settings back.
+        # A first-time Seerr has no ID: it is told to finish its first run, not to put
+        # settings back.
         for linked in ({'serverId': ''}, {}, {'serverId': None}, None, []):
             with self.subTest(linked=linked):
                 client = self.Seerr(linked)
@@ -325,7 +405,7 @@ class SeerrLinkedToAnotherJellyfinTests(unittest.TestCase):
                 self.assertIn('not linked to a Jellyfin server yet', str(raised.exception))
                 self.assertNotIn('another Jellyfin', str(raised.exception))
                 row = media_readiness.seerr_row(self.Seerr(linked), self.root, 'this-server', ['1', '2'])
-                self.assertEqual(row['reason'], 'Seerr/Jellyfin server identity is not verified')
+                self.assertEqual(row['reason'], media_libraries.SEERR_NOT_LINKED)
 
     def test_the_page_says_which_apps_go_back_together(self):
         page = (ROOT / 'APP-BACKUPS.md').read_text()

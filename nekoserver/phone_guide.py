@@ -13,6 +13,7 @@ import subprocess
 from guided_setup import PAGE_ROOT
 import host
 from neko_common import VERSION, atomic_write, navidrome_login
+from translatable import as_given, filled, technical
 
 PAGE = PAGE_ROOT / 'phone-setup.html'
 SHOW_TOOL = 'account-setup.py'
@@ -23,9 +24,10 @@ def show_command(config, app):
     the copy of this release kept on the SSD, so it still works once the downloaded
     folder is gone. Typing a 32-letter password read from a file is where phones fail."""
     tool = Path(config.get('data_mount', '/srv/nekoserver')) / 'installer/releases' / ('v' + VERSION) / SHOW_TOOL
-    return 'sudo python3 ' + shlex.quote(str(tool)) + ' show ' + login_of(config, app)
+    return technical(filled(SHOW_LOGIN, tool=shlex.quote(str(tool)), login=login_of(config, app)))
 
 
+SHOW_LOGIN = 'sudo python3 {tool} show {login}'  # a command: never reworded or translated
 TAILSCALE_DOWNLOAD = 'https://tailscale.com/download'
 
 # Which login each app uses on the phone (account_store keys). Navidrome's is the
@@ -55,7 +57,7 @@ MUSIC_SIGN_IN_BEFORE = (
 )
 
 # Where each phone app is, in the phone's own store: the setup window and the phone page
-# show a QR code of it, one for an iPhone and one for an Android phone (1.0.1).
+# show a QR code of it, one for an iPhone and one for an Android phone.
 APP_STORE = 'https://apps.apple.com/app/'
 GOOGLE_PLAY = 'https://play.google.com/store/apps/details?id='
 TAILSCALE_STORES = {
@@ -64,21 +66,22 @@ TAILSCALE_STORES = {
 }
 
 APPS = {
-    # Streamyfin is the app for watching (1.0.1): it plays what Jellyfin has, and its own
+    # Streamyfin is the app for watching: it plays what Jellyfin has, and its own
     # search finds films and shows the server does not have yet and asks Seerr for them
     # (streamyfin_plugin gives every phone Seerr's address). Jellyfin's own phone app
     # still works with the same address and login.
     'jellyfin': {
-        'title': 'Jellyfin: movies and shows',
+        'title': 'Jellyfin: films and shows',
         'iphone': 'Streamyfin (App Store)',
         'android': 'Streamyfin (Google Play)',
         'stores': {
             'iphone': ('Streamyfin', APP_STORE + 'streamyfin/id6593660679'),
             'android': ('Streamyfin', GOOGLE_PLAY + 'com.fredrikburmester.streamyfin'),
         },
+        'sign_in': 2,  # the step that signs in: the login is said just before it
         'steps': [
             OPEN_APP,
-            'Enter the server address below as the server URL and tap "Connect".',
+            'Enter {address} as the server URL and tap "Connect".',
             'Sign in with your Jellyfin username and password.',
             'Play a short video to check it works.',
             'A film or show you do not have yet: open Search and choose "Discover", find it and tap "Request". '
@@ -87,11 +90,12 @@ APPS = {
         ],
     },
     'seerr': {
-        'title': 'Seerr: request movies and shows',
+        'title': 'Seerr: request films and shows',
         'iphone': 'No app needed: use Safari',
         'android': 'No app needed: use Chrome',
+        'sign_in': 1,
         'steps': [
-            'Open the server address below in your phone\'s browser.',
+            'Open {address} in your phone\'s browser.',
             'Sign in with your Seerr email address and password.',
             'Add it to your home screen: in Safari tap Share > "Add to Home Screen"; '
             'in Chrome tap the menu > "Add to Home screen".',
@@ -105,9 +109,10 @@ APPS = {
             'iphone': ('Immich', APP_STORE + 'immich/id1613945652'),
             'android': ('Immich', GOOGLE_PLAY + 'app.alextran.immich'),
         },
+        'sign_in': 2,
         'steps': [
             OPEN_APP,
-            'In "Server Endpoint URL" enter the server address below and tap "Next".',
+            'In "Server Endpoint URL" enter {address} and tap "Next".',
             'Sign in with your Immich email address and password.',
             'Allow access to your photos when the phone asks.',
             'Tap the cloud icon at the top, choose the albums to back up (e.g. Recents), '
@@ -128,9 +133,10 @@ APPS = {
             'iphone': ('Amperfy', APP_STORE + 'amperfy-music/id1530145038'),
             'android': ('Substreamer', GOOGLE_PLAY + 'com.ghenry22.substream2'),
         },
+        'sign_in': 2,
         'steps': [
             OPEN_APP,
-            'Add a server: enter the server address below as the server URL.',
+            'Add a server: enter {address} as the server URL.',
             'Sign in with your Navidrome username and password.',
             'Play a song to check it works.',
         ],
@@ -143,9 +149,10 @@ APPS = {
             'iphone': ('Nextcloud', APP_STORE + 'nextcloud/id1125420102'),
             'android': ('Nextcloud', GOOGLE_PLAY + 'com.nextcloud.client'),
         },
+        'sign_in': 2,
         'steps': [
             'Install the app and tap "Log in".',
-            'Enter the server address below and continue.',
+            'Enter {address} and continue.',
             'A login page opens: sign in with your Nextcloud username and password, then tap "Grant access".',
             'Optional: turn on "Auto upload" for your camera folder.',
         ],
@@ -155,7 +162,7 @@ APPS = {
         'iphone': 'Safari (no app needed)',
         'android': 'Chrome (no app needed)',
         'steps': [
-            'Open the server address below in the phone browser.',
+            'Open {address} in the phone browser.',
             'Add it to your home screen (Share, then "Add to Home Screen"; or the menu, then "Add to home screen").',
             'It shows drives, apps, backups and alerts. Changing fans and lights, or restarting an app, asks for the dashboard PIN you chose in setup.',
         ],
@@ -193,36 +200,57 @@ def login_lines(config, app, page=False):
     user = username(config, app)
     command = show_command(config, app)
     if page:
-        return [
-            ('Username: ' + user) if user else 'Username and password: shown by the command below.',
-            (
-                'Password: on the PC, open a terminal (Ctrl+Alt+T) and run  '
-                + command
-                + '  It shows the password on the PC\'s screen, with a QR code to scan.'
-            ),
-        ]
-    who = ('Your login is ' + user + '. ') if user else ''
-    return [
-        who + 'To see the password on the PC\'s screen (with a QR code you can scan), open a second '
-        'terminal on the PC (Ctrl+Alt+T) and run:  ' + command
-    ]
+        named = filled(PAGE_USERNAME, user=as_given(user)) if user else PAGE_NO_USERNAME
+        return [named, filled(PAGE_PASSWORD, command=command)]
+    if user:
+        return [filled(TERMINAL_LOGIN, user=as_given(user), command=command)]
+    return [filled(TERMINAL_PASSWORD, command=command)]
 
 
-def with_login(steps, login):
-    """The login lines go just before the step that signs in, so they are read first."""
-    at = next((n for n, step in enumerate(steps) if 'sign in' in step.lower()), len(steps))
+# Where an app's login comes from (login_lines): on the phone page, and in the terminal.
+PAGE_USERNAME = 'Username: {user}'
+PAGE_NO_USERNAME = 'Username and password: shown by the command below.'
+PAGE_PASSWORD = (
+    "Password: on the server, open a terminal (Ctrl+Alt+T) and run  {command}  It shows the password on the server's "
+    'screen, with a QR code to scan.'
+)
+TERMINAL_LOGIN = (
+    "Your login is {user}. To see the password on the server's screen (with a QR code you can scan), open a second "
+    'terminal on the server (Ctrl+Alt+T) and run:  {command}'
+)
+TERMINAL_PASSWORD = (
+    "To see the password on the server's screen (with a QR code you can scan), open a second terminal on the server "
+    '(Ctrl+Alt+T) and run:  {command}'
+)
+
+
+def with_login(steps, login, app):
+    """The login lines go just before the step that signs in (the app's `sign_in`), so they
+    are read first; after the steps of an app with none."""
+    at = APPS[app].get('sign_in', len(steps))
     return [*steps[:at], *login, *steps[at:]]
+
+
+# Where a step says the app's address ({address} in its words): the terminal names it there,
+# the phone page shows it above the steps with its QR code.
+ADDRESS_HERE = 'this server address: '
+ADDRESS_ABOVE = 'the address above'
+
+
+def with_address(steps, address):
+    """The steps with `address` where they say the app's address."""
+    return [step.replace('{address}', address) for step in steps]
 
 
 def instructions(config, app, url, asks=True):
     """Console steps for one app on the phone. `asks`: the step ends in a question of its
     own (it does not when the phone steps are one part with one question at the end)."""
     info = APPS[app]
-    steps = [step.replace('the server address below', 'this server address: ' + url) for step in steps_of(config, app)]
+    steps = with_address(steps_of(config, app), ADDRESS_HERE + url)
     lines = [
-        'Phone app: iPhone: ' + info['iphone'] + '. Android: ' + info['android'] + '.',
-        'Make sure Tailscale is ON on the phone.',
-        *with_login(steps, login_lines(config, app)),
+        filled(PHONE_APPS, iphone=info['iphone'], android=info['android']),
+        'On the phone, make sure Tailscale is on.',
+        *with_login(steps, login_lines(config, app), app),
     ]
     return lines + (['Return here and answer yes once it works on the phone.'] if asks else [])
 
@@ -241,6 +269,8 @@ def window_step(config, app, url):
 
 
 PHONES = (('iphone', 'iPhone'), ('android', 'Android'))
+# Which app each kind of phone uses, said before an app's steps.
+PHONE_APPS = 'Phone app: iPhone: {iphone}. Android: {android}.'
 
 
 def install_line(info):
@@ -249,15 +279,19 @@ def install_line(info):
     stores = info.get('stores') or {}
     names = {stores[phone][0] for phone, _ in PHONES if phone in stores}
     if len(names) == 1 and len(stores) == 2:
-        return 'Install ' + names.pop() + ' on the phone (iPhone or Android): scan the code for your phone below.'
-    return 'Install on the phone: ' + info['iphone'] + ' (iPhone), ' + info['android'] + ' (Android).'
+        return filled(
+            'Install {app} on the phone (iPhone or Android): scan the code for your phone below.', app=names.pop()
+        )
+    return filled(
+        'Install on the phone: {iphone} (iPhone), {android} (Android).', iphone=info['iphone'], android=info['android']
+    )
 
 
 def stores_shown(stores):
     """[{'phone', 'app', 'url'}] of an app's pages in the phone stores, iPhone first; none
     for an app that needs no phone app (Seerr, the dashboard: the phone's browser)."""
     return [
-        {'phone': title, 'app': stores[phone][0], 'url': stores[phone][1]}
+        {'phone': title, 'phone_id': phone, 'app': stores[phone][0], 'url': stores[phone][1]}
         for phone, title in PHONES
         if stores and phone in stores
     ]
@@ -292,41 +326,59 @@ def ensure_qrencode():
         pass
 
 
+# Each QR code on the page says what scanning it does (the setup window's say the same).
+STORE_CAPTIONS = {'iphone': 'Install {app} on an iPhone', 'android': 'Install {app} on an Android phone'}
+ADDRESS_CODE = 'Scan to open the server address'
+
+
 def store_codes(stores, qr):
-    """The app in each phone store, as a link and a QR code to scan with that phone."""
+    """The app in each phone store, as a link and a QR code to scan with that phone, each
+    labelled by what it does."""
     tiles = ''
     for store in stores_shown(stores):
         code = qr(store['url'])
-        tiles += (
-            '<a class="store" href="'
-            + html.escape(store['url'])
-            + '">'
-            + ('<span class="qr">' + code + '</span>' if code else '')
-            + '<span>'
-            + html.escape(store['phone'] + ': ' + store['app'])
-            + '</span></a>'
+        caption = filled(STORE_CAPTIONS[store['phone_id']], app=store['app'])
+        tiles += filled(
+            STORE_HTML,
+            url=html.escape(store['url']),
+            code=filled(STORE_QR_HTML, qr=code) if code else '',
+            caption=html.escape(caption),
         )
-    return ('<div class="stores">' + tiles + '</div>') if tiles else ''
+    return filled(STORES_HTML, tiles=tiles) if tiles else ''
 
 
-def card(title, url, lines, qr, intro='', stores=''):
-    items = ''.join('<li>' + html.escape(line) + '</li>' for line in lines)
-    code = ('<div class="qr" aria-label="QR code for ' + html.escape(url) + '">' + qr + '</div>') if qr else ''
-    lead = (('<p>' + html.escape(intro) + '</p>') if intro else '') + stores
-    return (
-        '<section><div class="text"><h2>' + html.escape(title) + '</h2>'
-        '<p class="url"><a href="'
-        + html.escape(url)
-        + '">'
-        + html.escape(url)
-        + '</a></p>'
-        + lead
-        + '<ol>'
-        + items
-        + '</ol></div>'
-        + code
-        + '</section>'
-    )
+# The page's parts (store_codes, card, page_html): markup, with the values put in escaped.
+STORE_HTML = '<a class="store" href="{url}">{code}<span>{caption}</span></a>'
+STORE_QR_HTML = '<span class="qr">{qr}</span>'
+STORES_HTML = '<div class="stores">{tiles}</div>'
+CODE_HTML = '<figure class="qr-code"><div class="qr">{qr}</div><figcaption>{scan}</figcaption></figure>'
+CARD_HTML = (
+    '<section><div class="text"><h2>{title}</h2><p class="url"><a href="{url}">{url}</a></p>{lead}<ol>{items}'
+    '</ol></div>{code}</section>'
+)
+PAGE_HTML = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    '<title>{title}</title><style>{style}</style></head><body><main><h1>{heading}</h1><p>{intro}</p>{cards}'
+    '</main></body></html>\n'
+)
+PAGE_TITLE = 'Phone setup'
+PAGE_HEADING = 'Set up your phone'
+PAGE_INTRO = (
+    "Do these in order. Each code says what scanning it with your phone camera does. Each app's card says how to "
+    "see its password: a command you run in a terminal on the server shows it on the server's screen, one app at a time, "
+    'with a QR code. Passwords are never on this page.'
+)
+CARD_TITLE = '{number}. {title}'
+
+
+def card(title, url, lines, qr, intro='', stores='', scan=ADDRESS_CODE):
+    """One step of the page: its title, its address, its lines, and the QR code of its
+    address labelled by what scanning it does (`scan`)."""
+    items = ''.join(filled('<li>{line}</li>', line=html.escape(line)) for line in lines)
+    code = filled(CODE_HTML, qr=qr, scan=html.escape(scan)) if qr else ''
+    lead = (filled('<p>{intro}</p>', intro=html.escape(intro)) if intro else '') + stores
+    return filled(CARD_HTML, title=html.escape(title), url=html.escape(url), lead=lead, items=items, code=code)
 
 
 def page_html(config, links, qr=qr_svg):
@@ -336,21 +388,29 @@ def page_html(config, links, qr=qr_svg):
             '1. Tailscale: connect your phone to your server',
             TAILSCALE_DOWNLOAD,
             [
-                'Scan this code with the phone camera, or search "Tailscale" in the app store.',
+                'Scan the code for your phone with its camera, or search for "Tailscale" in the app store.',
                 'Open Tailscale, allow the VPN, and sign in with the same account as this server.',
                 'Turn Tailscale on. Leave it on whenever you want to use your apps.',
             ],
             qr(TAILSCALE_DOWNLOAD),
             stores=store_codes(TAILSCALE_STORES, qr),
+            scan='Scan to open the Tailscale download page',
         )
     ]
     for number, (app, url) in enumerate(((a, links[a]) for a in APPS if a in links), 2):
         info = APPS[app]
-        steps = [s.replace('the server address below', 'the address above') for s in steps_of(config, app)]
-        lines = with_login(steps, login_lines(config, app, page=True))
-        intro = 'Phone app: iPhone: ' + info['iphone'] + '. Android: ' + info['android'] + '.'
+        steps = with_address(steps_of(config, app), ADDRESS_ABOVE)
+        lines = with_login(steps, login_lines(config, app, page=True), app)
+        intro = filled(PHONE_APPS, iphone=info['iphone'], android=info['android'])
         cards.append(
-            card(str(number) + '. ' + info['title'], url, lines, qr(url), intro, store_codes(info.get('stores'), qr))
+            card(
+                filled(CARD_TITLE, number=number, title=info['title']),
+                url,
+                lines,
+                qr(url),
+                intro,
+                store_codes(info.get('stores'), qr),
+            )
         )
     style = (
         'body{margin:0;background:#11101b;color:#f3efff;font:17px/1.5 system-ui,sans-serif}'
@@ -359,20 +419,20 @@ def page_html(config, links, qr=qr_svg):
         'border-radius:14px;padding:18px;margin:16px 0}.text{flex:1;min-width:0}'
         'h2{margin:0 0 6px;font-size:1.15em}.url a{color:#b9a7ff;word-break:break-all}'
         '.qr{flex:0 0 170px;background:#fff;border-radius:10px;padding:8px}'
+        '.qr-code{margin:0;flex:0 0 170px;display:grid;gap:6px;font-size:.85em;color:#b9a7ff;text-align:center}'
         '.qr svg{width:100%;height:auto;display:block}code{word-break:break-all}'
         '.stores{display:flex;flex-wrap:wrap;gap:16px;margin:8px 0}'
         '.store{display:grid;gap:4px;justify-items:center;color:#b9a7ff;font-size:.85em;text-decoration:none}'
         '.store .qr{display:block;width:110px;padding:6px}'
         '@media(max-width:600px){section{flex-direction:column}.qr{flex-basis:auto;width:170px}}'
     )
-    return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        '<title>Phone setup</title><style>' + style + '</style></head><body><main>'
-        '<h1>Set up your phone</h1><p>Do these in order. Scan each code with your '
-        'phone camera to open the address. Each app\'s card says how to see its password: '
-        'a command you run in a terminal on this PC shows it on the PC\'s screen, one app at '
-        'a time, with a QR code. Passwords are never on this page.</p>' + ''.join(cards) + '</main></body></html>\n'
+    return filled(
+        PAGE_HTML,
+        title=PAGE_TITLE,
+        style=style,
+        heading=PAGE_HEADING,
+        intro=html.escape(PAGE_INTRO),
+        cards=''.join(cards),
     )
 
 

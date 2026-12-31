@@ -1,10 +1,12 @@
 """The dashboard: its files, the server that serves them, and how it is installed."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import inspect
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -83,22 +85,26 @@ class DashboardFilesTests(unittest.TestCase):
         control = (ROOT / 'runtime/src/control.rs').read_text()
         for prefix in ('app_', 'desktop_', 'cards_'):
             self.assertIn(f'op.starts_with("{prefix}")', control)
-        ops = re.findall(r'"([a-z-]+)" => "(?:app|desktop|cards)_[a-z_]+"', SERVE)
+        ops = re.findall(r'\("([a-z-]+)", "(?:app|desktop|cards)_[a-z_]+"\)', SERVE)
         words = {
             'app': 'apps',
             'desktop': 'apps',
             'update': 'updates',
             'upgrade': 'updates',
-            'release': 'updates',  # Join the beta / Leave the beta (1.2.4)
+            'release': 'updates',  # Join the beta / Leave the beta
             'ask': 'ask neko',
             'assist': 'ask neko',
             'media': 'media',
             'cards': 'cards',
-            # The Drives page (1.0.1).
+            # The Drives page.
             'storage': 'drives',
             'drive': 'drives',
             'data': 'drives',
             'mirror': 'drives',
+            # The Downloads through a VPN card on Your apps.
+            'download': 'apps',
+            # The Backups page's "Old backups may go".
+            'old': 'old backups',
         }
         self.assertEqual({page.split('-')[0] for page in ops}, set(words))
         guide = (ROOT / 'DASHBOARD.md').read_text()
@@ -128,14 +134,14 @@ class DashboardFilesTests(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(
             noted[0],
-            "Dashboard: no PIN chosen, so fans and lights change on the server only and apps can't be changed "
-            'from it: no restarts, updates, Ask Neko, media folders or backup cards (run setup in a terminal to '
-            'choose one)',
+            'Dashboard: no PIN chosen. Fans and lights can be changed only on the server itself, and nothing about the '
+            'apps can be changed from the dashboard: no restarts, updates, Ask Neko, media folders or backup cards. '
+            'To choose a PIN, run  sudo bash install.sh  in a terminal on the server.',
         )
         self.assertEqual(
             shown[0].splitlines()[-1],
-            'Press Enter to skip: fans and lights then change on the server itself only, and none of those app '
-            'changes can be made from the dashboard.',
+            'Press Enter to go on without a PIN. Fans and lights can then be changed only on the server itself, and none '
+            'of those app changes can be made on the dashboard.',
         )
 
     def test_closing_a_desktop_app_is_confirmed_like_force_close(self):
@@ -168,8 +174,8 @@ class DashboardFilesTests(unittest.TestCase):
 
 class CollectorPlacesTests(unittest.TestCase):
     """The Drives page shows each kind of files where the settings put it (/api/status
-    data_kinds, storage.rs), read from the collector's settings: a server with two drives and
-    photos on the media drive showed them on the Apps drive (T1-1)."""
+    data_kinds, storage.rs), read from the collector's settings: with two drives and photos
+    on the media drive, they show on the media drive, not the Apps drive."""
 
     def settings(self):
         return {
@@ -187,6 +193,58 @@ class CollectorPlacesTests(unittest.TestCase):
         plain = dict(self.settings(), locations={})
         self.assertNotIn('locations', dashboard.collector_settings(plain, 1800), 'no places of its own: as before')
 
+    def test_the_control_service_is_told_the_update_nights_day(self):
+        # "Install at the next update night" names the day the update timer runs on.
+        self.assertEqual(dashboard.collector_settings(self.settings(), 1800)['maintenance']['update_day'], 'Wed')
+        saturday = dict(self.settings(), maintenance={'update_day': 'Sat'})
+        self.assertEqual(dashboard.collector_settings(saturday, 1800)['maintenance']['update_day'], 'Sat')
+
+    def test_the_collector_is_told_which_system_updates_the_nights_install(self):
+        written = dashboard.collector_settings(self.settings(), 1800)['maintenance']
+        self.assertIs(written['security_updates'], True)
+        self.assertIs(written['system_updates_monthly'], True)
+        off = dict(self.settings(), maintenance={'security_updates': False, 'system_updates_monthly': False})
+        written = dashboard.collector_settings(off, 1800)['maintenance']
+        self.assertEqual((written['security_updates'], written['system_updates_monthly']), (False, False))
+
+    def test_the_collector_is_told_the_settle_days_and_whether_nekoserver_upgrades_itself(self):
+        # The Updates page counts its "installs from" dates with the settle days, and says
+        # whether the update night upgrades NekoServer by itself (collect.rs).
+        written = dashboard.collector_settings(self.settings(), 1800)['maintenance']
+        self.assertEqual((written['settle_days'], written['nekoserver_auto_upgrade']), (7, True))
+        chosen = dict(self.settings(), maintenance={'settle_days': 3, 'nekoserver_auto_upgrade': False})
+        written = dashboard.collector_settings(chosen, 1800)['maintenance']
+        self.assertEqual((written['settle_days'], written['nekoserver_auto_upgrade']), (3, False))
+
+    def test_the_collector_is_given_every_maintenance_setting_it_reads(self):
+        """Each "maintenance" key the collector and the control service read (straight, or
+        through the functions of updates.rs and system_update.rs they call) is written into
+        their settings, with the default the runtime takes when it is missing."""
+        source = {name: (ROOT / f'runtime/src/{name}.rs').read_text() for name in ('collect', 'control', 'updates')}
+        source['system_update'] = (ROOT / 'runtime/src/system_update.rs').read_text()
+
+        def body(file, name):
+            text = source[file]
+            start = text.index(f'fn {name}(')
+            return text[start : text.index('\n}\n', start)]
+
+        read = '\n'.join(
+            [
+                source['collect'],
+                body('control', 'update_night'),
+                body('updates', 'settle_days'),
+                body('updates', 'auto_upgrade'),
+                body('system_update', 'wanted'),
+            ]
+        )
+        keys = set(re.findall(r'cfg\["maintenance"\]\["([a-z_]+)"\]', read))
+        keys |= set(re.findall(r'Kind::\w+ => "([a-z_]+)"', body('system_update', 'wanted')))
+        self.assertEqual(keys, set(dashboard.COLLECTOR_MAINTENANCE))
+        settle = re.search(r'const SETTLE_DAYS: u64 = (\d+);', source['updates'])
+        self.assertEqual(dashboard.COLLECTOR_MAINTENANCE['settle_days'], int(settle[1]))
+        self.assertIn('unwrap_or("Wed")', body('control', 'update_night'))
+        self.assertIn('["nekoserver_auto_upgrade"] != false', body('updates', 'auto_upgrade'))
+
     def test_an_upgrade_writes_the_places_into_a_file_from_before(self):
         cfg = self.settings()
         with tempfile.TemporaryDirectory() as tmp:
@@ -194,7 +252,10 @@ class CollectorPlacesTests(unittest.TestCase):
             before = dashboard.collector_settings(cfg, 1800)
             before.pop('locations')  # as 1.0.0 wrote it
             target.write_text(json.dumps(before))
-            with mock.patch.object(dashboard, 'refresh_public_host', return_value=False) as public:
+            with (
+                mock.patch.object(dashboard, 'refresh_public_host', return_value=False) as public,
+                mock.patch('add_apps.not_here_reasons', return_value={}),
+            ):
                 self.assertTrue(dashboard.refresh(cfg, lambda line: None, target))
             public.assert_called_once()
             self.assertEqual(json.loads(target.read_text())['locations']['photos'], 'media')
@@ -204,7 +265,7 @@ class ReadingFreshnessTests(unittest.TestCase):
     def test_late_readings_use_the_configured_interval_everywhere(self):
         import neko_common
 
-        # The review of 0.47.0: the collector decides once and writes it into the readings
+        # The collector decides once and writes it into the readings
         # (collect.rs late_after); acceptance, the page and the phone alerts read it.
         self.assertEqual(neko_common.reading_max_age({'late_after': 180}), 180)
         self.assertEqual(neko_common.reading_max_age({'late_after': 630}), 630)
@@ -276,7 +337,7 @@ class ReadingFreshnessTests(unittest.TestCase):
             self.assertEqual(acceptance.lighting_check()[0], 'pass')
             nets['7'], nets['8'] = 'net:[2]', HOST_NETWORK  # as 0.39.6 to 0.40.0 (or after an upgrade) left them
             self.assertEqual(acceptance.control_check()[0], 'fail')
-            self.assertIn('never answer', acceptance.control_check()[1])
+            self.assertIn('ends as a failure', acceptance.control_check()[1])
             self.assertEqual(acceptance.lighting_check()[0], 'fail')
             pids[acceptance.CONTROL_UNIT] = '0'  # not running: can't be told
             self.assertEqual(acceptance.control_check()[0], 'needs_setup')
@@ -310,11 +371,28 @@ class DashboardInstallTests(unittest.TestCase):
         self.assertIn('OnBootSec=', units['nekoserver-dashboard-collect.timer'])
         self.assertIn('WantedBy=timers.target', units['nekoserver-dashboard-collect.timer'])
 
-    def test_the_launcher_opens_an_app_window_and_falls_back(self):
-        text = dashboard.launcher(8787)
-        self.assertIn('--app="$url"', text)
-        self.assertIn('url=http://127.0.0.1:8787/', text)
-        self.assertTrue(text.rstrip().endswith('exec xdg-open "$url"'))
+    def opened_by_launcher(self, installed):
+        """What the launcher runs on a desktop where only the browsers `installed` are."""
+        with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as d:
+            folder, said = Path(d), Path(d) / 'said'
+            for name in (*installed, 'xdg-open'):
+                (folder / name).write_text(f'#!/bin/sh\necho {name} "$@" > {said}\n')
+                (folder / name).chmod(0o755)
+            (folder / 'launch').write_text(dashboard.launcher(8787))
+            subprocess.run(['/bin/sh', str(folder / 'launch')], env={'PATH': str(folder)}, check=True)
+            return said.read_text().split()
+
+    def test_the_launcher_opens_the_browser_setup_signed_in(self):
+        """Setup signs Firefox in to the apps (browser_signin): with Firefox there, the dashboard
+        opens in it, so an app opened from it does not ask for its login (ledger 822)."""
+        url = 'http://127.0.0.1:8787/'
+        self.assertEqual(self.opened_by_launcher(['chromium', 'firefox']), ['firefox', '--new-window', url])
+        self.assertEqual(
+            self.opened_by_launcher(['google-chrome', 'firefox-esr']), ['firefox-esr', '--new-window', url]
+        )
+        # Without Firefox nothing was signed in: a Chromium-family app window, else the default browser.
+        self.assertEqual(self.opened_by_launcher(['chromium']), ['chromium', f'--app={url}', '--class=NekoServer'])
+        self.assertEqual(self.opened_by_launcher([]), ['xdg-open', url])
         entry = dashboard.desktop_entry(Path('/usr/local/lib/nekoserver-dashboard/v1'))
         self.assertIn('Exec=' + str(dashboard.LAUNCHER), entry)
         self.assertIn('icon-512.png', entry)
@@ -335,8 +413,9 @@ class DashboardInstallTests(unittest.TestCase):
 
 class DashboardSocketTests(unittest.TestCase):
     def test_the_dashboards_port_is_held_by_systemd_from_the_start(self):
-        """The audit of 0.46.2: any account could take 127.0.0.1:8787 before the dashboard
-        started (it waits for the collector at boot) and read the PIN the phones type."""
+        """systemd holds 127.0.0.1:8787 from the start: otherwise any account could take the
+        port before the dashboard starts (it waits for the collector at boot) and read the
+        PIN the phones type."""
         found = dashboard.units(Path('/srv/n'), Path('/usr/local/lib/x'), Path('/etc/c.json'), 8787, 60)
         self.assertIn('ListenStream=127.0.0.1:8787', found[dashboard.SOCKET])
         self.assertIn('WantedBy=sockets.target', found[dashboard.SOCKET])
@@ -380,8 +459,8 @@ class FanAndLightControlTests(unittest.TestCase):
 
     def test_the_control_service_stays_on_the_computers_own_network(self):
         """It checks that a restarted app answers on 127.0.0.1, where Docker publishes
-        the apps: a private network of its own (0.39.6 to 0.40.0) has its own 127.0.0.1,
-        where no app ever answers, so every restart from the dashboard failed."""
+        the apps: a private network of its own has its own 127.0.0.1, where no app ever
+        answers, so every restart from the dashboard would fail."""
         for lighting in (True, False):
             control = dashboard.control_units(self.code, lighting)[dashboard.CONTROL]
             self.assertNotIn('PrivateNetwork', control)
@@ -458,8 +537,22 @@ class FanAndLightControlTests(unittest.TestCase):
             self.assertFalse(dashboard.prepare_control(self.code, definitions, True, logs.append))
         install.assert_not_called()
         self.assertEqual(set(definitions), {dashboard.CONTROL})
-        self.assertIn(' --no-lights ', definitions[dashboard.CONTROL])
+        self.assertIn(' --no-lights --lights-missing systemd-socket-proxyd ', definitions[dashboard.CONTROL])
         self.assertIn('systemd-socket-proxyd', logs[0])
+        # A Linux that offers no OpenRGB (Debian): the page is told so, not "switched off in setup".
+        definitions = dashboard.control_units(self.code, True)
+        with (
+            mock.patch.object(dashboard, 'control_group'),
+            mock.patch.object(dashboard, 'socket_proxyd', return_value=Path('/p')),
+            mock.patch.object(dashboard, 'install_openrgb', return_value=False),
+        ):
+            self.assertFalse(dashboard.prepare_control(self.code, definitions, True, logs.append))
+        self.assertIn(' --no-lights --lights-missing openrgb ', definitions[dashboard.CONTROL])
+        # Switched off in setup, nothing is missing.
+        definitions = dashboard.control_units(self.code, False)
+        with mock.patch.object(dashboard, 'control_group'):
+            self.assertFalse(dashboard.prepare_control(self.code, definitions, False, logs.append))
+        self.assertNotIn('--lights-missing', definitions[dashboard.CONTROL])
         # With the proxy there, lighting stays on.
         definitions = dashboard.control_units(self.code, True)
         with (
@@ -532,6 +625,22 @@ class FanAndLightControlTests(unittest.TestCase):
         with mock.patch.object(dashboard, 'main_pid', return_value=None):
             self.assertTrue(dashboard.openrgb_private(sleep=lambda _: None))  # not running: nothing to tell
 
+    def test_the_control_service_starts_with_the_media_drive_missing(self):
+        """Docker waits for its drives, and what waits for Docker waits with it: in the drill the
+        Drives page could not reach the control service until the drive was replaced (E21)."""
+        for lighting in (True, False):
+            control = dashboard.control_units(self.code, lighting, data=Path('/srv/n'))[dashboard.CONTROL]
+            head = control[: control.index('[Service]')]
+            for word in ('docker', '.mount', 'RequiresMountsFor', 'BindsTo'):
+                self.assertNotIn(word, head)
+            # Its folders on the drives are opened as it starts: a limited wait for them first.
+            wait = f'ExecStartPre={self.code / "nekoserver-runtime"} control --await-drives --config '
+            self.assertLess(control.index(wait), control.index('ExecStart='))
+        startup = (ROOT / 'runtime/src/startup.rs').read_text()
+        longest = int(re.search(r'const LONGEST_WAIT: u64 = (\d+);', startup).group(1))
+        self.assertLess(longest, dashboard.CONTROL_START_SECONDS)
+        self.assertIn(f'TimeoutStartSec={dashboard.CONTROL_START_SECONDS}\n', control)
+
     def test_only_the_control_service_runs_as_root_and_it_always_gives_fans_back(self):
         units = dashboard.control_units(self.code, True, data=Path('/srv/n'))
         control = units[dashboard.CONTROL]
@@ -544,7 +653,15 @@ class FanAndLightControlTests(unittest.TestCase):
             control,
         )
         self.assertIn('ExecStopPost=' + str(self.code / 'nekoserver-runtime') + ' control --restore\n', control)
-        self.assertIn('Restart=always', control)
+        # systemd runs ExecStopPost after SIGKILL and the out-of-memory killer too, with the
+        # record the service wrote in /run (kept between its runs); then the service starts
+        # again, however often it was killed. Nothing left of it may outlive that.
+        self.assertIn('Restart=always\nRestartSec=3\n', control)
+        self.assertIn('StartLimitIntervalSec=0\n', control)
+        self.assertIn('RuntimeDirectoryPreserve=yes\n', control)
+        self.assertNotIn('KillMode', control)
+        # Another program that sets a Mac's fans is stopped through systemd: no right more.
+        self.assertIn('NoNewPrivileges=yes', control)
         self.assertIn('TimeoutStopSec=600', control)
         self.assertIn('Group=' + dashboard.CONTROL_GROUP, control)
         self.assertNotIn('ProtectKernelTunables', control)  # fan outputs live in /sys
@@ -566,19 +683,22 @@ class FanAndLightControlTests(unittest.TestCase):
         self.assertNotIn('--no-fans', control)
         # App controls: closing a desktop app (CAP_KILL) and the shared backup lock, nothing more.
         self.assertIn('CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_KILL\n', control)
-        # Found in the lab: "Install at the next update night" failed with "Read-only file
-        # system" (it writes backups/updates/approved.json, which was not writable here).
+        # "Install at the next update night" writes backups/updates/approved.json, so that
+        # folder must be writable or it fails with "Read-only file system".
         self.assertIn(
             'ReadWritePaths=' + str(dashboard.CONTROL_CONFIG) + ' -/srv/n/installer -/srv/n/backups/updates\n', control
         )
         self.assertIn(f'FOLDER: &str = "{dashboard.UPDATES_FOLDER}"', (ROOT / 'runtime/src/updates.rs').read_text())
-        # The audit of 0.45.6: "-" leaves out a folder that is not there when the service
+        # "-" leaves out a folder that is not there when the service
         # starts, and on a new server the daily check makes it only later. Setup makes it
         # before the service starts.
         source = (ROOT / 'modules/dashboard.py').read_text()
         run = source[source.index('def run(ctx):') :]
-        self.assertLess(run.index("for folder in ('backups', UPDATES_FOLDER):"), run.index('start_services('))
+        self.assertLess(run.index('make_control_folders(data, cards, nest)'), run.index('start_services('))
         self.assertIn('ProtectHome=yes', control)
+        # With Family Nest on, the page sees folders under /home to back up or restore into.
+        nest = dashboard.control_units(self.code, False, data=Path('/srv/n'), nest=True)[dashboard.CONTROL]
+        self.assertIn('ProtectHome=read-only\n', nest)
         # The web server stays unprivileged and only gains the control socket's group.
         web = dashboard.units(Path('/srv/n'), self.code, Path('/etc/x.json'), 8787, 60, control=True)[dashboard.SERVICE]
         self.assertIn('DynamicUser=yes', web)
@@ -589,6 +709,59 @@ class FanAndLightControlTests(unittest.TestCase):
         )
         for name, text in {**units, dashboard.SERVICE: web}.items():
             self.assertTrue(text.startswith('[Unit]\nDescription=NekoServer '), name)
+
+    def test_the_family_nest_folder_is_there_before_the_control_service_starts(self):
+        # The Family Nest page saves through the control service: a folder that is not
+        # there when it starts is left out of its ReadWritePaths ("Read-only file system").
+        with tempfile.TemporaryDirectory() as data:
+            dashboard.make_control_folders(Path(data), cards=False, nest=True)
+            self.assertEqual(sorted(p.name for p in Path(data).iterdir()), ['backups', 'nest'])
+            self.assertEqual((Path(data) / 'nest').stat().st_mode & 0o777, 0o700)
+            dashboard.make_control_folders(Path(data), cards=True, nest=False)
+            self.assertTrue((Path(data) / 'cards').is_dir())
+            self.assertTrue((Path(data) / dashboard.UPDATES_FOLDER).is_dir())
+        # The Family Nest step makes it on a retry that does not run the dashboard's step
+        # again: the running control service is then started again, after the folder is made.
+        source = (ROOT / 'modules/family_nest.py').read_text()
+        made = source.index('ensure_directory(folder, 0o700)')
+        self.assertLess(source.index('new = not auth.parent.exists()'), made)
+        self.assertLess(made, source.index('dashboard.restart_control(ctx.log)'))
+        with tempfile.TemporaryDirectory() as units, mock.patch.object(dashboard, 'SYSTEMD_UNITS', Path(units)):
+            with mock.patch.object(dashboard.subprocess, 'run') as run:
+                self.assertFalse(dashboard.restart_control(print))  # no dashboard set up yet
+                run.assert_not_called()
+                (Path(units) / dashboard.CONTROL).write_text('[Unit]\n')
+                run.return_value = mock.Mock(returncode=0, stderr='')
+                self.assertTrue(dashboard.restart_control(print))
+                self.assertEqual(run.call_args[0][0], ['systemctl', 'try-restart', dashboard.CONTROL])
+
+    def test_the_collector_may_ask_the_vpn_its_outside_address_on_this_pc_only(self):
+        # The VPN card's outside address comes from gluetun's control server, published on
+        # 127.0.0.1: the collector opens an IPv4 connection to it, and to nothing else.
+        collector = dashboard.units(Path('/srv/n'), self.code, Path('/etc/x.json'), 8787, 60)[
+            'nekoserver-dashboard-collect.service'
+        ].splitlines()
+        families = next(row for row in collector if row.startswith('RestrictAddressFamilies='))
+        self.assertIn('AF_INET', families.split('=', 1)[1].split())
+        self.assertIn('IPAddressDeny=any', collector)
+        self.assertIn('IPAddressAllow=localhost', collector)
+        self.assertIn('SocketAddr::from(([127, 0, 0, 1], port))', (ROOT / 'runtime/src/download_vpn.rs').read_text())
+
+    def test_the_download_vpns_folder_is_writable_only_with_the_download_apps(self):
+        # The Apps page keeps the VPN file through the control service: without its folder
+        # in ReadWritePaths the file could not be kept ("Read-only file system").
+        on = dashboard.control_units(self.code, False, data=Path('/srv/n'), vpn=True)[dashboard.CONTROL]
+        off = dashboard.control_units(self.code, False, data=Path('/srv/n'), vpn=False)[dashboard.CONTROL]
+        self.assertIn(' -/srv/n/secrets/download-vpn\n', on)
+        self.assertNotIn('download-vpn', off)
+        self.assertNotIn(' -/srv/n/secrets\n', on)  # never the whole secrets folder
+        # Setup makes the folder before the service starts, and only with the download apps.
+        source = (ROOT / 'modules/dashboard.py').read_text()
+        run = source[source.index('def run(ctx):') :]
+        self.assertLess(run.index('ensure_directory(vpn_folder(data), 0o700)'), run.index('start_services('))
+        config = {'media_apps': {'movies': True, 'movies_downloads': True}, 'media': {'services': ['qbittorrent']}}
+        self.assertTrue(dashboard.downloads_on(config))
+        self.assertFalse(dashboard.downloads_on({'media_apps': {'movies': True, 'movies_downloads': False}}))
 
     def test_the_streaming_keys_folder_is_writable_only_with_streaming_in_jellyfin(self):
         # The Apps page keeps the pasted TMDB key through the control service: without its
@@ -637,11 +810,16 @@ class FanAndLightControlTests(unittest.TestCase):
             run.assert_not_called()
             with mock.patch.object(dashboard.sys.stdin, 'isatty', return_value=True):
                 # Too short (4 digits is no longer enough), differ, then good.
-                answers = iter(['1234', '123456', '999999', '246813', '246813'])
+                answers = iter(['1234', '583920', '999990', '246813', '246813'])
                 self.assertTrue(dashboard.choose_pin(Path('/bin/rt'), logs.append, ask=lambda _: next(answers)))
                 self.assertEqual(run.call_args.args[0], ['/bin/rt', 'control', '--set-pin'])
                 self.assertEqual(run.call_args.kwargs['input'], '246813\n')
                 self.assertNotIn('246813', ' '.join(logs))
+                run.reset_mock()
+                # A PIN anyone tries first is asked again, never sent.
+                answers = iter(['121212', '246813', '246813'])
+                self.assertTrue(dashboard.choose_pin(Path('/bin/rt'), logs.append, ask=lambda _: next(answers)))
+                self.assertEqual([c.kwargs['input'] for c in run.call_args_list], ['246813\n'])
                 run.reset_mock()
                 # Digits from another script look numeric to Python but not to the
                 # control service: asked again, never sent. A refusal by the service
@@ -671,7 +849,7 @@ class SwitchingOffAndBackupTests(unittest.TestCase):
         ):
             with self.assertRaises(RuntimeError) as err:
                 dashboard.start_services({dashboard.SERVICE: 'unit'}, Path('/unused'), False, lambda *_: None)
-        self.assertIn('could not be switched off', str(err.exception))
+        self.assertIn('Setup could not switch off fan and light control', str(err.exception))
         self.assertNotIn(('restart', dashboard.SERVICE), [c.args for c in ctl.call_args_list])
 
     def test_setup_stops_when_a_fan_was_not_handed_back(self):
@@ -688,7 +866,7 @@ class SwitchingOffAndBackupTests(unittest.TestCase):
             ):
                 with self.assertRaises(RuntimeError) as err:
                     dashboard.stop_control([dashboard.CONTROL])
-            self.assertIn('did not go back', str(err.exception))
+            self.assertIn('did not take back control of some fans', str(err.exception))
 
     def test_switching_off_only_lighting_keeps_fans_under_control(self):
         """RGB off, fan control on: setup stops OpenRGB only, and the fan records of the
@@ -748,7 +926,10 @@ class SwitchingOffAndBackupTests(unittest.TestCase):
                 self.addCleanup(patch.stop)
             dashboard.start_services(definitions, Path('/x'), True, print, fans=False)  # every fan is back
             journal.write_text('{"x": {"enable": "5", "pwm": "128"}}')
-            with mock.patch.object(dashboard.time, 'sleep'), self.assertRaisesRegex(RuntimeError, 'did not go back'):
+            with (
+                mock.patch.object(dashboard.time, 'sleep'),
+                self.assertRaisesRegex(RuntimeError, 'did not take back control of some fans'),
+            ):
                 dashboard.start_services(definitions, Path('/x'), True, print, fans=False)
             # The service is still handing fans back as setup looks: a moment is given.
             ticks = iter(range(100))
@@ -816,11 +997,46 @@ class HostBackupUserTests(unittest.TestCase):
             # Installed for nekofan: another administrator running setup changes nothing.
             target.write_text('{"host_backup": {"user": "nekofan"}}')
             self.assertIs(host_backup.choose_user({}, {'user': 'auto'}, host_backup.previous_user(target)), first)
-            # Lists from before 0.27.4 only kept the Steam account's number.
+            # Older lists only kept the Steam account's number.
             target.write_text('{"host_backup": {"steam_uid": 1000}}')
             self.assertIs(host_backup.previous_user(target), first)
             # A user named in the settings always wins.
             self.assertIs(host_backup.choose_user({}, {'user': 'admin2'}, first), admin)
+
+    def test_flatpak_steam_is_backed_up_from_its_own_folder(self):
+        from modules import host_backup
+
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d).resolve()
+            flatpak = home / '.var/app/com.valvesoftware.Steam/.local/share/Steam'
+            flatpak.mkdir(parents=True)
+            self.assertEqual(host_backup.steam_paths(home)[0], flatpak / 'config')
+            # An old native Steam left beside it is backed up too, and its usual link once;
+            # the nightly backup chooses whose Proton folders to take.
+            native = home / '.local/share/Steam'
+            native.mkdir(parents=True)
+            (home / '.steam').mkdir()
+            (home / '.steam/steam').symlink_to(native)
+            paths = host_backup.steam_paths(home)
+            self.assertEqual(len(paths), 6)
+            self.assertIn(flatpak / 'config', paths)
+            self.assertIn(native / 'userdata', paths)
+            self.assertIn(flatpak / 'steamapps/compatdata', paths)
+            self.assertIn(native / 'steamapps/compatdata', paths)
+
+    def test_steam_moved_to_another_disk_with_a_link_is_backed_up_there(self):
+        from modules import host_backup
+
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as games:
+            home = Path(d).resolve()
+            (home / '.local/share').mkdir(parents=True)
+            (home / '.local/share/Steam').symlink_to(games)
+            self.assertEqual(host_backup.steam_paths(home)[0], Path(games).resolve() / 'config')
+            # A link to a folder the desktop user does not own is refused, with the way out.
+            (home / '.local/share/Steam').unlink()
+            (home / '.local/share/Steam').symlink_to('/usr')
+            with self.assertRaisesRegex(RuntimeError, 'set "steam" to false'):
+                host_backup.steam_paths(home)
 
 
 class RemoteAccessLaterTests(unittest.TestCase):
@@ -930,8 +1146,8 @@ class BackupWordingTests(unittest.TestCase):
         self.assertIn('newest 3', app_backup.retention(app_backup.keep_snapshots({})))
         self.assertIn('deleted', app_backup.retention(14))
         self.assertIn('none is deleted to keep to a number', app_backup.retention(0))
-        # A full HDD removes the oldest whatever the count: said with both (deep check 411).
-        self.assertIn('One exception: when the HDD is too full', app_backup.retention(0))
+        # A full HDD removes the oldest whatever the count: said with both.
+        self.assertIn('One exception: when the media drive is too full', app_backup.retention(0))
         self.assertNotIn('No automatic backup deletion', (Path(app_backup.__file__)).read_text())
 
 
@@ -1007,14 +1223,14 @@ class RuntimeCopyTests(unittest.TestCase):
 
     def test_a_copy_without_a_record_is_never_overwritten(self):
         self.existing(b'someone else wrote this')
-        with self.assertRaisesRegex(RuntimeError, 'differs from the one in this release'):
+        with self.assertRaisesRegex(RuntimeError, 'another copy of .* than this release has'):
             dashboard.check_payloads(self.payloads)
         dashboard.write_files((self.code,), {self.runtime: b'new build'}, {})
         self.assertEqual(self.runtime.read_bytes(), b'someone else wrote this')
 
     def test_a_copy_its_record_does_not_describe_is_never_overwritten(self):
         self.existing(b'their own build', self.record_for(b'old build'))
-        with self.assertRaisesRegex(RuntimeError, 'differs from the one in this release'):
+        with self.assertRaisesRegex(RuntimeError, 'another copy of .* than this release has'):
             dashboard.check_payloads(self.payloads)
 
     def test_a_stale_record_beside_this_releases_runtime_is_refreshed(self):
@@ -1025,7 +1241,7 @@ class RuntimeCopyTests(unittest.TestCase):
 
     def test_a_changed_page_file_still_stops_the_step(self):
         self.existing(b'new build', self.record_for(b'new build'), page=b'<html>edited')
-        with self.assertRaisesRegex(RuntimeError, 'index.html differs from the one in this release'):
+        with self.assertRaisesRegex(RuntimeError, 'index.html than this release has'):
             dashboard.check_payloads(self.payloads)
 
     def test_the_record_is_part_of_what_the_step_installs(self):
@@ -1065,9 +1281,9 @@ class DashboardPortTests(unittest.TestCase):
         self.assertIsNone(dashboard.own_port(None))
 
     def test_the_dashboards_own_socket_keeps_its_port_while_the_service_is_down(self):
-        """The review of 0.46.3: with the service down and its socket on, setup took the
-        socket's hold on the port for another program's and moved the dashboard to a spare
-        port (or failed with none free)."""
+        """With the service down and its socket on, setup knows the socket's hold on the port
+        is the dashboard's own, and does not move the dashboard to a spare port (or fail
+        with none free)."""
         import subprocess
 
         from modules import dashboard
@@ -1109,6 +1325,7 @@ class DashboardPortTests(unittest.TestCase):
             mock.patch.object(dashboard, 'tailnet_name', return_value=None),
             mock.patch.object(dashboard, 'atomic_json'),
             mock.patch.object(dashboard, 'collector_settings', return_value={}),
+            mock.patch('add_apps.not_here_reasons', return_value={}),
             mock.patch.object(dashboard.native_runtime, 'payload', return_value=b'x'),
             mock.patch.object(dashboard, 'record_payload', return_value=b'{}'),
             mock.patch.object(dashboard, 'asset_payloads', return_value={}),
@@ -1124,13 +1341,13 @@ class DashboardPortTests(unittest.TestCase):
                 log=lambda m: None,
             )
             with self.assertRaisesRegex(
-                RuntimeError, 'did not come up on port 8787.*journalctl -u nekoserver-dashboard.service'
+                RuntimeError, 'no answer on port 8787.*journalctl -u nekoserver-dashboard.service'
             ):
                 dashboard.run(ctx)
 
 
 class TvChoiceTests(unittest.TestCase):
-    """NP-2: the collector's own settings carry the TV choice, so a set-up TV keeps its
+    """The collector's own settings carry the TV choice, so a set-up TV keeps its
     Steam Big Picture card (the collector reads these settings, not my-config.json)."""
 
     def test_the_collector_settings_carry_the_tv_choice(self):
@@ -1148,7 +1365,7 @@ class TvChoiceTests(unittest.TestCase):
         self.assertEqual(dashboard.collector_settings(cfg, 1800)['tv'], {'wanted': None})
 
     def test_the_collector_settings_say_the_schedules_zone_and_whether_it_is_this_pcs(self):
-        """Deep check 216: the collector says when this PC's zone was changed since setup
+        """The collector says when this PC's zone was changed since setup
         (collect.rs zone_moved), which it can only tell from the zone setup used."""
         from modules import dashboard
 

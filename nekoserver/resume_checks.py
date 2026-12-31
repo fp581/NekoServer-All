@@ -1,19 +1,21 @@
 """Is what a finished step made still there? For "Continue unfinished setup" and
 "Retry this step", which skip a step whose last run finished: its saved "success" is only
-a note of what was true then. A container stopped since, or a drive no longer mounted,
-was not noticed until the finishing page.
+a note of what was true then. Without a look, a container stopped since, or a drive no
+longer mounted, would go unnoticed until the finishing page.
 
 `CHECKS` is the one table: for each step with a quick look, what it looks at. Every
 look only reads (a command that shows, a file, a sign-in that changes nothing), gives up
-within seconds, and ends in one of three answers:
+within seconds, and ends in one of four answers:
 
     ok       still there
     gone     not there any more: the step is set up again (its run() is the one every
              normal setup run calls, so running it again is safe)
+    new      it was never here: the step finished before this release added it (an app,
+             say), so the step runs again to set it up
     unknown  could not look (a tool missing, not run as root, no answer in time). Never
              a reason to redo work or to mark a step failed: the saved result stands.
 
-A step not in `CHECKS` is trusted as before; `TRUSTED` says why for each one. What a
+A step not in `CHECKS` is trusted: its saved result stands; `TRUSTED` says why for each one. What a
 person confirmed (the phone, the TV, a playback) cannot be checked by a program and stays
 "confirmed by you earlier".
 """
@@ -21,10 +23,13 @@ person confirmed (the phone, the TV, a playback) cannot be checked by a program 
 import os
 import re
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
-OK, GONE, UNKNOWN = 'ok', 'gone', 'unknown'
+from translatable import counted, filled, listed
+
+OK, GONE, NEW, UNKNOWN = 'ok', 'gone', 'new', 'unknown'
 
 MOUNTS = Path('/proc/self/mountinfo')  # every folder something is mounted on, as Linux has it
 ESCAPED = re.compile(r'\\([0-7]{3})')  # a space in a folder's name is written \040 there
@@ -118,6 +123,23 @@ def engine(config, looks):
     return GONE, 'The program that runs your apps (Docker) was set up before, but it is not running now'
 
 
+# The apps a step adds that this server never had, by their number.
+NEW_APPS = {'one': '{apps} is new on this server', 'other': '{apps} are new on this server'}
+
+
+def state_of(app, containers):
+    """The state of an app's container ('missing' when there is none)."""
+    return containers.get(app, ('missing', 'unknown'))[0]
+
+
+def new_apps(config, apps, containers):
+    """Those of `apps` that setup never set up on this server: a release after its last
+    setup added them."""
+    from neko_common import app_installed
+
+    return [app for app in apps if state_of(app, containers) == 'missing' and not app_installed(config, app)]
+
+
 def containers_of(step):
     """The look for a step that starts apps: each of its apps' containers runs."""
 
@@ -131,12 +153,15 @@ def containers_of(step):
         found = looks.containers()
         if found is None:
             return UNKNOWN, 'Docker did not answer (or setup is not run as root)'
-        for app in apps:
-            state = found.get(app, ('missing', 'unknown'))[0]
+        added = new_apps(config, apps, found)
+        for app in (app for app in apps if app not in added):
+            state = state_of(app, found)
             if state in ('unknown', 'ambiguous'):
                 return UNKNOWN, f'the state of {APPS[app][0]} could not be read'
             if state != 'running':
                 return GONE, f'{APPS[app][0]} was set up before, but it is not running now'
+        if added:
+            return NEW, counted(len(added), NEW_APPS, apps=listed([APPS[app][0] for app in added]))
         return OK, 'its apps are running'
 
     return look
@@ -150,7 +175,7 @@ def tailnet(config, looks):
         return UNKNOWN, 'Tailscale is not installed'
     if tailscale.connected():
         return OK, 'connected'
-    return GONE, 'Tailscale was set up before, but this PC is not connected to it now'
+    return GONE, 'Tailscale was set up before, but this server is not connected to it now'
 
 
 def private_addresses(config, looks):
@@ -193,7 +218,15 @@ def login_signs_in(config, app):
 
     try:
         account_setup.signs_in(config, app, seconds=LOGIN_WAIT)
-    except (account_setup.HTTPFailure, account_setup.NotRunning, OSError, KeyError, TypeError, ValueError):
+    except (
+        account_setup.HTTPFailure,
+        account_setup.NotRunning,
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+        subprocess.SubprocessError,
+    ):
         return None
     except RuntimeError:
         return False
@@ -236,18 +269,18 @@ OWN_REPORT = 'a schedule whose own report says whether it ran'  # a step whose t
 # step: (its look, what stays as it is while it is set up again)
 CHECKS = {
     'storage': (drives, 'Nothing on your drives is erased.'),
-    'docker': (engine, 'Your apps and their settings are kept.'),
-    'media': (containers_of('media'), 'Your library and settings are kept.'),
-    'photos': (containers_of('photos'), 'Your photos and settings are kept.'),
-    'nextcloud': (containers_of('nextcloud'), 'Your files and settings are kept.'),
+    'docker': (engine, 'Your apps and their settings stay as they are.'),
+    'media': (containers_of('media'), 'Your library and settings stay as they are.'),
+    'photos': (containers_of('photos'), 'Your photos and settings stay as they are.'),
+    'nextcloud': (containers_of('nextcloud'), 'Your files and settings stay as they are.'),
     'tailscale': (tailnet, NOTHING_LOST),
-    'gateway_tailnet': (private_addresses, 'What you set up on your phone is kept.'),
+    'gateway_tailnet': (private_addresses, 'What you set up on your phone stays as it is.'),
     'gateway_lan': (service('nekoserver-gateway-lan.service', 'Access at home'), NOTHING_LOST),
-    'dashboard': (service('nekoserver-dashboard.socket', 'The dashboard'), 'Its settings are kept.'),
+    'dashboard': (service('nekoserver-dashboard.socket', 'The dashboard'), 'Its settings stay as they are.'),
     'accounts': (logins, 'No account is made again and no password is changed.'),
 }
 
-# The steps whose saved result is trusted, as before: no quick look that only reads can
+# The steps whose saved result is trusted: no quick look that only reads can
 # tell whether what they made is still right. (Those that depend on a step that is gone
 # are set up again with it all the same.)
 TRUSTED = {
@@ -275,6 +308,8 @@ TRUSTED = {
     'host_backup': OWN_REPORT,
     'maintenance': OWN_REPORT,
     'backup_cards': 'cards printed or saved by you',
+    'family_nest': 'its own jobs check their state each time they run',
+    'family_library': 'the dashboard\'s Family Nest page looks at its machine each time it is opened',
 }
 
 
@@ -284,7 +319,7 @@ def status_of(record):
 
 
 def looked(config, states, steps, checks=None):
-    """{step: (ok | gone | unknown, words)} for each of `steps` whose last run finished and
+    """{step: (ok | gone | new | unknown, words)} for each of `steps` whose last run finished and
     that has a look. A look that breaks is "could not check": it changes nothing."""
     checks = CHECKS if checks is None else checks
     looks = Looks(config)
@@ -299,15 +334,20 @@ def looked(config, states, steps, checks=None):
     return found
 
 
-def gone(found):
-    """{step: words} of the steps whose result is not there any more."""
-    return {step: words for step, (state, words) in found.items() if state == GONE}
+def to_set_up(found):
+    """{step: (gone | new, words)} of the steps that run again: what they made is not there
+    any more, or this release adds to it."""
+    return {step: (state, words) for step, (state, words) in found.items() if state in (GONE, NEW)}
 
 
-def said(step, words, checks=None):
-    """The one line said about a step set up again: what was found, and what is kept."""
+# What setup does with a step that runs again, by what the look found ({what}: its words).
+SETTING_UP = {GONE: '{what}: setting it up again.', NEW: '{what}: setting it up now.'}
+
+
+def said(step, state, words, checks=None):
+    """The one line said about a step that runs again: what was found, and what is kept."""
     kept = (CHECKS if checks is None else checks).get(step, (None, NOTHING_LOST))[1]
-    return f'{words}: setting it up again. {kept}'
+    return f'{filled(SETTING_UP[state], what=words)} {kept}'
 
 
 def needs(name, modules):

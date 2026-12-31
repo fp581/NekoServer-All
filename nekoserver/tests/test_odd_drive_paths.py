@@ -1,7 +1,7 @@
-"""Odd drive paths in a hand-written settings file, after 0.52.2 moved the path checks to
-where each path is used (the 0.52.2 test round, T4-1 and T4-2): each is refused as
-v0.52.1 refused it, with the same words, and before anything runs."""
+"""Odd drive paths in a hand-written settings file. Each path is checked where it is used,
+and each odd one is still refused in plain words before anything runs."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import argparse
 import importlib.util
 import os
@@ -30,9 +30,9 @@ def load_connector():
 
 class TwoSlashesTests(unittest.TestCase):
     def test_a_mounted_ssd_written_with_two_slashes_stops_setup_before_any_step(self):
-        """ "//srv/nekoserver" is the mounted SSD under another name: v0.52.1 kept the state
-        on it and its first state write stopped setup before any step ran. Keeping the
-        state in the home folder instead would run the steps (T4-1)."""
+        """ "//srv/nekoserver" is the mounted SSD under another name: the state is kept on it,
+        and its first state write stops setup before any step runs. Keeping the state in the
+        home folder instead would run the steps."""
         default = Path('/nonexistent/t4-default-state')
         args = argparse.Namespace(state_dir=str(default))
         with (
@@ -57,7 +57,7 @@ class TwoSlashesTests(unittest.TestCase):
 
 class SettingsCheckTests(unittest.TestCase):
     """The settings check refuses a drive folder written with two slashes at the start, so
-    setup stops at once with what to write, not later on "Refusing symlink path" (T5-04)."""
+    setup stops at once with what to write, not later on "Refusing symlink path"."""
 
     def test_two_slashes_at_the_start_are_refused_with_what_to_write(self):
         import json
@@ -69,7 +69,7 @@ class SettingsCheckTests(unittest.TestCase):
                     installer.validate_config({**config, key: '//srv/nekoserver-' + key})
                 self.assertEqual(
                     str(caught.exception),
-                    f'Write the drive folder with one "/" at the start, as /srv/nekoserver-{key}: //srv/nekoserver-{key}',
+                    f'The drive folder //srv/nekoserver-{key} must have only one "/" at its start: write /srv/nekoserver-{key}.',
                 )
 
     def test_one_slash_or_three_are_taken_as_before(self):
@@ -80,8 +80,8 @@ class SettingsCheckTests(unittest.TestCase):
 
 
 class NulByteTests(unittest.TestCase):
-    """A NUL byte names no folder: each check says so in its own words, as v0.52.1 did,
-    instead of ending on "embedded null byte" (T4-2)."""
+    """A NUL byte names no folder: each check says so in its own words, instead of ending on
+    "embedded null byte"."""
 
     def test_setup_keeps_the_state_in_the_folder_given(self):
         default = Path('/nonexistent/t4-default-state')
@@ -107,18 +107,20 @@ class NulByteTests(unittest.TestCase):
             connect.mounted_ssd(parser, args, {'data_mount': NUL})
         self.assertEqual(caught.exception.code, 2)
         said = ''.join(call.args[0] for call in stderr.write.call_args_list)
-        self.assertIn('Data SSD must be mounted at --data-root', said)
+        self.assertIn('The apps drive must be open at --data-root', said)
 
     def test_no_release_folders_and_no_library_folder(self):
         self.assertEqual(native_runtime.release_folders(Path(NUL)), [])
-        found, library_id, on_share = media_libraries.jellyfin_library(None, NUL, False, 'movies', 'Movies', 'movies')
+        found, library_id, on_share = media_libraries.jellyfin_library(
+            None, NUL, False, 'movies', 'Movies', 'movies', []
+        )
         self.assertEqual(
             (found, library_id, on_share),
             (
                 {
                     'check': 'jellyfin:movies',
                     'status': 'needs_setup',
-                    'reason': 'Expected HDD library folder is missing',
+                    'reason': 'The library folder on the media drive is missing. Check that the media drive is connected, then run setup again.',
                 },
                 None,
                 False,

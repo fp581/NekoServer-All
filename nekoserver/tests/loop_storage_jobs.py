@@ -1,4 +1,4 @@
-"""1.0.1 storage from the dashboard: the one erase entry point on loop devices (root tier).
+"""Storage from the dashboard: the one erase entry point on loop devices (root tier).
 
 Run as root through tests/storage-loop-tests.sh (it sets NEKOSERVER_STORAGE_TEST=1, under
 which loop devices are the only disks and the only ones erase may write to). Never part of

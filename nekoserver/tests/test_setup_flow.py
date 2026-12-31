@@ -1,6 +1,7 @@
-"""The install and first-setup flow (review of 0.39.5): which settings file the commands
+"""The install and first-setup flow: which settings file the commands
 in the docs use, and the questions and screens on the way."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import shutil
 import sys
@@ -15,9 +16,9 @@ import installer
 
 
 class SettingsFileTests(unittest.TestCase):
-    """`sudo bash install.sh --module server_os --apply` (as the docs show it) ran on the
-    template config.json, with no drives in it, and saved the answers into that file,
-    which git tracks: the next `git pull` failed."""
+    """`sudo bash install.sh --module server_os --apply` (as the docs show it) must not run
+    on the template config.json, which has no drives and is tracked by git: saving the
+    answers there would make the next `git pull` fail."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -61,8 +62,9 @@ class SettingsFileTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
-    """SELinux enforcing (Fedora's default) stopped setup only after minutes of package
-    installs and the runtime build; install.sh now asks first, and again after them."""
+    """What setup cannot run without (here SELinux enforcing on a Linux whose SELinux
+    setup has no adapter) would stop setup only after minutes of package installs and the
+    runtime build, so install.sh asks first, and again after them."""
 
     def test_what_setup_cannot_run_without_is_said_before_anything_is_installed(self):
         import io
@@ -79,13 +81,14 @@ class PreflightTests(unittest.TestCase):
         self.assertIn('setenforce 0', out.getvalue())
         self.assertNotIn('Docker', out.getvalue())  # installed later by setup itself
         self.assertNotIn('Memory', out.getvalue())  # a note, not a reason to stop
+        self.assertEqual(capabilities.missing(rows), [capabilities.SELINUX_ENFORCING], 'only SELinux stops it')
         self.assertEqual(capabilities.preflight(rows[1:], io.StringIO()), 0)
 
     def test_a_folder_older_than_the_server_is_stopped_before_it_sets_the_old_release_up(self):
-        """A VM upgraded from the dashboard (0.47.6 -> 0.47.8) and then "sudo bash
-        install.sh" in the folder downloaded for 0.47.6: setup ran the old release over the
-        new one. Now install.sh's preflight sees the newer release's runtime copy on the
-        SSD, which the installed services point at, and says to run git pull first."""
+        """A server upgraded from the dashboard, then "sudo bash install.sh" run in the older
+        folder: setup must not put the old release over the new one. install.sh's preflight
+        sees the newer release's runtime copy on the SSD, which the installed services point
+        at, and says to check that release out first."""
         import io
 
         import capabilities
@@ -111,7 +114,7 @@ class PreflightTests(unittest.TestCase):
         with mock.patch('neko_common.VERSION', '0.47.6'):
             self.assertEqual(capabilities.preflight([], out, root=root, units=units), 1)
         self.assertIn('This folder has NekoServer 0.47.6, and this server already runs 0.47.8', out.getvalue())
-        self.assertIn('git pull', out.getvalue())
+        self.assertIn('git fetch --tags && git checkout v0.47.8', out.getvalue())
         with mock.patch('neko_common.VERSION', '0.47.8'):
             self.assertEqual(capabilities.preflight([], io.StringIO(), root=root, units=units), 0)
         # A newer release's finish of a stuck monthly update points only its services at
@@ -125,7 +128,7 @@ class PreflightTests(unittest.TestCase):
         script = (Path(installer.ROOT) / 'install.sh').read_text()
         first = script.index('capabilities.py" preflight')
         self.assertLess(first, script.index('pacman -Syu --noconfirm'))  # before the system update
-        self.assertLess(first, script.index('zypper_run --quiet refresh'))
+        self.assertLess(first, script.index('|| refresh_lists'))  # the first call, not the function
         self.assertLess(first, script.index('host.py" bootstrap'))
         second = script.rindex('capabilities.py" preflight')
         self.assertLess(script.index('runtime/build.py'), second)
@@ -133,7 +136,7 @@ class PreflightTests(unittest.TestCase):
 
 
 def wizard_badge(outcome):
-    """(the badge, the label) setup sends with an outcome (wizard.OUTCOME_BADGE)."""
+    """The badge setup sends with an outcome (wizard.OUTCOME_BADGE)."""
     import wizard
 
     return wizard.OUTCOME_BADGE[outcome]
@@ -197,12 +200,12 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['posts'], [['api/start', {'choices': {}, 'reviewed': 4}]])
 
     def test_a_card_greyed_by_another_says_which_it_needs(self):
-        # 0.52.2 test round (T3b-02): with Movies and shows off, the TV card went grey and
-        # could not be pressed, and nothing said why (the TV mode opens Jellyfin; the
-        # terminal says so). Someone who wanted the TV for games read it as not possible.
+        # A card of its own that needs another (downloads through a VPN, say) is grey and
+        # cannot be pressed while that one is off, so it says why: otherwise someone reads
+        # it as not possible.
         extras = [
-            {'id': 'media_movies', 'title': 'Movies and shows - Jellyfin', 'part': 'Apps', 'needs': [], 'on': False},
-            {'id': 'tv', 'title': 'A TV connected to this PC', 'part': 'Optional extras', 'on': True},
+            {'id': 'media_movies', 'title': 'Films and shows - Jellyfin', 'part': 'Apps', 'needs': [], 'on': False},
+            {'id': 'download_vpn', 'title': 'Downloads through a VPN', 'part': 'Optional extras', 'on': True},
         ]
         extras[1]['needs'] = ['media_movies']
         extras = [{'explanation': '', 'installs': [], **extra} for extra in extras]
@@ -212,22 +215,21 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(
             seen['smallPrint'],
             [
-                ['Movies and shows - Jellyfin', []],
-                ['A TV connected to this PC', ['Needs Movies and shows - Jellyfin switched on.']],
+                ['Films and shows - Jellyfin', []],
+                ['Downloads through a VPN', ['Needs Films and shows - Jellyfin switched on.']],
             ],
         )
-        # Movies and shows switched on: the TV card is offered again; the words stay (still
+        # Films and shows switched on: the card is offered again; the words stay (still
         # true, and nothing moves).
-        seen = self.page([{**state, 'press': 'Movies and shows - Jellyfin'}])
+        seen = self.page([{**state, 'press': 'Films and shows - Jellyfin'}])
         self.assertEqual(seen['cards'][1], ['extra on', 'yes', False])
         self.assertEqual(
-            seen['smallPrint'][1], ['A TV connected to this PC', ['Needs Movies and shows - Jellyfin switched on.']]
+            seen['smallPrint'][1], ['Downloads through a VPN', ['Needs Films and shows - Jellyfin switched on.']]
         )
 
     def test_a_refused_start_gives_the_button_back_with_the_reason(self):
-        # post() took any status for a success: after the server's 409 (the settings
-        # file cannot be read right now, or setup has started) the button stayed
-        # disabled at "Starting…" and nothing said why.
+        # After the server's 409 (the settings file cannot be read right now, or setup has
+        # started) the button must not stay disabled at "Starting…" with nothing said.
         reason = "my-config.json can't be read right now: check it for a typo."
         seen = self.page([{**self.choose(), 'refuseStart': reason}], 'start')
         self.assertEqual(seen['posts'], [['api/start', {'choices': {}, 'reviewed': None}]])
@@ -235,10 +237,10 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['review']['note'], reason)
 
     def test_the_first_page_then_the_review_then_one_button(self):
-        """0.50.0, the wizard: the switches under their headings, Continue, the review of
+        """The wizard: the switches under their headings, Continue, the review of
         what will be installed with Back, and one button that starts it."""
         extras = [
-            {'id': 'media_movies', 'title': 'Movies and shows - Jellyfin', 'part': 'Apps', 'needs': [], 'on': False},
+            {'id': 'media_movies', 'title': 'Films and shows - Jellyfin', 'part': 'Apps', 'needs': [], 'on': False},
             {'id': 'media_music', 'title': 'Music - Navidrome', 'part': 'Apps', 'needs': [], 'on': True},
             # The switch inside each of the two cards: drawn in its card, offered while the card is on.
             {
@@ -257,7 +259,7 @@ class SetupWindowTests(unittest.TestCase):
                 'needs': ['media_music'],
                 'on': True,
             },
-            {'id': 'tv', 'title': 'A TV connected to this PC', 'part': 'Optional extras', 'needs': [], 'on': False},
+            {'id': 'tv', 'title': 'Steam on your TV', 'part': 'Optional extras', 'needs': [], 'on': False},
         ]
         extras = [{'explanation': '', 'installs': [], **extra} for extra in extras]
         review = {
@@ -274,18 +276,18 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(
             seen['subs'],
             [
-                ['Movies and shows - Jellyfin', 'sub-switch unavailable', 'no', True],
+                ['Films and shows - Jellyfin', 'sub-switch unavailable', 'no', True],
                 ['Music - Navidrome', 'sub-switch', 'yes', False],
             ],
         )
         self.assertEqual((seen['review']['appsHidden'], seen['review']['hidden']), (False, True))
         # The card switched on: its switch is offered, on as it was saved.
-        seen = self.page([{**state, 'press': 'Movies and shows - Jellyfin'}])
-        self.assertEqual(seen['subs'][0], ['Movies and shows - Jellyfin', 'sub-switch', 'yes', False])
+        seen = self.page([{**state, 'press': 'Films and shows - Jellyfin'}])
+        self.assertEqual(seen['subs'][0], ['Films and shows - Jellyfin', 'sub-switch', 'yes', False])
         self.assertEqual(seen['posts'], [['api/choose', {'media_movies': True}]])
-        # Pressed twice quickly: the saves go one after another, in the order pressed (review
-        # of 0.51.2: sent side by side, the first could arrive last and be the one saved).
-        seen = self.page([{**state, 'press': 'Movies and shows - Jellyfin', 'pressTwice': True}])
+        # Pressed twice quickly: the saves go one after another, in the order pressed (sent
+        # side by side, the first could arrive last and be the one saved).
+        seen = self.page([{**state, 'press': 'Films and shows - Jellyfin', 'pressTwice': True}])
         self.assertEqual(
             seen['posts'], [['api/choose', {'media_movies': True}], ['api/choose', {'media_movies': False}]]
         )
@@ -321,6 +323,14 @@ class SetupWindowTests(unittest.TestCase):
             'asking': 'daily',
             'weekdays': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
             'night_end': 6,
+            # What runs at each time, as guided_setup sends it for a server with every job.
+            'daily_said': "Every night: the nightly app backup at the time you choose, the music backup 30 minutes "
+            "before it and the server settings backup an hour after it.",
+            'weekly_name': 'Weekly USB copy',
+            'weekly_said': "Every week, onto the USB drive: your photos, your Nextcloud files, the password list and the app settings, with the Immich database backup 45 minutes before it.",
+            'monthly_said': 'On the 1st of each month, NekoServer checks every backup. It must start at night, before 06:00.',
+            'skip_label': 'Keep suggested times',
+            'kept': 'suggested',
         }
         question = {
             'seq': 7,
@@ -353,11 +363,24 @@ class SetupWindowTests(unittest.TestCase):
             [row[0] for row in seen['rows']], ['Daily backups', 'Weekly USB copy', 'Monthly check and updates']
         )
         self.assertEqual([row[1] for row in seen['rows']], [['23:30'], ['Sat', '21:00'], ['01:00']])
-        self.assertIn('music copy 30 minutes before', seen['rows'][0][2])
-        self.assertIn("Immich's database copy 45 minutes before", seen['rows'][1][2])
+        self.assertIn('music backup 30 minutes before', seen['rows'][0][2])
+        self.assertIn("the Immich database backup 45 minutes before", seen['rows'][1][2])
         self.assertIn('before 06:00', seen['rows'][2][2])
         self.assertEqual((seen['pageHidden'], seen['answerHidden']), (False, True))
-        self.assertEqual(seen['prompt'], 'When should the backups run? Times are on this PC’s clock.')
+        self.assertEqual(seen['prompt'], 'When should backups run? Times use your server’s clock.')
+        # Its skip button says what it keeps, and the note says that edits are not kept by it.
+        self.assertEqual(seen['skipLabel'], 'Keep suggested times')
+        unsent = self.page([self.backup_times_question()])
+        self.assertIn('Keep suggested times keeps the times and numbers this page opened with', unsent['note'])
+        self.assertIn('ignores any changes you make here', unsent['note'])
+        # On a later run it keeps the server's current times, and says so.
+        current = self.backup_times_question()
+        current['question']['page'].update(skip_label='Keep current times', kept='current')
+        unsent = self.page([current])
+        self.assertEqual(unsent['skipLabel'], 'Keep current times')
+        self.assertTrue(
+            unsent['note'].startswith('These are the times your server uses now. Keep current times keeps them')
+        )
         # Save sent the field the terminal is asking for as the answer, the rest with it.
         self.assertEqual(
             seen['posts'],
@@ -374,7 +397,7 @@ class SetupWindowTests(unittest.TestCase):
         )
 
     def test_the_backups_page_also_says_how_many_are_kept_and_what_goes_where(self):
-        """0.50.0, the wizard (P05): a number from 1 to 7 for each kind of nightly backup, and
+        """A number from 1 to 7 for each kind of nightly backup, and
         the table of what is backed up, on the same page as the times."""
         state = self.backup_times_question()
         page = state['question']['page']
@@ -387,16 +410,24 @@ class SetupWindowTests(unittest.TestCase):
                 'least': 1,
                 'most': 7,
                 'review': None,
-                'rule': 'An older one goes after a new one, or to make room.',
+                'said': [
+                    'Every night, NekoServer keeps the newest nightly app backups.',
+                    'An older one goes after a new one, or to make room.',
+                    'Choose from 1 to 7. This never deletes your photos, films or music.',
+                ],
             },  # fmt: skip
             {
                 'group': 'host_backup',
-                'what': 'nightly settings backups',
+                'what': 'server settings backups',
                 'value': 3,
                 'least': 1,
                 'most': 7,
                 'review': None,
-                'rule': 'An older one goes after a new one.',
+                'said': [
+                    'Every night, NekoServer keeps the newest server settings backups.',
+                    'An older one goes after a new one.',
+                    'Choose from 1 to 7. This never deletes your photos, films or music.',
+                ],
             },
         ]
         page['table'] = [
@@ -408,10 +439,12 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([state])
         self.assertEqual(
             [row[0] for row in seen['rows']][3:],
-            ['Keep the latest nightly app backups', 'Keep the latest nightly settings backups'],
+            ['Keep the latest nightly app backups', 'Keep the latest server settings backups'],
         )
         self.assertEqual([row[1] for row in seen['rows']][3:], [['3'], ['3']])
-        self.assertIn('From 1 to 7. An older one goes after a new one, or to make room. This never', seen['rows'][3][2])
+        self.assertIn(
+            'An older one goes after a new one, or to make room. Choose from 1 to 7. This never', seen['rows'][3][2]
+        )
         self.assertEqual(
             seen['backups'],
             [
@@ -419,14 +452,16 @@ class SetupWindowTests(unittest.TestCase):
                 [
                     'Photos and Nextcloud files',
                     '',
-                    'This backup is on the same drive as what it protects. If that drive fails, both are gone.',
+                    'This backup is on the same drive as the files it protects. If that drive fails, you lose both.',
                     'Not set up.',
                 ],
             ],
         )
         # A number outside the limits is said, not sent; within them it goes with the page.
         seen = self.page([{**state, 'fill': {'ask-page-keep_app_backup': '14'}}])
-        self.assertEqual((seen['posts'], seen['note']), ([], 'Keep the latest nightly app backups: from 1 to 7.'))
+        self.assertEqual(
+            (seen['posts'], seen['note']), ([], 'Keep the latest nightly app backups: enter a number from 1 to 7.')
+        )
         seen = self.page([{**state, 'fill': {'ask-page-keep_app_backup': '5'}}])
         self.assertEqual(
             (seen['posts'][0][1]['fields']['keep_app_backup'], seen['posts'][0][1]['fields']['keep_host_backup']),
@@ -437,7 +472,7 @@ class SetupWindowTests(unittest.TestCase):
         page['fields']['keep_app_backup'] = ''
         seen = self.page([{**state, 'fill': {'ask-page-daily': '23:30'}}])
         self.assertIn(
-            'This server keeps the newest 14 nightly app backups. Leave it empty to leave them as they are.',
+            'This server keeps the newest 14 nightly app backups. Leave it empty to keep them as they are.',
             seen['rows'][3][2],
         )
         self.assertEqual(seen['posts'][0][1]['fields']['keep_app_backup'], '')
@@ -471,23 +506,25 @@ class SetupWindowTests(unittest.TestCase):
     PASSWORD = {'form': 'new_password', 'fields': {'password': '', 'again': ''}, 'asking': 'password'}
 
     def test_a_password_chosen_now_is_two_hidden_fields_that_must_match(self):
-        """0.50.0, item 8: the shared-folder password, an app's own password, the backup
-        password and the dashboard PIN were two hidden prompts one after the other."""
+        """The shared-folder password, an app's own password, the backup password and the
+        dashboard PIN are two hidden fields on one page, not two prompts in a row."""
         page = {**self.PASSWORD, 'what': 'Password for the shared folders (account neko)'}
         typed = 'typed-' + 'x' * 10
         question = 'Password for the shared folders (account neko): '
         seen = self.page([self.asked(question, page, secret=True, kind='secret')])
-        self.assertEqual([row[0] for row in seen['rows']], [page['what'], 'The same again'])
+        self.assertEqual([row[0] for row in seen['rows']], [page['what'], 'Confirm password'])
         self.assertEqual(seen['fieldTypes'], [['password'], ['password']])
-        self.assertEqual(seen['prompt'], page['what'] + ': choose one, and fill it in in both boxes.')
-        self.assertEqual((seen['send'], seen['skipHidden'], seen['answerHidden']), ('Save', True, True))
-        self.assertIn('written to no log', seen['note'])
+        self.assertEqual(seen['prompt'], 'Choose a password')
+        self.assertEqual((seen['send'], seen['skipHidden'], seen['answerHidden']), ('Save password', True, True))
+        self.assertIn('never writes it to a log', seen['note'])
         # Two that differ are not sent.
         differ = {'ask-page-password': typed, 'ask-page-again': typed + 'y'}
         seen = self.page([self.asked(question, page, secret=True, kind='secret', fill=differ)])
-        self.assertEqual((seen['posts'], seen['note']), ([], 'The two do not match. Fill in both again.'))
+        self.assertEqual(
+            (seen['posts'], seen['note']), ([], 'The passwords don’t match. Enter it in both boxes again.')
+        )
         seen = self.page([self.asked(question, page, secret=True, kind='secret', fill={})])
-        self.assertEqual((seen['posts'], seen['note']), ([], 'Fill it in in both boxes.'))
+        self.assertEqual((seen['posts'], seen['note']), ([], 'Enter the password in both boxes.'))
         # Two that match go together: the first as the answer, the second with it.
         same = {'ask-page-password': typed, 'ask-page-again': typed}
         seen = self.page([self.asked(question, page, secret=True, kind='secret', fill=same)])
@@ -503,10 +540,17 @@ class SetupWindowTests(unittest.TestCase):
             seen = self.page([self.asked('PIN: ', page, secret=True, kind='secret', fill=fill)])
             return seen['note'], seen['posts']
 
-        self.assertEqual(tried('12ab56', '12ab56')[0], 'Use digits only (0-9).')
+        self.assertEqual(tried('12ab56', '12ab56')[0], 'Use digits only (0 to 9).')
         self.assertEqual(tried('12345', '12345')[0], 'Use at least 6 digits.')
         self.assertEqual(tried('123456789', '123456789')[0], 'Use at most 8 digits.')
-        self.assertEqual(tried('123456', '123457')[0], 'The two do not match. Fill in both again.')
+        self.assertEqual(tried('123456', '123457')[0], 'The PINs don’t match. Enter it in both boxes again.')
+        # The PIN's page says its length and that both may be left empty, with its own words.
+        seen = self.page([self.asked('PIN: ', pin, secret=True, kind='secret')])
+        self.assertEqual((seen['prompt'], seen['send']), ('Create a PIN', 'Save PIN'))
+        self.assertEqual([row[0] for row in seen['rows']], ['New PIN', 'Confirm PIN'])
+        self.assertTrue(
+            seen['note'].startswith('Use 6 to 8 digits, or leave both boxes empty to continue without a PIN.')
+        )
         self.assertEqual(tried('123456', '123456')[1][0][1]['text'], '123456')
         # Optional: both left empty goes on without one, as Enter does in the terminal.
         self.assertEqual(
@@ -514,13 +558,13 @@ class SetupWindowTests(unittest.TestCase):
         )
         backup = {**self.PASSWORD, 'what': 'Backup password', 'least': 8}
         self.assertEqual(tried('short', 'short', backup)[0], 'Use at least 8 characters.')
-        self.assertEqual(tried('', '', backup)[0], 'Fill it in in both boxes.')
+        self.assertEqual(tried('', '', backup)[0], 'Enter the password in both boxes.')
         # The first typed in the terminal: the page asks only for the second.
         again = {**backup, 'asking': 'again'}
         seen = self.page(
-            [self.asked('Same backup password again: ', again, secret=True, fill={'ask-page-again': 'longer-one'})]
+            [self.asked('Confirm backup password: ', again, secret=True, fill={'ask-page-again': 'longer-one'})]
         )
-        self.assertEqual([row[0] for row in seen['rows']], ['The same again'])
+        self.assertEqual([row[0] for row in seen['rows']], ['Confirm password'])
         self.assertEqual(seen['posts'][0][1]['text'], 'longer-one')
 
     def test_a_long_list_is_searched_and_picked_from(self):
@@ -537,29 +581,32 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual([row[1] for row in seen['pick']], [item['label'] for item in items])
         self.assertEqual({row[0] for row in seen['pick']}, {'radio'})  # one of them
         self.assertEqual(
-            (seen['prompt'], seen['send'], seen['skipHidden']), ('Select an indexer', 'Choose this one', False)
+            (seen['prompt'], seen['send'], seen['skipHidden']), ('Select an indexer', 'Use selected source', False)
         )
         # Nothing ticked: nothing sent.
         seen = self.page([self.asked(question, page, tick=[])])
-        self.assertEqual((seen['posts'], seen['note']), ([], 'Tick one in the list first, or press Skip for now.'))
+        self.assertEqual((seen['posts'], seen['note']), ([], 'Select a source, or press Skip for now.'))
+        # With the label its page gives (media-connect.py), the note names that button.
+        seen = self.page([self.asked(question, {**page, 'skip_label': 'Continue without a source'}, fill={})])
+        self.assertEqual(seen['note'], 'Select a source, or press Continue without a source.')
         # The row's number is the answer, as the terminal takes it.
         seen = self.page([self.asked(question, page, tick=[4])])
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '4', 'fields': {'choice': '4'}}]])
         seen = self.page([self.asked(question, page, skipPage=True)])
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '', 'skip': True}]])
-        # Several at once (item 10): tick boxes, a count, and the numbers together.
+        # Several at once: tick boxes, a count, and the numbers together.
         many = {**page, 'multiple': True}
         seen = self.page([self.asked(question, many, tick=[1, 3, 5])])
         self.assertEqual({row[0] for row in seen['pick']}, {'checkbox'})
-        self.assertEqual((seen['send'], seen['pickCount']), ('Add the selected ones', '3 selected'))
+        self.assertEqual((seen['send'], seen['pickCount']), ('Add selected sources', '3 selected'))
         self.assertEqual(seen['posts'][0][1], {'seq': 9, 'text': '1 3 5', 'fields': {'choice': '1 3 5'}})
 
     def test_the_terminals_numbered_lines_can_be_clicked(self):
-        context = ['Now choose the SSD.', '  1) sdb: 232 GB, Samsung (ext4)', '  2) sdc: 1.8 TB, WD Red (ext4)']
+        context = ['Now choose the SSD.', '  1) sdb: 232 GB, Samsung (ext4)', '  2) sdc: 2.0 TB, WD Red (ext4)']
         seen = self.page([self.asked('Number of the SSD (Enter alone stops setup here): ', context=context, choose=2)])
         self.assertEqual(
             [option[:2] for option in seen['options']],
-            [['1', 'sdb: 232 GB, Samsung (ext4)'], ['2', 'sdc: 1.8 TB, WD Red (ext4)']],
+            [['1', 'sdb: 232 GB, Samsung (ext4)'], ['2', 'sdc: 2.0 TB, WD Red (ext4)']],
         )
         self.assertEqual(seen['options'][1][2], 'option picked')
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '2'}]])
@@ -588,7 +635,7 @@ class SetupWindowTests(unittest.TestCase):
         ):
             seen = self.page([self.asked(text)])
             # In the window's words: there is no Enter key to press alone there.
-            self.assertEqual(seen['placeholder'], 'Left empty, it keeps: ' + kept, text)
+            self.assertEqual(seen['placeholder'], 'Leave it empty to use ' + kept, text)
         for text in ('Listener username: ', 'Does the NAS ask for a CHAP user name and password? [y/N]: '):
             self.assertEqual(self.page([self.asked(text)])['placeholder'], '', text)
 
@@ -602,14 +649,14 @@ class SetupWindowTests(unittest.TestCase):
         return {'form': 'retry', 'fields': {'answer': ''}, 'asking': 'answer', 'steps': steps, 'leave': leave}
 
     def test_a_step_that_failed_has_its_reason_its_fix_and_retry(self):
-        """0.50.0, item 7: a failed step said "did not finish" and its reason; trying again
-        meant running setup again."""
+        """A failed step says its reason and its fix, and can be tried again without running
+        setup again."""
         step = {'answer': 'yes', 'title': 'Docker', 'reason': 'Cannot connect to the Docker daemon', 'fix': self.FIX}
         page = self.retry_page([step], 'no')
         context = ['Docker did not finish: Cannot connect to the Docker daemon']
         question = 'Retry this step now? [yes/no]: '
         seen = self.page([self.asked(question, page, context, kind='yesno')])
-        self.assertEqual(seen['prompt'], 'Docker did not finish.')
+        self.assertEqual(seen['prompt'], 'Couldn’t finish Docker')
         self.assertEqual(
             seen['retry'],
             [
@@ -624,7 +671,7 @@ class SetupWindowTests(unittest.TestCase):
         # The cards say it all: not the terminal's lines again, nor plain Yes and No.
         self.assertEqual(
             (seen['contextHidden'], seen['yesnoHidden'], seen['send'], seen['skipHidden']),
-            (True, True, 'Not now', True),
+            (True, True, 'Continue without retrying', True),
         )
         seen = self.page([self.asked(question, page, context, kind='yesno', retry=1)])
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': 'yes'}]])
@@ -639,17 +686,17 @@ class SetupWindowTests(unittest.TestCase):
         page = self.retry_page(steps, '')
         question = 'Retry one now? Type its number (Enter alone: finish): '
         seen = self.page([self.asked(question, page)])
-        self.assertEqual(seen['prompt'], 'These steps are not finished. Each can be tried now.')
+        self.assertEqual(seen['prompt'], 'Some steps couldn’t finish. You can retry each one now.')
         self.assertEqual([card[0] for card in seen['retry']], ['Docker', 'Tailscale'])
         self.assertEqual(seen['retry'][1], ['Tailscale', 'Sign in to Tailscale', 'Retry this step'])  # no fix known
-        self.assertEqual(seen['send'], 'Finish')
+        self.assertEqual(seen['send'], 'Finish setup')
         seen = self.page([self.asked(question, page, retry=2)])
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '2'}]])
         seen = self.page([self.asked(question, page, leave=True)])
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '', 'fields': {'answer': ''}}]])
 
     def test_a_sign_in_step_has_show_login_for_each_saved_login(self):
-        """0.50.0, item 9: setup made the password, then asked the person to sign in with it."""
+        """Setup makes the password and asks the person to sign in with it, so it can show it."""
         apps = [
             {'id': 'jellyfin', 'title': 'Jellyfin administrator', 'username': 'neko_ab12'},
             {'id': 'immich', 'title': 'Immich administrator', 'username': 'me@example.org'},
@@ -667,14 +714,14 @@ class SetupWindowTests(unittest.TestCase):
             [(card['hidden'], card['password'], card['button']) for card in seen['logins']],
             [(True, None, 'Show login')] * 2,
         )
-        self.assertEqual((seen['send'], seen['skipHidden'], seen['contextHidden']), ('Go on', True, True))
+        self.assertEqual((seen['send'], seen['skipHidden'], seen['contextHidden']), ('Continue', True, True))
         self.assertEqual(seen['posts'], [])
         # Show login asks setup's own server for that one login and shows it.
         seen = self.page([self.asked(question, page, login=login, showLogin=1)])
         self.assertEqual(seen['posts'], [['api/login', {'app': 'jellyfin'}]])
         shown = seen['logins'][0]
         self.assertEqual((shown['hidden'], shown['password'], shown['button']), (False, fetched, 'Hide'))
-        # 1.0.1: the username is shown too, with a space between it and the password for a
+        # The username is shown too, with a space between it and the password for a
         # phone's camera to copy one without the other, and no QR code of either.
         self.assertEqual((shown['shownUser'], shown['apart'], shown['pictures']), ('neko_ab12', 'login-apart', 0))
         self.assertTrue(seen['logins'][1]['hidden'])
@@ -693,7 +740,7 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '', 'fields': {'answer': ''}}]])
 
     def test_download_sources_are_ticked_many_at_once_with_the_recommended_in_one_press(self):
-        """0.50.0, item 10: one indexer at a time from a numbered list, in the terminal only."""
+        """Indexers are ticked together in the window, not one at a time from a numbered list."""
         items = [
             {'label': 'Alpha', 'note': 'public, en-US, torrent'},
             {'label': 'Beta', 'note': 'private: needs an account'},
@@ -711,9 +758,9 @@ class SetupWindowTests(unittest.TestCase):
             seen['pickNotes'],
             ['public, en-US, torrent', 'private: needs an account', '', 'needs a free account, usenet'],
         )
-        self.assertEqual(seen['recommended'], ['Tick the 2 recommended', False])
+        self.assertEqual(seen['recommended'], ['Select the 2 recommended sources', False])
         self.assertEqual(
-            (seen['advice'], seen['send'], seen['pickCount']), (advice, 'Add the selected ones', '0 selected')
+            (seen['advice'], seen['send'], seen['pickCount']), (advice, 'Add selected sources', '0 selected')
         )
         # The recommended ones in one press, another ticked by hand, all sent together.
         seen = self.page([self.asked(question, page, tickRecommended=True, tick=[4])])
@@ -742,8 +789,8 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['prompt'], 'Beta needs these')
         self.assertEqual([row[0] for row in seen['rows']], ['Site address', 'API Key'])
         self.assertEqual(seen['fieldTypes'], [['text'], ['password']])
-        self.assertEqual(seen['rows'][1][2], 'Hidden, and written to no log.')
-        self.assertEqual((seen['send'], seen['skipHidden']), ('Save', False))
+        self.assertEqual(seen['rows'][1][2], 'Hidden, and setup never writes it to a log.')
+        self.assertEqual((seen['send'], seen['skipHidden']), ('Save these details', False))
         # Saved together: the field the terminal asks for as the answer, the rest with it.
         seen = self.page([self.asked(question, page, fill={'ask-page-apiKey': typed})])
         self.assertEqual(
@@ -755,29 +802,29 @@ class SetupWindowTests(unittest.TestCase):
 
     DRIVES = [
         {
-            'number': 1, 'name': 'nvme0n1', 'what': 'WD SN770, 477 GB NVMe SSD', 'state': 'the disk Linux runs from',
+            'number': 1, 'name': 'nvme0n1', 'what': 'WD SN770, 512 GB NVMe SSD', 'state': 'the system drive (the drive Linux runs from)',
             'details': 'Details: nvme0n1', 'role': '',
-            'why': 'it is the disk Linux runs from, which NekoServer never uses for your files',
+            'why': 'it is the system drive, which NekoServer never uses for your files',
         },
         {
-            'number': 2, 'name': 'sda1', 'what': 'Samsung SSD 870, 466 GB SSD, named "apps"', 'state': 'ready to use',
-            'details': 'Details: sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full', 'role': '', 'why': '',
+            'number': 2, 'name': 'sda1', 'what': 'Samsung SSD 870, 500 GB SSD, named "apps"', 'state': 'ready to use',
+            'details': 'Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full', 'role': '', 'why': '',
         },
         {
-            'number': 3, 'name': 'sdb1', 'what': 'WDC WD20EZRZ, 1.8 TB HDD, named "media"',
-            'state': 'chosen as the media and backups drive', 'details': 'Details: sdb1 on sdb; ext4, UUID hdd-0001; not open',
-            'role': 'Chosen as the media and backups drive',
-            'why': 'it is already the media and backups drive',
+            'number': 3, 'name': 'sdb1', 'what': 'WDC WD20EZRZ, 2.0 TB HDD, named "media"',
+            'state': 'chosen as the media drive', 'details': 'Details: sdb1 on sdb, ext4, UUID hdd-0001, not open',
+            'role': 'Chosen as the media drive',
+            'why': 'it is already the media drive',
         },
     ]  # fmt: skip
 
     def test_the_drives_are_cards_chosen_by_clicking(self):
-        """0.50.0, item 5: the drive questions were the terminal's numbered lines only."""
+        """The drive questions are cards in the window, not only the terminal's numbered lines."""
         names = 'The short names (sdb1) are Linux\'s own and can change at the next start.'
         page = {
             'form': 'drives', 'fields': {'choice': ''}, 'asking': 'choice', 'rows': self.DRIVES, 'skippable': False,
             'what': 'Choose the drive for your apps, photos and music (the apps drive).',
-            'needs': 'It needs at least 20 GB free (a drive of 22 GB or more). 100 GB or more is recommended.',
+            'needs': 'It needs at least 20 GB free (a drive of 23 GB or more). 100 GB or more is recommended.',
             'names': names,
         }  # fmt: skip
         question = (
@@ -794,25 +841,25 @@ class SetupWindowTests(unittest.TestCase):
             [
                 # In plain words; the filesystem and the ID are in each card's Details only.
                 {
-                    'name': '1 · WD SN770, 477 GB NVMe SSD',
-                    'facts': ['Not this one: it is the disk Linux runs from, which NekoServer never uses for your files'],
+                    'name': '1 · WD SN770, 512 GB NVMe SSD',
+                    'facts': ['Can’t be used for this: it is the system drive, which NekoServer never uses for your files'],
                     'details': 'nvme0n1', 'off': True, 'radioHidden': False,
                 },
                 {
-                    'name': '2 · Samsung SSD 870, 466 GB SSD, named "apps"',
+                    'name': '2 · Samsung SSD 870, 500 GB SSD, named "apps"',
                     'facts': ['ready to use'],
-                    'details': 'sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full', 'off': False, 'radioHidden': False,
+                    'details': 'sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full', 'off': False, 'radioHidden': False,
                 },
                 {
-                    'name': '3 · WDC WD20EZRZ, 1.8 TB HDD, named "media"',
-                    'facts': ['Not this one: it is already the media and backups drive'],
-                    'details': 'sdb1 on sdb; ext4, UUID hdd-0001; not open', 'off': True, 'radioHidden': False,
+                    'name': '3 · WDC WD20EZRZ, 2.0 TB HDD, named "media"',
+                    'facts': ['Can’t be used for this: it is already the media drive'],
+                    'details': 'sdb1 on sdb, ext4, UUID hdd-0001, not open', 'off': True, 'radioHidden': False,
                 },
             ],
         )  # fmt: skip
         # Nothing chosen: said, not sent. A card clicked: its number is the answer.
         seen = self.page([self.asked(question, page, leave=True)])
-        self.assertEqual((seen['posts'], seen['note']), ([], 'Choose a drive in the list first.'))
+        self.assertEqual((seen['posts'], seen['note']), ([], 'Select a drive in the list first.'))
         seen = self.page([self.asked(question, page, tick=[2])])
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '2', 'fields': {'choice': '2'}}]])
         # The USB backup drive may be left for later.
@@ -820,7 +867,7 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '', 'skip': True}]])
 
     def test_the_accounts_page_is_one_choice_and_a_row_for_each_app(self):
-        """0.50.0, the wizard (P04): no question per app; a row is typed in only with your
+        """The accounts page: no question per app; a row is typed in only with your
         own logins, or for an app that has data already."""
         page = {
             'form': 'accounts', 'asking': 'mode',
@@ -840,12 +887,12 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual((seen['prompt'], seen['send'], seen['skipHidden']), (page['title'], 'Save these logins', True))
         # Strong passwords made for you is chosen to begin with: Jellyfin's row only says so;
         # Immich has data already, so its current login is typed in whatever the choice, and
-        # its row comes first (1.1.0 review: the rows to fill in stood below the others).
+        # its row comes first (the rows to fill in stand above the others).
         self.assertEqual(
             seen['accounts'], [['Immich administrator', True, False], ['Jellyfin administrator', False, True]]
         )
         seen = self.page([self.asked(question, page, leave=True)])
-        self.assertEqual((seen['posts'], seen['note']), ([], 'Immich administrator: fill in the email.'))
+        self.assertEqual((seen['posts'], seen['note']), ([], 'Immich administrator: enter the email.'))
         # Your own logins: every row is typed in, and two passwords that differ are said.
         seen = self.page([self.asked(question, page, check=['ask-page-mode-2'])])
         self.assertEqual(
@@ -856,9 +903,7 @@ class SetupWindowTests(unittest.TestCase):
             'ask-page-user:immich': 'dana@example.org', 'ask-page-pass:immich': typed, 'ask-page-again:immich': typed,
         }  # fmt: skip
         seen = self.page([self.asked(question, page, check=['ask-page-mode-2'], fill=entries)])
-        self.assertEqual(
-            (seen['posts'], seen['note']), ([], 'Jellyfin administrator: the two passwords are not the same.')
-        )
+        self.assertEqual((seen['posts'], seen['note']), ([], 'Jellyfin administrator: the passwords don’t match.'))
         # All in order: one answer carries the choice and every row.
         entries['ask-page-again:jellyfin'] = typed
         seen = self.page([self.asked(question, page, check=['ask-page-mode-2'], fill=entries)])
@@ -870,7 +915,7 @@ class SetupWindowTests(unittest.TestCase):
         )
 
     def test_the_storage_page_has_a_list_for_every_line_and_sends_them_together(self):
-        """0.50.0, the wizard (P02): every drive question on one page; a drive is chosen
+        """Every drive question on one page; a drive is chosen
         in a list, no name is typed, and a drive that cannot have a role says why."""
         places = [['', 'Let setup choose'], ['ssd', 'On the drive for your apps (faster)'], ['media', 'On the other']]
         page = {
@@ -878,15 +923,15 @@ class SetupWindowTests(unittest.TestCase):
             'fields': {'data_ssd': '', 'media_hdd': '', 'usb': '', 'photos': ''},
             'title': 'Where should NekoServer store your apps and files?', 'hint': 'Choose a drive for each line.',
             'roles': [
-                {'key': 'data_ssd', 'title': 'Apps drive', 'holds': 'your apps', 'needs': 'It needs 20 GB.',
+                {'key': 'data_ssd', 'title': 'Apps drive', 'said': 'For your apps.', 'needs': 'It needs 20 GB.',
                  'optional': False, 'rows': self.DRIVES},
-                {'key': 'media_hdd', 'title': 'Backups', 'holds': 'every backup', 'needs': '',
+                {'key': 'media_hdd', 'title': 'Backups', 'said': 'For every backup.', 'needs': '',
                  'optional': False, 'rows': [{**self.DRIVES[0]}, {**self.DRIVES[1]}, {**self.DRIVES[2], 'why': ''}]},
-                {'key': 'usb', 'title': 'Offline backup', 'holds': 'the weekly copy', 'needs': '', 'optional': True,
+                {'key': 'usb', 'title': 'Offline backup', 'said': 'For the weekly copy.', 'needs': '', 'optional': True,
                  'rows': []},
             ],
             'places': [{'key': 'photos', 'title': "Immich's photos and videos", 'options': places,
-                        'beside_backup': 'Their backup is then on the same drive.'}],
+                        'beside_backup': 'The backup is then on the same drive.'}],
             'names': 'The short names are Linux\'s own.', 'network': 'SMB is not supported yet.',
         }  # fmt: skip
         question = 'Number of the drive for your apps (the apps drive) (Enter alone stops setup here): '
@@ -898,25 +943,25 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(
             lists[0]['options'],
             [
-                ['', 'Choose a drive…', False],
-                ['1', '1 · WD SN770, 477 GB NVMe SSD (not this one: it is the disk Linux runs from, which '
+                ['', 'Select a drive…', False],
+                ['1', '1 · WD SN770, 512 GB NVMe SSD (can’t be used: it is the system drive, which '
                  'NekoServer never uses for your files)', True],
-                ['2', '2 · Samsung SSD 870, 466 GB SSD, named "apps"', False],
-                ['3', '3 · WDC WD20EZRZ, 1.8 TB HDD, named "media" (not this one: it is already the media and backups drive)', True],
+                ['2', '2 · Samsung SSD 870, 500 GB SSD, named "apps"', False],
+                ['3', '3 · WDC WD20EZRZ, 2.0 TB HDD, named "media" (can’t be used: it is already the media drive)', True],
             ],
         )  # fmt: skip
         # The drive chosen: how it stands under its line, its filesystem and ID behind Details.
         ready = {**page, 'fields': {**page['fields'], 'data_ssd': '2'}}
         chosen = self.page([self.asked(question, ready)])['storage'][0]
         self.assertEqual(chosen['note'], 'ready to use')
-        self.assertEqual(chosen['details'], 'sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full')
+        self.assertEqual(chosen['details'], 'sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full')
         self.assertEqual(lists[2]['options'], [['', 'None for now', False]])  # the offline copy can wait
         self.assertEqual([option[0] for option in lists[3]['options']], ['', 'ssd', 'media'])
         # Files kept on the backups' drive: what that means is said under the line, only then.
         self.assertEqual(lists[3]['note'], '')
         beside = {**page, 'fields': {**page['fields'], 'photos': 'media'}}
         seen = self.page([self.asked(question, beside)])
-        self.assertEqual(seen['storage'][3]['note'], 'Their backup is then on the same drive.')
+        self.assertEqual(seen['storage'][3]['note'], 'The backup is then on the same drive.')
         # A group's row of the table, where there is a drive for it: the list of where its
         # apps are installed beside the list of where its files are, both sent with the page.
         install = {'key': 'install_photos', 'options': [['', 'Apps drive'],
@@ -935,12 +980,12 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([self.asked(question, ready)])
         self.assertEqual((seen['storage'][0]['value'], seen['storage'][1]['value']), ('2', ''))
         self.assertEqual(
-            seen['storage'][0]['options'][2][1], '2 · Samsung SSD 870, 466 GB SSD, named "apps" (recommended)'
+            seen['storage'][0]['options'][2][1], '2 · Samsung SSD 870, 500 GB SSD, named "apps" (recommended)'
         )
         # Nothing chosen for a line that needs a drive: said, not sent.
         seen = self.page([self.asked(question, page, leave=True)])
-        self.assertEqual((seen['posts'], seen['note']), ([], 'Choose a drive for “Apps drive” first.'))
-        # 1.1.0: the drives looked at again (one formatted or plugged in while the page was
+        self.assertEqual((seen['posts'], seen['note']), ([], 'Select a drive for “Apps drive” first.'))
+        # The drives looked at again (one formatted or plugged in while the page was
         # open), where setup offers it: its own button, which sends nothing chosen on the page.
         self.assertTrue(seen['againHidden'])
         again = {**page, 'again': True}
@@ -948,12 +993,12 @@ class SetupWindowTests(unittest.TestCase):
         self.assertFalse(seen['againHidden'])
         seen = self.page([self.asked(question, again, lookAgain=True)])
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '', 'again': True}]])
-        self.assertEqual(seen['note'], 'Looking at the drives again…')
+        self.assertEqual(seen['note'], 'Scanning for drives…')
         # A drive chosen before Back was pressed on the review is said as that.
         before = {**page, 'roles': [{**page['roles'][0], 'recommended': '2', 'before': True}, *page['roles'][1:]]}
         seen = self.page([self.asked(question, before)])
         self.assertEqual(
-            seen['storage'][0]['options'][2][1], '2 · Samsung SSD 870, 466 GB SSD, named "apps" (chosen before)'
+            seen['storage'][0]['options'][2][1], '2 · Samsung SSD 870, 500 GB SSD, named "apps" (chosen before)'
         )
         # The apps and the backups on one drive: sent (setup says what that means).
         both = {'ask-page-data_ssd': '2', 'ask-page-media_hdd': '2'}
@@ -965,7 +1010,7 @@ class SetupWindowTests(unittest.TestCase):
         with_usb = {**page, 'roles': [*page['roles'][:2], {**page['roles'][2], 'rows': usb_rows}]}
         seen = self.page([self.asked(question, with_usb, fill=offline)])
         self.assertEqual(seen['posts'], [])
-        self.assertIn('One drive cannot be both', seen['note'])
+        self.assertIn('One drive can’t be both', seen['note'])
         # Chosen: every line goes in one answer, the asked one as the terminal takes it.
         chosen = {'ask-page-data_ssd': '2', 'ask-page-media_hdd': '3', 'ask-page-photos': 'ssd'}
         seen = self.page([self.asked(question, page, fill=chosen)])
@@ -974,23 +1019,51 @@ class SetupWindowTests(unittest.TestCase):
             [['api/answer', {'seq': 9, 'text': '2', 'fields': {'data_ssd': '2', 'media_hdd': '3', 'usb': '', 'photos': 'ssd'}}]],
         )  # fmt: skip
 
+    def test_a_drives_lines_come_from_its_fields_not_its_words(self):
+        # Setup says a drive's details without their heading, the short reason it cannot
+        # be chosen, whether its caution already says how it stands, and how a role is
+        # named in a sentence: the window joins no words of its own guessing.
+        rows = [
+            {**self.DRIVES[0], 'why': 'Systemplatte. Nie.', 'why_short': 'the system one'},
+            {**self.DRIVES[1], 'state': 'bereit', 'caution': 'Achtung: Systemplatte.', 'state_in_caution': True,
+             'details': 'Angaben: sda1', 'about': 'sda1 on sda'},
+            self.DRIVES[2],
+        ]  # fmt: skip
+        places = [['', 'Apps drive'], ['drive:2', 'On a separate drive: 2']]
+        page = {
+            'form': 'storage', 'asking': 'data_ssd', 'fields': {'data_ssd': '2', 'photos': ''},
+            'title': 'Where?', 'hint': '', 'names': '', 'network': '',
+            'roles': [{'key': 'data_ssd', 'title': 'Apps-Platte', 'in_sentence': 'die Apps-Platte', 'said': 'Für die Apps.',
+                       'needs': '', 'optional': False, 'rows': rows}],
+            'places': [{'key': 'photos', 'title': 'Photos', 'options': places}],
+        }  # fmt: skip
+        seen = self.page([self.asked('Number: ', page)])
+        apps, photos = seen['storage']
+        self.assertEqual(apps['options'][1][1], '1 · WD SN770, 512 GB NVMe SSD (can’t be used: the system one)')
+        self.assertEqual((apps['note'], apps['details']), ('Achtung: Systemplatte.', 'sda1 on sda'))
+        self.assertEqual(photos['options'][1][1:], ['On a separate drive: 2 (already die Apps-Platte)', True])
+        # A drive card of its own page shows the same details.
+        cards = {'form': 'drives', 'fields': {'choice': ''}, 'asking': 'choice', 'rows': rows, 'what': 'Which?'}
+        seen = self.page([self.asked('Number: ', cards)])
+        self.assertEqual(seen['drives'][1]['details'], 'sda1 on sda')
+
     PART = {
         'form': 'part', 'fields': {'answer': '', 'done': ''}, 'asking': 'answer', 'title': 'Set up your phone',
         'question': 'Is your phone set up, and did an app open on mobile data?',
         'steps': [
             {'id': 'tailscale', 'title': 'Tailscale on the phone', 'lines': ['Install it.', 'Turn it on.'], 'done': False},
-            {'id': 'jellyfin', 'title': 'Jellyfin: movies and shows', 'lines': ['Open the app.'], 'done': True},
+            {'id': 'jellyfin', 'title': 'Jellyfin: films and shows', 'lines': ['Open the app.'], 'done': True},
             {'id': 'away_from_home', 'title': 'Check it works away from home', 'lines': ['Turn off Wi-Fi.'], 'done': False},
         ],
     }  # fmt: skip
 
     def test_a_step_of_a_part_has_a_code_for_its_app_in_each_phone_store(self):
-        """1.0.1: the codes on the page are for the phone's apps (and the address), never a password."""
+        """The codes on the page are for the phone's apps (and the address), never a password."""
         stores = [
-            {'phone': 'iPhone', 'app': 'Streamyfin', 'url': 'https://apps.apple.com/app/x', 'qr': 'data:image/svg+xml;base64,A'},
-            {'phone': 'Android', 'app': 'Streamyfin', 'url': 'https://play.google.com/x', 'qr': 'data:image/svg+xml;base64,B'},
+            {'phone': 'iPhone', 'phone_id': 'iphone', 'app': 'Streamyfin', 'url': 'https://apps.apple.com/app/x', 'qr': 'data:image/svg+xml;base64,A'},
+            {'phone': 'Android', 'phone_id': 'android', 'app': 'Streamyfin', 'url': 'https://play.google.com/x', 'qr': 'data:image/svg+xml;base64,B'},
         ]  # fmt: skip
-        steps = [{'id': 'jellyfin', 'title': 'Jellyfin: movies and shows', 'lines': ['Open it.'], 'done': False,
+        steps = [{'id': 'jellyfin', 'title': 'Jellyfin: films and shows', 'lines': ['Open it.'], 'done': False,
                   'address': 'https://neko.ts.net:8443/', 'qr': 'data:image/svg+xml;base64,C', 'login': 'jellyfin',
                   'stores': stores}]  # fmt: skip
         page = {**self.PART, 'fields': {'show': '', 'answer': '', 'done': ''}, 'asking': 'show', 'steps': steps}
@@ -1001,15 +1074,19 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(
             seen['part'][0]['stores'],
             [
-                ['iPhone: Streamyfin', 'data:image/svg+xml;base64,A', 'Streamyfin for iPhone as a QR code'],
-                ['Android: Streamyfin', 'data:image/svg+xml;base64,B', 'Streamyfin for Android as a QR code'],
+                ['Install Streamyfin on an iPhone', 'data:image/svg+xml;base64,A', 'Install Streamyfin on an iPhone'],
+                [
+                    'Install Streamyfin on an Android phone',
+                    'data:image/svg+xml;base64,B',
+                    'Install Streamyfin on an Android phone',
+                ],
             ],
         )
         # The terminal's "Show a login now?" is on this same page: its prompt and button are the part's.
         self.assertEqual((seen['prompt'], seen['send']), ('Set up your phone', 'Continue'))
 
     def test_a_part_shows_what_setup_checked_itself_above_its_steps(self):
-        """0.50.0, the wizard (P08): passed, not yet, or not known (never shown as passed)."""
+        """Passed, not yet, or not known (never shown as passed)."""
         status = [
             {'id': 'server', 'status': 'pass', 'title': 'This server is signed in to Tailscale',
              'reason': 'This server is signed in to Tailscale.', 'next': '', 'shows': ''},
@@ -1052,12 +1129,12 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(self.page([self.asked(question, self.PART, kind='yesno')])['status'], [])
 
     def test_a_part_is_one_page_with_a_sliding_yes_for_each_step(self):
-        """0.50.0, item 13: the phone was up to eight questions in a row, each a yes/no."""
+        """The phone part is one page with a switch per step, not up to eight yes/no questions."""
         question = self.PART['question'] + ' [yes/no]: '
         seen = self.page([self.asked(question, self.PART, kind='yesno')])
         self.assertEqual((seen['prompt'], seen['send'], seen['skipHidden']), ('Set up your phone', 'Continue', True))
         self.assertEqual((seen['yesnoHidden'], seen['contextHidden']), (True, True))  # no second yes/no beside it
-        self.assertTrue(seen['note'].startswith('Slide each step to yes once it is done.'))
+        self.assertTrue(seen['note'].startswith('Slide each step to “done” once you have done it.'))
         self.assertEqual(
             seen['part'],
             [
@@ -1066,8 +1143,8 @@ class SetupWindowTests(unittest.TestCase):
                     'on': False, 'off': False, 'role': 'switch', 'label': 'Done: Tailscale on the phone',
                 },
                 {
-                    'title': '2. Jellyfin: movies and shows (done last time)', 'lines': [], 'caption': 'yes',
-                    'on': True, 'off': True, 'role': 'switch', 'label': 'Done: Jellyfin: movies and shows',
+                    'title': '2. Jellyfin: films and shows (done last time)', 'lines': [], 'caption': 'done',
+                    'on': True, 'off': True, 'role': 'switch', 'label': 'Done: Jellyfin: films and shows',
                 },
                 {
                     'title': '3. Check it works away from home', 'lines': ['Turn off Wi-Fi.'], 'caption': 'not yet',
@@ -1084,13 +1161,37 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(
             seen['posts'], [['api/answer', {'seq': 9, 'text': 'yes', 'fields': {'answer': 'yes', 'done': done}}]]
         )
-        self.assertEqual([step['caption'] for step in seen['part']], ['yes', 'yes', 'yes'])
+        self.assertEqual([step['caption'] for step in seen['part']], ['done', 'done', 'done'])
         # One still off: Continue is there all the same, answers no, and says which are done.
         seen = self.page([self.asked(question, self.PART, kind='yesno', slide=['tailscale'], **{'continue': True})])
         self.assertEqual(
             seen['posts'],
             [['api/answer', {'seq': 9, 'text': 'no', 'fields': {'answer': 'no', 'done': 'tailscale jellyfin'}}]],
         )
+
+    def test_what_was_slid_on_a_part_is_kept_by_its_id_not_its_title(self):
+        question = self.PART['question'] + ' [yes/no]: '
+        page = {**self.PART, 'id': 'phone_ready'}
+        seen = self.page([self.asked(question, page, kind='yesno', slide=['tailscale'])])
+        self.assertEqual(seen['session'], {'neko-part:phone_ready:tailscale': 'yes'})
+        # The window reloaded and the part's title reads otherwise now: the switch is still on.
+        kept = {'session': seen['session']}
+        reworded = {**page, 'title': 'Your phone'}
+        seen = self.page([self.asked(question, reworded, kind='yesno', **kept)])
+        self.assertEqual([step['on'] for step in seen['part']], [True, True, False])
+
+    def test_a_mark_an_earlier_window_kept_by_the_title_is_taken_over(self):
+        # A window of 2.0.0-rc.13 or earlier kept the marks under the part's title. Reloaded
+        # as this release's window, the mark is still on and moves to the part's id.
+        question = self.PART['question'] + ' [yes/no]: '
+        page = {**self.PART, 'id': 'phone_ready'}
+        earlier = {'session': {'neko-part:Set up your phone:tailscale': 'yes'}}
+        seen = self.page([self.asked(question, page, kind='yesno', **earlier)])
+        self.assertEqual([step['on'] for step in seen['part']], [True, True, False])
+        self.assertEqual(seen['session'], {'neko-part:phone_ready:tailscale': 'yes'})
+        # A page from a setup of that release has no id: its title is the key, as it was.
+        seen = self.page([self.asked(question, self.PART, kind='yesno', **earlier)])
+        self.assertEqual([step['on'] for step in seen['part']], [True, True, False])
 
     def test_a_steps_own_question_can_be_left_for_later_and_no_other_yes_no_can(self):
         step = {'form': 'confirm_step', 'fields': {'answer': ''}, 'asking': 'answer'}
@@ -1102,9 +1203,9 @@ class SetupWindowTests(unittest.TestCase):
         self.assertFalse(seen['skipShown'])
 
     def test_a_question_has_its_own_words_and_buttons_in_the_window(self):
-        """0.50.0, item 13 redone: the window showed the terminal's line ("... [yes/no]:",
-        "Type 1 or 2", "Enter alone skips"). Each question now has a title, a hint and
-        buttons that say what they do; nothing in the window tells anyone to type."""
+        """The window does not show the terminal's line ("... [yes/no]:", "Type 1 or 2",
+        "Enter alone skips"): each question has a title, a hint and buttons that say what
+        they do; nothing in the window tells anyone to type."""
         import questions
 
         def asked(key, choices=None, leave=False, **more):
@@ -1117,7 +1218,9 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([asked('tailscale_connected', leave=True)])
         self.assertEqual(seen['prompt'], 'Is this server connected to Tailscale?')
         self.assertTrue(seen['note'].startswith('The Tailscale page in your browser says so'))
-        self.assertEqual(seen['choices'], [['Yes, it is connected', 'primary'], ['Not yet', 'secondary']])
+        self.assertEqual(
+            seen['choices'], [['Yes, it is connected', 'primary'], ['Not yet, show the steps again', 'secondary']]
+        )
         self.assertEqual((seen['sendHidden'], seen['yesnoHidden'], seen['answerHidden']), (True, True, True))
         self.assertEqual((seen['skipHidden'], seen['skipLabel'], seen['contextHidden']), (False, 'Skip for now', True))
         seen = self.page([asked('tailscale_connected', leave=True, pressChoice=2)])
@@ -1144,7 +1247,7 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['prompt'], 'Does your alerts topic have an access token? Paste it here')
         self.assertEqual(
             (seen['send'], seen['sendHidden'], seen['skipHidden'], seen['skipLabel']),
-            ('Save', False, False, 'It has none'),
+            ('Save token', False, False, 'Continue without a token'),
         )
         seen = self.page([asked('alerts_token', fill={'ask-page-answer': 'pasted-here'})])
         self.assertEqual(seen['posts'][0][1]['text'], 'pasted-here')
@@ -1155,8 +1258,8 @@ class SetupWindowTests(unittest.TestCase):
         self.assertFalse(seen['contextHidden'])
 
     def test_an_answer_that_was_not_delivered_can_be_sent_again(self):
-        """The setup review (S8): when sending an answer failed, the window's buttons and
-        fields stayed off, and the same question on the next polls did not bring them back."""
+        """When sending an answer fails, the window's buttons and fields come back on, so
+        the same question can be answered again."""
         question = self.asked('Username for the shared folders [neko]: ')
         # Sent and delivered: the controls are off until the next question, as before.
         seen = self.page([{**question, 'fill': {'ask-input': 'me'}}, question])
@@ -1166,15 +1269,13 @@ class SetupWindowTests(unittest.TestCase):
         lost = {**question, 'failAnswer': 1, 'fill': {'ask-input': 'me'}}
         seen = self.page([lost, question])
         self.assertEqual(seen['askOff'], [])
-        self.assertEqual(
-            seen['note'], 'Could not reach setup, so that was not sent. Try again, or answer in the terminal.'
-        )
+        self.assertEqual(seen['note'], 'Setup didn’t receive your answer. Try again here or answer in the terminal.')
         seen = self.page([lost, {**question, 'fill': {'ask-input': 'me'}}, question])
         self.assertEqual(len(seen['posts']), 2)
-        self.assertEqual(seen['note'], 'Sent. Setup goes on in a moment…')
+        self.assertEqual(seen['note'], 'Sent. Setup continues in a moment…')
 
     def test_a_menu_of_its_own_shows_its_name_and_the_terminals_words(self):
-        """The recovery menu and the uninstaller in the window (0.50.0): no steps, no
+        """The recovery menu and the uninstaller in the window: no steps, no
         switches; what the terminal said, and the menu's questions."""
         lines = ['What do you want to get back?', '  1. Photos and videos (Immich)', '  0. Quit']
         state = {
@@ -1184,9 +1285,10 @@ class SetupWindowTests(unittest.TestCase):
             'session': {'title': 'NekoServer recovery', 'lines': lines},
         }
         seen = self.page([state])
-        self.assertEqual(seen['now'], ['IN THE TERMINAL TOO', 'NekoServer recovery', '\n'.join(lines), 'said'])
+        self.assertEqual(seen['now'], ['Also in the terminal', 'NekoServer recovery', '\n'.join(lines), 'said'])
         self.assertEqual((seen['stepsHidden'], seen['running'], seen['progressHidden']), (True, 'running alone', True))
         self.assertEqual(seen['badge'], 'Working…')
+        self.assertEqual(seen['badgeState'], 'working')
         # A question of the menu is asked as setup's own are, under the menu's name.
         asked = {
             **state,
@@ -1201,7 +1303,7 @@ class SetupWindowTests(unittest.TestCase):
             'choose': 1,
         }
         seen = self.page([asked])
-        self.assertEqual(seen['askLabel'], 'A QUESTION · NekoServer recovery')
+        self.assertEqual(seen['askLabel'], 'Question · NekoServer recovery')
         self.assertEqual(seen['options'][0][:2], ['1', 'Photos and videos (Immich)'])
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 3, 'text': '1'}]])
         # Setup's own run is drawn as before: its steps, two columns.
@@ -1210,7 +1312,7 @@ class SetupWindowTests(unittest.TestCase):
 
     def test_the_pages_rows_go_when_a_plain_question_follows(self):
         # The rows' inputs are `required` and sit in the same form as the plain answer:
-        # left behind hidden, they blocked every later Send.
+        # left behind hidden, they would block every later Send.
         plain = self.backup_times_question()
         plain['question'] = {
             'seq': 8,
@@ -1228,15 +1330,15 @@ class SetupWindowTests(unittest.TestCase):
             **self.choose(),
             'phase': 'finished',
             'steps': [{'id': 'a', 'title': 'A', 'status': 'success'}],
-            'finish': ['  NekoServer is almost ready'],
+            'finish': ["  Setup isn't finished yet"],
             'complete': False,
         }
-        self.assertEqual(self.page([done])['title'], 'NekoServer is almost ready')
-        self.assertEqual(self.page([{**done, 'complete': True}])['title'], 'NekoServer is ready')
+        self.assertEqual(self.page([done])['title'], "Setup isn't finished yet")
+        self.assertEqual(self.page([{**done, 'complete': True}])['title'], 'Setup complete')
 
     def test_the_finishing_pages_heading_stays_on_every_render(self):
         # The window renders each state it fetches: the page's heading (what was checked)
-        # stayed only until the next fetch put the terminal's title back.
+        # must survive the next fetch, not give way to the terminal's title.
         import finish_page
         import wizard
 
@@ -1256,32 +1358,28 @@ class SetupWindowTests(unittest.TestCase):
             **self.choose(),
             'phase': 'finished',
             'steps': [{'id': 'a', 'title': 'A', 'status': 'success'}],
-            'finish': ['  NekoServer is almost ready'],
+            'finish': ["  Setup isn't finished yet"],
             'complete': False,
-            'title': 'NekoServer is almost ready',
+            'title': "Setup isn't finished yet",
             'finish_page': page,
         }
-        self.assertEqual(self.page([done, done])['title'], 'Not finished yet. What is left is listed below.')
+        self.assertEqual(self.page([done, done])['title'], "Setup isn't finished yet. What is left is listed below.")
 
-    def test_the_badge_and_the_label_say_the_runs_one_outcome(self):
-        """The badge came from the terminal's verdict and the heading from the finishing
-        page's: "Ready" stood beside "Setup is incomplete", and the label said FINISHED
-        whatever happened."""
+    def test_the_badge_adds_to_the_heading_and_never_contradicts_it(self):
+        """The badge goes by the run's one outcome, and is shown only where it says something the
+        heading does not: "Setup isn't finished yet" needs no "Not finished" beside it."""
         done = {**self.choose(), 'phase': 'finished', 'steps': [], 'finish': ['x'], 'title': 'x', 'complete': True}
-        for outcome, badge, label in (
-            ('ready', 'Ready', 'FINISHED'),
-            ('pending', 'Needs you', 'NOT FINISHED YET'),
-            ('attention', 'Needs fixing', 'NEEDS ATTENTION'),
-        ):
+        for outcome, badge in (('ready', ''), ('pending', ''), ('attention', 'Action required')):
             with self.subTest(outcome):
-                said = dict(zip(('badge', 'label'), wizard_badge(outcome)))
-                seen = self.page([{**done, 'outcome': {'outcome': outcome, 'optional': 0, **said}}])
-                self.assertEqual((seen['badge'], seen['label']), (badge, label))
-        # A window of an older setup, without the outcome: the verdict, and never FINISHED unless ready.
+                said = {'outcome': outcome, 'optional': 0, 'badge': wizard_badge(outcome)}
+                seen = self.page([{**done, 'outcome': said}])
+                self.assertEqual(seen['badge'], badge)
+                self.assertEqual(seen['badgeState'], outcome)
+        # Without the outcome: setup's verdict, and never "Setup complete" unless it is.
         seen = self.page([{**done, 'complete': False}])
-        self.assertEqual((seen['badge'], seen['label']), ('Needs you', 'NOT FINISHED YET'))
+        self.assertEqual((seen['badge'], seen['badgeState']), ('', 'pending'))
         seen = self.page([{**done, 'stopped': True, 'complete': False}])
-        self.assertEqual((seen['badge'], seen['label']), ('Stopped', 'STOPPED'))
+        self.assertEqual((seen['badge'], seen['badgeState']), ('Stopped', 'stopped'))
 
     def test_the_finishing_page_says_what_is_left_and_tries_a_step_again(self):
         import finish_page
@@ -1299,32 +1397,36 @@ class SetupWindowTests(unittest.TestCase):
             'title': 'x',
             'finish_page': page,
             'question': waiting,
-            'outcome': {'outcome': 'attention', 'optional': 1, 'badge': 'Needs fixing', 'label': 'NEEDS ATTENTION'},
+            'outcome': {'outcome': 'attention', 'optional': 1, 'badge': 'Action required', 'label': 'Something failed'},
         }
-        seen = self.page([done, {**done, 'finishRetry': True}])
+        # The same page comes back with a new question when the try was refused or failed
+        # the same way: the button can be pressed again.
+        again = {**done, 'question': {**waiting, 'seq': 42}, 'finishRetry': True}
+        seen = self.page([done, {**done, 'finishRetry': True}, again])
         self.assertIn(['api/answer', {'seq': 41, 'text': 'docker'}], seen['posts'])
+        self.assertIn(['api/answer', {'seq': 42, 'text': 'docker'}], seen['posts'])
         text = seen['finishText']
         for words in (
-            'Needs fixing',
+            'Failed',
             finish_page.TODO_SAID['retry_step'],
             finish_page.TODO_SAID['enter_login'],
-            'Optional',
+            'Optional, to finish later',
             'At home: ',
             'https://192.168.1.20:8096/',
-            'not checked from here',
-            'Your apps at home (the app menu)',
+            'Not tested yet.',
+            'App menu at home',
             'Coming back later',
             finish_page.DEVICES_SAID,
         ):
             self.assertTrue([t for t in text if words in t], words)
-        # What is needed comes before the optional extras.
-        first = next(i for i, t in enumerate(text) if t == 'Still waiting for you')
-        self.assertLess(first, next(i for i, t in enumerate(text) if t == 'Optional'))
+        # What the person must do comes before the optional extras.
+        first = next(i for i, t in enumerate(text) if t == 'Action required')
+        self.assertLess(first, next(i for i, t in enumerate(text) if t == 'Optional, to finish later'))
 
 
 class SavedSettingsTests(unittest.TestCase):
-    """After Linux is reinstalled, setup made new settings before it could see the SSD
-    and then wrote them over the copy kept there, the one recovery needs."""
+    """After Linux is reinstalled, setup must not make new settings before it can see the
+    SSD and then write them over the copy kept there, the one recovery needs."""
 
     def test_the_earlier_settings_are_kept_beside_the_new_ones(self):
         from modules import recovery
@@ -1448,8 +1550,8 @@ class DockerOrderTests(unittest.TestCase):
 
 
 class DriveLayoutTests(unittest.TestCase):
-    """Btrfs pools over several drives stopped setup ("Duplicate filesystem UUID"), and
-    encrypted, LVM and RAID drives were never offered."""
+    """Btrfs pools over several drives are taken (not stopped at "Duplicate filesystem
+    UUID"), and encrypted, LVM and RAID drives are offered."""
 
     def setUp(self):
         from modules import storage
@@ -1460,8 +1562,8 @@ class DriveLayoutTests(unittest.TestCase):
         profiles.start()
         self.addCleanup(profiles.stop)
 
-    # Owner review of 0.40.2: a Btrfs pool's size was its first drive's, so the same
-    # 32 GB + 4 TB pool listed the other way round went from "too small" to "big enough".
+    # A Btrfs pool's size is the whole pool's, not its first drive's: the same 32 GB + 4 TB
+    # pool listed the other way round must not go from "too small" to "big enough".
     def pool_both_ways(self, profiles=None, statvfs=None, mountpoint=None):
         """The pool of a 32 GB and a 4 TB drive, as discovered with the drives listed in
         each order."""
@@ -1496,7 +1598,7 @@ class DriveLayoutTests(unittest.TestCase):
 
         mirrored = self.pool_both_ways(profiles={'RAID1'})
         self.assertEqual(storage.size_bytes(mirrored['size']), 32 * 1024**3)
-        self.assertIn('keeping its data as RAID1', mirrored['size_note'])
+        self.assertIn('stores its data as RAID1', mirrored['size_note'])
         self.assertFalse(storage.big_enough(mirrored, storage.sizes('media_hdd')[0]))
         single = self.pool_both_ways(profiles={'SINGLE'})
         self.assertEqual(storage.size_bytes(single['size']), (4 * 1024 + 32) * 1024**3)
@@ -1519,9 +1621,9 @@ class DriveLayoutTests(unittest.TestCase):
         [row] = drive_table.rows(inventory, config)
         self.assertEqual(
             drive_table.verdict(row, 'media_hdd', config),
-            'it is too small: the media and backups drive needs a drive of at least 54 GB (50 GB free once formatted)',
+            'it is too small, because the media drive needs a drive of at least 58 GB (50 GB free once formatted)',
         )
-        with self.assertRaisesRegex(RuntimeError, 'No drive here can be the media and backups drive'):
+        with self.assertRaisesRegex(RuntimeError, 'No drive here can be the media drive'):
             storage.choose_new(config, [row], 'media_hdd', lambda q: '', lambda s: None)
 
     def test_a_mounted_pool_counts_what_the_pool_itself_reports(self):
@@ -1530,7 +1632,7 @@ class DriveLayoutTests(unittest.TestCase):
         reported = mock.Mock(f_blocks=1000, f_bfree=900, f_bavail=700, f_frsize=1024**3 // 25)
         pool = self.pool_both_ways(statvfs=lambda folder: reported, mountpoint='/run/media/neko/pool')
         self.assertEqual(storage.size_bytes(pool['size']), 800 * (1024**3 // 25))
-        self.assertIn('usable space as the pool itself reports it', pool['size_note'])
+        self.assertIn('the usable space is what the pool itself reports', pool['size_note'])
 
     def test_usable_space_by_data_profile(self):
         from modules import storage
@@ -1606,11 +1708,11 @@ class DriveLayoutTests(unittest.TestCase):
             ]
         }
         devices = {'sdb1': 'dev-1', 'sdc1': 'dev-1'}
-        with self.assertRaisesRegex(RuntimeError, 'cloned drives'):
+        with self.assertRaisesRegex(RuntimeError, 'one is a copy .a clone. of the other'):
             storage.discover_filesystems(inventory, devices.get)
         # A device ID blkid could not read (no sudo) still stops setup, but the drives are
         # not called copies: it says what could not be read, and to use sudo.
-        with self.assertRaisesRegex(RuntimeError, r'Could not read the Btrfs device ID of /dev/sdc1.*sudo') as caught:
+        with self.assertRaisesRegex(RuntimeError, r'could not read the Btrfs device ID of /dev/sdc1.*sudo') as caught:
             storage.discover_filesystems(inventory, {'sdb1': 'dev-1'}.get)
         self.assertNotIn('clone', str(caught.exception))
 
@@ -1646,7 +1748,7 @@ class DriveLayoutTests(unittest.TestCase):
         inventory = {
             'blockdevices': [self.disk('sdb', self.fs('sdb1', 'same')), self.disk('sdc', self.fs('sdc1', 'same'))]
         }
-        with self.assertRaisesRegex(RuntimeError, 'cloned drives'):
+        with self.assertRaisesRegex(RuntimeError, 'one is a copy .a clone. of the other'):
             storage.discover_filesystems(inventory)
 
     def test_the_systems_own_btrfs_raid_is_never_offered(self):
@@ -1675,7 +1777,7 @@ class DriveLayoutTests(unittest.TestCase):
             self.assertIs(storage.whole(device, sys_block=d), device)
             (md / 'degraded').write_text('1\n')
             (md / 'dev-sdb1' / 'state').write_text('faulty\n')
-            with self.assertRaisesRegex(RuntimeError, 'md0 has lost a drive .*sdb1'):
+            with self.assertRaisesRegex(RuntimeError, 'md0 has lost a drive: sdb1 failed'):
                 storage.whole(device, sys_block=d)
             # Not an array: nothing in /sys is read for it.
             self.assertEqual(storage.whole({'name': 'sdc1', 'kind': 'part'}, sys_block=d)['name'], 'sdc1')
@@ -1689,7 +1791,7 @@ class DriveLayoutTests(unittest.TestCase):
             (md / 'degraded').write_text('1\n')
             with mock.patch.object(storage, 'findmnt', return_value='/dev/md0[/@data]'):
                 note = storage.raid_note('/srv/nekoserver', sys_block=d)
-            self.assertIn('one copy fewer', note)
+            self.assertIn('less protected', note)
             self.assertIn('md0', note)
             with mock.patch.object(storage, 'findmnt', return_value='/dev/sdb1'):
                 self.assertIsNone(storage.raid_note('/srv/nekoserver', sys_block=d))
@@ -1746,15 +1848,15 @@ class SharedLockTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d:
             config = {'data_mount': d}  # an empty mount point: the SSD is not mounted
-            with self.assertRaisesRegex(RuntimeError, 'not mounted'), recovery_tools.lock(config, changes_apps=False):
+            with self.assertRaisesRegex(RuntimeError, 'not open at'), recovery_tools.lock(config, changes_apps=False):
                 pass
             self.assertFalse((Path(d) / 'installer').exists())
 
 
 class FstabTests(unittest.TestCase):
     def test_a_line_for_the_drive_or_folder_written_another_way_is_found(self):
-        # Only "UUID=<uuid>" and the exact folder text were recognised, so a second line
-        # was added: the first one wins at boot and mounts something else there.
+        # Lines written other ways are recognised too: a second line added beside one would
+        # lose at boot to the first, which mounts something else there.
         from modules import storage
 
         entry = storage.fstab_line('abcd-1234', 'ext4', '/srv/nekoserver')
@@ -1876,7 +1978,7 @@ class FstabTests(unittest.TestCase):
         with mock.patch.object(storage, 'call', call):
             storage.mount_target('/mnt/nekoserver-media', 'p-1', 'btrfs', said.append)
         self.assertEqual(seen[-1], ['mount', '-o', 'degraded', '/mnt/nekoserver-media'])
-        self.assertIn('mounted on the drives left (degraded)', said[0])
+        self.assertIn('opened the pool on the drives left (degraded)', said[0])
         # A whole pool that still fails to mount: the failure stands, nothing is forced.
         seen, answers = [], {'show': whole}
         with mock.patch.object(storage, 'call', call), self.assertRaises(RuntimeError):
@@ -1912,7 +2014,9 @@ class DockerSettingsTests(unittest.TestCase):
             return mock.Mock(returncode=0, stdout='/usr/bin/dockerd -H fd://')
 
         with mock.patch.object(docker.shutil, 'which', return_value='/usr/bin/dockerd'):
-            with self.assertRaisesRegex(RuntimeError, 'refuses the new'):
+            with self.assertRaisesRegex(
+                RuntimeError, "does not accept the settings.*Docker's settings were not changed"
+            ):
                 docker.validate_daemon({'nope': 1}, run=run)
 
             # Docker before 23 has no --validate: not taken for a refusal.
@@ -1945,12 +2049,12 @@ class SambaShareTests(unittest.TestCase):
 
         self.assertEqual(samba.validate_share('Media', 'library/My Movies'), Path('library/My Movies'))
         for bad in ('library\n   root preexec = /bin/sh -c x', 'library/%U', 'a\\b'):
-            with self.assertRaisesRegex(RuntimeError, 'may use only'):
+            with self.assertRaisesRegex(RuntimeError, 'its name may have only'):
                 samba.validate_share('Media', bad)
 
     def test_samba_shares_exactly_the_folders_named(self):
-        # Seen with testparm: [global] swallowed the share, [Media] and [media] became one
-        # share (the last one's folder), and "films " shared the folder "films".
+        # Refused, because Samba (as testparm reads it) would swallow a share named [global],
+        # make [Media] and [media] one share, and share the folder "films" for "films ".
         from modules import samba
 
         def config(shares):
@@ -2035,7 +2139,7 @@ class AccountStoreTests(unittest.TestCase):
             with (
                 mock.patch.object(account_store, 'check_parent'),
                 mock.patch.object(account_store, 'private'),
-                self.assertRaisesRegex(RuntimeError, 'Incomplete account store'),
+                self.assertRaisesRegex(RuntimeError, 'The saved app logins are incomplete'),
             ):
                 account_store.load({'data_mount': d})
 
@@ -2052,9 +2156,9 @@ class AccountStoreTests(unittest.TestCase):
                 mock.patch.object(account_store, 'folder', return_value=outside),
                 mock.patch.object(account_store, 'check_parent') as looked,
             ):
-                with self.assertRaisesRegex(RuntimeError, 'must lie on the app SSD'):
+                with self.assertRaisesRegex(RuntimeError, 'must be on the apps drive'):
                     account_store.load(config)
-                with self.assertRaisesRegex(RuntimeError, 'must lie on the app SSD'):
+                with self.assertRaisesRegex(RuntimeError, 'must be on the apps drive'):
                     account_store.save(config, value)
             looked.assert_not_called()
             self.assertEqual(list(Path(elsewhere).iterdir()), [])
@@ -2129,15 +2233,16 @@ if __name__ == '__main__':
 
 
 class StaleProfileTests(unittest.TestCase):
-    """A settings file keeps the profiles it was made with: on a server set up before
-    0.28.7 the desktop step (and before 0.24.1 the graphics-chip video step) never ran,
-    and the finishing screen still said "ready"."""
+    """A settings file keeps the profiles it was made with, so steps added to the template
+    later are merged in: otherwise they never run on an older server, and the finishing
+    screen still says "ready"."""
 
     def setUp(self):
         self.template = json.loads((installer.ROOT / 'config.json').read_text())
         self.old = json.loads(json.dumps(self.template))
-        self.old['project_name'] = 'NekoServer v0.23.1'
         full = self.old['profiles']['full']
+        # The record of the steps the file's own template had: all but the two added since.
+        self.old['profile_steps_known'] = {'full': [s for s in full if s not in ('desktop', 'hardware_video')]}
         for step in ('desktop', 'hardware_video', 'samba'):  # samba: taken out by its owner
             full.remove(step)
 
@@ -2149,7 +2254,7 @@ class StaleProfileTests(unittest.TestCase):
         self.assertTrue(changed)
         self.assertIn('desktop', full)
         self.assertIn('hardware_video', full)
-        self.assertNotIn('samba', full)  # in the 0.23.1 template already: taken out on purpose
+        self.assertNotIn('samba', full)  # in the old template already: taken out on purpose
         self.assertLess(full.index('dashboard'), full.index('desktop'))  # in the template's order
         self.assertEqual(len(lines), 2)
         # Taken out again after the merge: the record now knows it, so it stays out.

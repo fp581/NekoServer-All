@@ -1,4 +1,4 @@
-"""Wizard specification T31: the recovery menu and the drive repair never appear on the
+"""The recovery menu and the drive repair never appear on the
 way through an install or an update. Only  install.sh --recover  opens them.
 
 What breaks each test (one line each):
@@ -14,6 +14,7 @@ What breaks each test (one line each):
   test_install_sh_turns_recovery_on_only_for_its_own_option.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
 import re
 import sys

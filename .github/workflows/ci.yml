@@ -32,6 +32,8 @@ jobs:
         working-directory: ${{ env.RELEASE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
         with:
           python-version: ${{ matrix.python }}
@@ -42,7 +44,7 @@ jobs:
       # server has after install.sh: built here the same way (and skipped where none is).
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
-          toolchain: "1.85"
+          toolchain: "1.89"
       - name: Build the runtime for this PC
         run: python3 runtime/build.py
       - name: Compile every module
@@ -55,12 +57,16 @@ jobs:
       - name: Layout of the dashboard, the setup window and the shell scripts
         # Prettier (.prettierrc.json) and shfmt, pinned like ruff; `npx prettier@3.3.3 --write <file>`
         # and `shfmt -i 2 -ci -w <file>` put a file right.
-        run: |
+        run: | # zizmor: ignore[adhoc-packages] - prettier at an exact version, install scripts off, CI layout check only
           npm install --prefix "$RUNNER_TEMP/prettier" --no-package-lock --no-audit --no-fund --ignore-scripts prettier@3.3.3
           "$RUNNER_TEMP/prettier/node_modules/.bin/prettier" --check "dashboard/*.{js,css,html}" "setup-gui/*.{js,css,html}"
-          # Tried again: GitHub's release downloads answered 618 twice on 2026-12-01.
+          # Tried again: GitHub's release downloads sometimes fail for a moment.
           curl -sSf --retry 5 --retry-all-errors --retry-delay 10 --proto '=https' --proto-redir '=https' -L https://github.com/mvdan/sh/releases/download/v3.7.0/shfmt_v3.7.0_linux_amd64 -o "$RUNNER_TEMP/shfmt"
           chmod +x "$RUNNER_TEMP/shfmt" && "$RUNNER_TEMP/shfmt" -i 2 -ci -d install.sh uninstall.sh
+      - name: The releases an upgrade can start from
+        # Only their files, not the history: test_older_releases.py runs their own checks on
+        # what this release writes.
+        run: python tests/older_releases.py | xargs git fetch --quiet --depth 1 origin
       - name: Unit tests
         run: python -m unittest discover -s tests -v
 
@@ -78,6 +84,8 @@ jobs:
         working-directory: ${{ env.RELEASE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
         with:
           python-version: "3.13"
@@ -89,16 +97,14 @@ jobs:
         working-directory: .
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
-          toolchain: "1.85"
+          toolchain: "1.89"
       - name: Build the runtime for this PC
         run: python3 runtime/build.py
       - name: Playwright and its Chromium, pinned
-        # The install fetches from apt and Playwright's download host. On 2026-11-23 apt-get
-        # update stalled on archive.ubuntu.com for 18 minutes: apt now gives up on a silent
-        # server after 30 s, and an install that still stalls is stopped and tried again.
-        # On 2026-11-29 the runner's own Ubuntu mirror (us-east-1.ec2.archive.ubuntu.com)
-        # answered nothing for both tries and the job failed with no test run: from the
-        # second try on, apt asks Ubuntu's main archive instead, and there are three tries.
+        # The install fetches from apt and Playwright's download host, and an Ubuntu mirror
+        # can stall or stay silent. So apt gives up on a silent server after 30 s, a stalled
+        # install is stopped and tried again (three tries), and from the second try on apt
+        # asks Ubuntu's main archive instead of the runner's own mirror.
         timeout-minutes: 10
         run: |
           printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\n' |
@@ -112,7 +118,7 @@ jobs:
             echo "::warning title=Playwright::install try $try stopped or failed"
             sudo pkill -x apt-get || true  # a stalled apt-get would hold apt's lock
             sudo dpkg --configure -a || true  # an install stopped halfway is finished first
-            # The runner's list of mirrors, when it has one: the main archive alone from now on.
+            # The runner's list of mirrors, when it has one: the main archive alone for the next tries.
             if [ -f /etc/apt/apt-mirrors.txt ]; then
               printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\n' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
               sudo apt-get update -qq || true
@@ -135,6 +141,8 @@ jobs:
         working-directory: ${{ env.RELEASE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
         with:
           python-version: "3.13"
@@ -160,6 +168,8 @@ jobs:
       NEKO_BIND: 127.0.0.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - name: docker compose config
         run: for f in compose/*.yaml; do echo "::group::$f"; docker compose -f "$f" config -q; echo "::endgroup::"; done
 
@@ -171,6 +181,8 @@ jobs:
         working-directory: ${{ env.RELEASE_DIR }}/runtime
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -187,6 +199,71 @@ jobs:
             exit 1
           fi
 
+  rust-static:
+    # The same tests on the build servers get: a release carries the static musl build,
+    # whose C library and Rust standard library answer some questions differently (the
+    # creation time of a file is unknown there). A test that passes only on the runner's
+    # own C library proves nothing about a server.
+    name: Rust runtime (static build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ env.RELEASE_DIR }}/runtime
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: x86_64-unknown-linux-musl
+      - name: A musl C compiler (SQLite, in the runtime, is C)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: cargo test --locked --target x86_64-unknown-linux-musl
+        # A failing test is also named as an annotation, readable without the full log.
+        run: |
+          set -o pipefail
+          if ! cargo test --locked --target x86_64-unknown-linux-musl 2>&1 | tee "$RUNNER_TEMP/rust-tests.log"; then
+            grep -E "^test .* FAILED$|panicked at|^thread '.*' panicked|assertion" "$RUNNER_TEMP/rust-tests.log" \
+              | head -20 | sed 's/^/::error title=Rust test (static build)::/'
+            exit 1
+          fi
+
+  family-nest:
+    # Family Nest with the real tools (tests/nest-real-tests.sh): restic and rest-server
+    # built from their tagged sources (Go is on the runner), slots made as a host makes
+    # them (ext4 in a loop device, so as root). Acceptance tests 1 (on one machine), 3
+    # and 4; test 2 takes about 20 minutes and runs by hand (NEST_LONG=1).
+    name: Family Nest (restic, rest-server)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ env.RELEASE_DIR }}/runtime
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: restic 0.18.1 and rest-server 0.14.0
+        run: |
+          go version
+          # Each built from its tag with its own go.sum (-mod=readonly: no other versions).
+          git clone --quiet --depth 1 --branch v0.18.1 https://github.com/restic/restic "$RUNNER_TEMP/restic"
+          git clone --quiet --depth 1 --branch v0.14.0 https://github.com/restic/rest-server "$RUNNER_TEMP/rest-server"
+          (cd "$RUNNER_TEMP/restic" && go build -mod=readonly -o "$RUNNER_TEMP/bin/restic" ./cmd/restic)
+          (cd "$RUNNER_TEMP/rest-server" && go build -mod=readonly -o "$RUNNER_TEMP/bin/rest-server" ./cmd/rest-server)
+          sudo apt-get install -y --no-install-recommends apache2-utils dosfstools exfatprogs
+      - name: Build the tests
+        run: cargo test --locked --no-run
+      - name: Family Nest tests
+        run: |
+          sudo RESTIC="$RUNNER_TEMP/bin/restic" REST_SERVER="$RUNNER_TEMP/bin/rest-server" \
+            BIN="$(cargo test --locked --no-run --color never 2>&1 | sed -n 's/^ *Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)" \
+            bash ../tests/nest-real-tests.sh
+
   build-runtime:
     # The runtime builds the way install.sh builds it on a server: with the oldest Rust
     # Cargo.toml allows (a distribution's own), for the PC itself; and the static release
@@ -200,13 +277,15 @@ jobs:
       matrix:
         include:
           - name: oldest Rust, this PC
-            toolchain: "1.85"
+            toolchain: "1.89"
             targets: ""
           - name: static release
             toolchain: "1.99.1"
             targets: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
           toolchain: ${{ matrix.toolchain }}
@@ -216,12 +295,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - name: Build (writes bin/ and build.json)
         working-directory: ${{ env.RELEASE_DIR }}/runtime
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
           python3 build.py
           python3 -c "import json; m = json.load(open('build.json')); print('target', m['target'], 'static', m['static'], 'version', m['version'])"
           # The static job must really be static: build.py falls back to this PC's own build
           # when something it needs (the musl C compiler, say) is missing.
-          if [ -n "${{ matrix.targets }}" ]; then python3 -c "import json, sys; sys.exit(0 if json.load(open('build.json'))['static'] else 'not a static build')"; fi
+          if [ -n "$TARGETS" ]; then python3 -c "import json, sys; sys.exit(0 if json.load(open('build.json'))['static'] else 'not a static build')"; fi
           ./bin/nekoserver-runtime --version
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6
         if: matrix.targets != ''

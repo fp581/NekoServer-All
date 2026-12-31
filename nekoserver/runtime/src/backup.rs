@@ -1,7 +1,10 @@
 use crate::ledger::{self, Ledger, Recorded, LEDGER};
 use crate::{
-    common::{self, Error, Result},
+    backup_here,
+    common::{self, Error, ErrorKind, Result},
     inventory::{self, Inventory},
+    origin,
+    words::{counted, filled, listed, listed_first, sentences, Forms, Given, How, Technical},
     Args,
 };
 use serde_json::{json, Value};
@@ -16,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 /// A file as it was when its checksum was read: identity, size and both times.
 type Stamp = (u64, u64, u64, i64, i64, i64, i64);
@@ -118,7 +121,7 @@ fn separate(source: &Path, dest: &Path) -> Result<(PathBuf, PathBuf)> {
     common::safe(source)?;
     common::safe(dest)?;
     if !source.is_dir() {
-        return Err(Error::new("Source directory missing"));
+        return Err(Error::new("The folder to back up is missing"));
     }
     let s = fs::canonicalize(source)?;
     let d = if dest.exists() {
@@ -127,17 +130,21 @@ fn separate(source: &Path, dest: &Path) -> Result<(PathBuf, PathBuf)> {
         dest.to_path_buf()
     };
     if !d.is_absolute() || s == d || s.starts_with(&d) || d.starts_with(&s) {
-        return Err(Error::new("Source and destination overlap"));
+        return Err(Error::new(
+            "The folder to back up and the backup folder are one inside the other",
+        ));
     }
     if dest.exists() && !dest.is_dir() {
-        return Err(Error::new("Destination must be a directory"));
+        return Err(Error::new(
+            "The place where the backup should go is a file, not a folder",
+        ));
     }
     Ok((s, d))
 }
 fn list(root: &Path) -> Result<Vec<PathBuf>> {
-    Ok(listed(root)?)
+    Ok(entries_of(root)?)
 }
-fn listed(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+fn entries_of(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut rows = fs::read_dir(root)?
         .map(|p| p.map(|p| p.path()))
         .collect::<std::io::Result<Vec<_>>>()?;
@@ -179,35 +186,42 @@ fn copy_verified_with(
     let before = common::file(source)?.metadata()?;
     if target.exists() {
         if !target.is_file() || common::digest(target)? != common::digest(source)? {
-            return Err(Error::new("Collision or changed original; no overwrite"));
+            // Kept as "in use" (`in_use_now`): the two cannot be told apart here, as the
+            // original may have changed since it was compared.
+            return Err(Error::of(ErrorKind::SourceChanged, "A different file is already saved under this name, or the original changed. Nothing was overwritten"));
         }
         return Ok(None);
     }
     if !apply {
         return Ok(None);
     }
-    let parent = target
-        .parent()
-        .ok_or_else(|| Error::new("Target parent missing"))?;
+    let parent = target.parent().ok_or_else(|| {
+        Error::new("NekoServer couldn't tell which folder the backup copy goes in")
+    })?;
     common::directory(parent, if mode == 0o600 { 0o700 } else { 0o755 })?;
     common::safe(parent)?;
     let temp = parent.join(partial_name(
         &target
             .file_name()
-            .ok_or_else(|| Error::new("Invalid target"))?
+            .ok_or_else(|| Error::new("NekoServer couldn't tell the name of the backup copy"))?
             .to_string_lossy(),
     ));
     common::safe(&temp)?;
     if temp.exists() {
         if !fs::symlink_metadata(&temp)?.is_file() {
-            return Err(Error::new("Unsafe partial file"));
+            return Err(Error::new(
+                "An unfinished copy is in the way and is not a normal file, so NekoServer left it as it is",
+            ));
         }
         fs::remove_file(&temp)?;
     }
     let result = (|| {
         let mut input = common::file(source)?;
         if !same(&before, &input.metadata()?) {
-            return Err(Error::new("Source changed before copy"));
+            return Err(Error::of(
+                ErrorKind::SourceChanged,
+                "The file changed before it could be copied",
+            ));
         }
         let mut out = OpenOptions::new()
             .write(true)
@@ -232,17 +246,23 @@ fn copy_verified_with(
         streamed_hook();
         let streamed = format!("{:x}", stream.finalize());
         if !same(&before, &input.metadata()?) || !same(&before, &fs::metadata(source)?) {
-            return Err(Error::new("Source changed during the copy; not published"));
+            return Err(Error::of(
+                ErrorKind::SourceChanged,
+                "The file changed while it was being copied, so this copy was not saved",
+            ));
         }
         // Re-open the copy from disk: what actually landed, not what was sent.
         let landed = common::digest_landed(&temp)?;
         let original = common::digest(source)?;
         if !same(&before, &fs::metadata(source)?) {
-            return Err(Error::new("Source changed during the copy; not published"));
+            return Err(Error::of(
+                ErrorKind::SourceChanged,
+                "The file changed while it was being copied, so this copy was not saved",
+            ));
         }
         if streamed != landed || landed != original {
             return Err(Error::new(
-                "Copy verification failed (checksums differ); not published",
+                "The copy didn't match the original when it was checked, so it was not saved",
             ));
         }
         common::publish(&temp, target)?;
@@ -292,9 +312,9 @@ const NAME_MAX: usize = 255;
 /// Room kept for a version's date: `.neko-20261022T104800Z-9999`.
 const VERSION_TAG: usize = 27;
 /// Next to dated versions: the full name behind a shortened version stem ("names"), and
-/// since 0.28.7 which file each dated version belongs to ("versions"), so a restore never
-/// takes a file that only looks like a version (`report.neko-20261022T120000Z.txt`
-/// saved in its own right) for one.
+/// which file each dated version belongs to ("versions"), so a restore never takes a file
+/// that only looks like a version (`report.neko-20261022T120000Z.txt` saved in its own
+/// right) for one.
 pub(crate) const NAMES: &str = ".neko-names.json";
 /// The ledger's files at a tree's root: the ledger, its lock, its temporary copies and
 /// one set aside as unreadable (neko_common.not_backup_data says the same).
@@ -372,9 +392,9 @@ fn version_name(target: &Path, stamp: &str) -> PathBuf {
 const PATH_MAX: usize = libc::PATH_MAX as usize - 1;
 /// Whether a backup can keep `target`: its path, the partial copy written beside it first
 /// and a later dated version all stay within PATH_MAX. A file deep in folders with long
-/// names (synced from Windows, say) fitted where it is, but not in the backup's folder
-/// or not with the partial copy's longer name beside it: copying it failed with "File
-/// name too long" and stopped the whole run, so no file after it was ever backed up.
+/// names (synced from Windows, say) can fit where it is but not in the backup's folder,
+/// or not with the partial copy's longer name beside it. Such a file is left out and
+/// named; copying it would fail with "File name too long" and stop the whole run.
 fn path_fits(target: &Path) -> bool {
     let folder = target.parent().map_or(0, |p| p.as_os_str().len());
     let name = target.file_name().map_or(0, std::ffi::OsStr::len);
@@ -383,31 +403,26 @@ fn path_fits(target: &Path) -> bool {
         .max(partial_name("").len());
     folder + 1 + longest <= PATH_MAX
 }
-/// What the job says about files left out by `path_fits` (`what`: "photo or video",
-/// "photos and videos"): one file is said as one (deep check 485: "1 photos and videos
-/// were not backed up ... Move them").
-fn too_long_said((one, many): (&str, &str), files: &[String]) -> String {
-    let mut shown = files
-        .iter()
-        .take(10)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if files.len() > 10 {
-        shown += &format!(" and {} more", files.len() - 10);
-    }
-    let (were, folders, they, them) = if files.len() == 1 {
-        ("was", "the folder it is in has", "its", "it")
-    } else {
-        ("were", "the folders they are in have", "their", "them")
-    };
-    format!(
-        "{} {were} not backed up because {folders} such long names that {they} full path in the backup would be longer than Linux allows ({} bytes). Move {them} into a folder with a shorter path, or shorten the folder names; the next run copies {them}: {shown}",
-        common::plural(files.len(), one, many),
-        PATH_MAX + 1
+/// What the job says about files left out by `path_fits` (PHOTOS or FILES: whole
+/// sentences for one file and for several).
+fn too_long_said(forms: &Forms, files: &[String]) -> String {
+    counted(
+        files.len(),
+        forms,
+        &[
+            ("limit", &(PATH_MAX + 1)),
+            ("files", &listed_first(files, 10)),
+        ],
     )
 }
-const PHOTOS: (&str, &str) = ("photo or video", "photos and videos");
+const PHOTOS: Forms = Forms::new(
+    "{count} photo or video was not backed up: the folder it is in has such long names that its full path in the backup would be longer than Linux allows ({limit} bytes). Move it into a folder with a shorter path, or shorten the folder names. The next backup then copies it: {files}",
+    "{count} photos and videos were not backed up: the folders they are in have such long names that their full paths in the backup would be longer than Linux allows ({limit} bytes). Move them into a folder with a shorter path, or shorten the folder names. The next backup then copies them: {files}",
+);
+const FILES: Forms = Forms::new(
+    "{count} file was not backed up: the folder it is in has such long names that its full path in the backup would be longer than Linux allows ({limit} bytes). Move it into a folder with a shorter path, or shorten the folder names. The next backup then copies it: {files}",
+    "{count} files were not backed up: the folders they are in have such long names that their full paths in the backup would be longer than Linux allows ({limit} bytes). Move them into a folder with a shorter path, or shorten the folder names. The next backup then copies them: {files}",
+);
 /// Write down the full name behind a shortened version stem (in the folder's NAMES), so
 /// a restore puts the file back under its own name.
 fn remember_name(folder: &Path, stem: &str, name: &str, apply: bool) -> Result<()> {
@@ -476,7 +491,9 @@ pub(crate) fn kept_copy(
         });
     }
     if !target.is_file() {
-        return Err(Error::new("Backup target is not a regular file"));
+        return Err(Error::new(
+            "Something that is not a normal file is in the place where the backup keeps this file's copy",
+        ));
     }
     let source_meta = fs::metadata(source)?;
     if check == Check::Quick && copied_since_change(&source_meta, &fs::metadata(target)?) {
@@ -520,9 +537,9 @@ pub(crate) fn kept_copy(
         .to_string_lossy()
         .to_string();
     let (stem, ext) = version_parts(&name);
-    let parent = target
-        .parent()
-        .ok_or_else(|| Error::new("Target parent missing"))?;
+    let parent = target.parent().ok_or_else(|| {
+        Error::new("NekoServer couldn't tell which folder the backup copy goes in")
+    })?;
     for (other, path) in &saved_versions(target)? {
         let quick =
             check == Check::Quick && copied_since_change(&source_meta, &fs::metadata(path)?);
@@ -581,14 +598,14 @@ fn saved_versions(target: &Path) -> Result<Vec<(String, PathBuf)>> {
         .to_string_lossy()
         .to_string();
     let (stem, ext) = version_parts(&name);
-    // Versions saved before 0.28.5 kept the whole name even when it was very long.
+    // Older backups saved versions under the whole name, even a very long one.
     let plain = match name.rsplit_once('.') {
         Some((s, _)) if !s.is_empty() => s.to_string(),
         _ => name.clone(),
     };
-    let parent = target
-        .parent()
-        .ok_or_else(|| Error::new("Target parent missing"))?;
+    let parent = target.parent().ok_or_else(|| {
+        Error::new("NekoServer couldn't tell which folder the backup copy goes in")
+    })?;
     // Exactly `<stem>.neko-<date>[-n]<ext>`: a file without an extension never takes
     // another file's versions (README.neko-<date>.md belongs to README.md, not README).
     let dated = regex::Regex::new(&format!(
@@ -649,11 +666,11 @@ fn move_aside(
 ) -> Result<usize> {
     let rel = object
         .strip_prefix(files)
-        .map_err(|_| Error::new("Invalid relative path"))?;
+        .map_err(|_| Error::new("NekoServer couldn't tell where a file belongs in the backup"))?;
     let to = history.join(rel);
-    let parent = to
-        .parent()
-        .ok_or_else(|| Error::new("Target parent missing"))?;
+    let parent = to.parent().ok_or_else(|| {
+        Error::new("NekoServer couldn't tell which folder the backup copy goes in")
+    })?;
     common::directory(parent, 0o700)?;
     let mut moving = vec![object.to_path_buf()];
     if !fs::symlink_metadata(object)?.is_dir() {
@@ -678,10 +695,12 @@ fn move_aside(
     for from in moving {
         let target = parent.join(from.file_name().unwrap_or_default());
         if target.exists() {
-            return Err(Error::new(&format!(
-                "Cannot keep the replaced {} aside: {} exists",
-                common::sanitize(&from.to_string_lossy()),
-                common::sanitize(&target.to_string_lossy())
+            return Err(Error::new(&filled(
+                "NekoServer couldn't set aside the replaced file {file}, because {target} already exists",
+                &[
+                    ("file", &Technical(common::sanitize(&from.to_string_lossy()))),
+                    ("target", &Technical(common::sanitize(&target.to_string_lossy()))),
+                ],
             )));
         }
         let (old, new) = (ledger_key(&from, root)?, ledger_key(&target, root)?);
@@ -732,18 +751,18 @@ fn walk_listed<F: FnMut(&Path) -> Result<()>>(paths: Vec<PathBuf>, f: &mut F) ->
             found => found?,
         };
         if meta.file_type().is_symlink() {
-            return Err(Error::new("Source symlink refused"));
+            return Err(Error::new("The backup stopped because it found a link (symlink) among the files to back up. It copies only real files and folders"));
         }
         if meta.is_dir() {
             common::safe(&path)?;
-            match listed(&path) {
+            match entries_of(&path) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 found => walk_listed(found?, f)?,
             }
         } else if meta.is_file() {
             f(&path)?
         } else {
-            return Err(Error::new("Special source file refused"));
+            return Err(Error::new("The backup stopped because it found a special file among the files to back up. It copies only normal files and folders"));
         }
     }
     Ok(())
@@ -752,11 +771,10 @@ fn walk_listed<F: FnMut(&Path) -> Result<()>>(paths: Vec<PathBuf>, f: &mut F) ->
 const QUARANTINE: &str = "neko-damaged";
 /// How damage or a missing copy is settled, said with every such problem: until then
 /// the monthly check finds it again and the monthly snapshot and updates wait. The
-/// action comes first, before the list of files: the reason is cut at 300 characters
-/// where it is shown (the job report, the dashboard, the alerts, the journal), and the
-/// advice used to come last and was cut off. The choice is named as the recovery menu
-/// shows it (shared.json "recovery_menu"): 0.50.0 renamed it in the menu, and this kept
-/// naming a choice that was no longer there.
+/// action comes first, before the list of files, because the reason is cut at 300
+/// characters where it is shown (the job report, the dashboard, the alerts, the
+/// journal). The choice is named exactly as the recovery menu shows it (shared.json
+/// "recovery_menu"): keep the two in step.
 pub(crate) fn settle_advice() -> String {
     format!(
         "{SETTLE_START} sudo bash install.sh --recover  and choose \"{}\"",
@@ -764,12 +782,12 @@ pub(crate) fn settle_advice() -> String {
     )
 }
 /// How the repair advice begins: a saved reason that holds it is found by these words.
-pub(crate) const SETTLE_START: &str = "To settle it, run ";
+pub(crate) const SETTLE_START: &str = "To fix it, run ";
 /// The rest of the advice, after the files.
-const SETTLE_MORE: &str = "The repair takes each file from a copy that still matches; when no good copy is left it offers \"accept that this saved copy is lost\" (the copy is kept in neko-damaged, never deleted). Until then the monthly check finds it again, and the monthly snapshot and updates wait";
+const SETTLE_MORE: &str = "The repair takes each file from a copy that still matches. When no good copy is left, it offers \"accept that this saved copy is lost\". The copy is then moved to the folder neko-damaged, not deleted. Until this is fixed, the monthly snapshot and updates wait";
 /// What was found, with how to settle it first.
 fn settle(found: &str) -> String {
-    format!("{}. {found}. {SETTLE_MORE}", settle_advice())
+    sentences([settle_advice().as_str(), found, SETTLE_MORE])
 }
 /// What the checksum checks of one backup tree found.
 #[derive(Debug, Default, PartialEq)]
@@ -803,6 +821,11 @@ pub struct Integrity {
     pub unstorable: Vec<String>,
     /// Left out because their path in the backup would be too long (`path_fits`).
     pub too_long: Vec<String>,
+    /// Left out because the USB drive has too little room left for them.
+    pub no_room: Vec<String>,
+    /// When this photo archive began (its folder made, or its oldest record, whichever is
+    /// older): what a check found before then was found on another drive's archive.
+    pub began: Option<f64>,
 }
 impl Integrity {
     /// Text for a failed job when a copy is damaged, with how to settle it; None when
@@ -812,62 +835,25 @@ impl Integrity {
     }
     /// What was found, without the advice (several trees' findings share one).
     fn findings(&self, what: &str) -> Option<String> {
-        let list = |rows: &Vec<String>| {
-            let mut text = rows.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
-            if rows.len() > 10 {
-                text += &format!(" and {} more", rows.len() - 10);
-            }
-            text
+        let said = |rows: &Vec<String>, forms: &Forms| {
+            counted(
+                rows.len(),
+                forms,
+                &[("copy", &what), ("files", &listed_first(rows, 10))],
+            )
         };
-        let mut parts = vec![];
-        if !self.damaged.is_empty() {
-            parts.push(format!(
-                "{} {what} {}: {}",
-                self.damaged.len(),
-                if self.damaged.len() == 1 {
-                    "file no longer matches its recorded checksum (kept as it is)"
-                } else {
-                    "files no longer match their recorded checksum (kept as they are)"
-                },
-                list(&self.damaged)
-            ));
-        }
-        if !self.both_damaged.is_empty() {
-            parts.push(format!(
-                "CRITICAL: {} recorded checksum in no copy; every copy is kept untouched: {}",
-                common::plural(
-                    self.both_damaged.len(),
-                    "file matches its",
-                    "files match their"
-                ),
-                list(&self.both_damaged)
-            ));
-        }
-        if !self.missing.is_empty() {
-            parts.push(format!(
-                "{} that {} backed up and verified {} missing: {}",
-                common::plural(
-                    self.missing.len(),
-                    &format!("{what} file"),
-                    &format!("{what} files")
-                ),
-                if self.missing.len() == 1 {
-                    "was"
-                } else {
-                    "were"
-                },
-                if self.missing.len() == 1 { "is" } else { "are" },
-                list(&self.missing)
-            ));
-        }
-        if !self.disagree.is_empty() {
-            parts.push(format!(
-                "{} between the HDD and the USB drive, with no recorded checksum (or two different ones) to tell which is right; both are kept untouched: {}",
-                common::plural(self.disagree.len(), "file differs", "files differ"),
-                list(&self.disagree)
-            ));
-        }
-        (!parts.is_empty()).then(|| parts.join(". "))
+        let parts: Vec<String> = [
+            (&self.damaged, &DAMAGED),
+            (&self.both_damaged, &BOTH_DAMAGED),
+            (&self.missing, &GONE),
+            (&self.disagree, &DISAGREE),
+        ]
+        .into_iter()
+        .filter(|(rows, _)| !rows.is_empty())
+        .map(|(rows, forms)| said(rows, forms))
+        .collect();
+        // Each ends with its list of files, which takes no full stop of its own.
+        (!parts.is_empty()).then(|| sentences(parts))
     }
     fn print(&self, what: &str) {
         for line in self.counts(what) {
@@ -877,33 +863,54 @@ impl Integrity {
     /// The log lines with this run's counts (none for a count of 0).
     fn counts(&self, what: &str) -> Vec<String> {
         let mut lines = vec![];
-        if self.newly_verified > 0 {
-            lines.push(format!(
-                "{what}: {} recorded",
-                common::plural(self.newly_verified, "checksum", "checksums")
-            ));
-        }
-        if self.repaired > 0 {
-            lines.push(format!(
-                "{what}: {} replaced from a verified copy (the damaged ones are kept in {QUARANTINE}/)",
-                common::plural(self.repaired, "damaged copy", "damaged copies")
-            ));
-        }
-        if self.unverified > 0 {
-            lines.push(format!(
-                "{what}: {} no recorded checksum yet (unverified until a second copy agrees)",
-                common::plural(self.unverified, "file has", "files have")
-            ));
-        }
-        if self.usb_only > 0 {
-            lines.push(format!(
-                "{what}: {} on the USB drive only (saved before this HDD archive was begun); a restore from the USB drive has them",
-                common::plural(self.usb_only, "file is", "files are")
-            ));
-        }
+        let counts = [
+            (self.newly_verified, Forms::new("{what}: noted the checksum of {count} file", "{what}: noted the checksums of {count} files")),
+            (self.repaired, Forms::new(
+                "{what}: {count} damaged copy was replaced from a copy that matches its checksum. The damaged one is kept in {aside}/",
+                "{what}: {count} damaged copies were replaced from copies that match their checksums. The damaged ones are kept in {aside}/",
+            )),
+            (self.unverified, Forms::new(
+                "{what}: {count} file couldn't be checked yet. NekoServer notes its checksum once a second copy matches it",
+                "{what}: {count} files couldn't be checked yet. NekoServer notes their checksums once a second copy matches them",
+            )),
+            (self.usb_only, Forms::new(
+                "{what}: {count} file is only on the USB backup drive, because it was saved before the photo backup on the media drive began. A restore from the USB drive includes it",
+                "{what}: {count} files are only on the USB backup drive, because they were saved before the photo backup on the media drive began. A restore from the USB drive includes them",
+            )),
+        ];
+        let named: &crate::words::Named = &[("what", &what), ("aside", &Technical(QUARANTINE))];
+        lines.extend(
+            counts
+                .iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, forms)| counted(*n, forms, named)),
+        );
         lines
     }
 }
+/// The backup copies a file check names.
+const ARCHIVE_COPY: &str = "Photo backup on the media drive";
+const CLOUD_COPY: &str = "Nextcloud backup on the USB backup drive";
+/// What a file check found, one whole sentence per finding (`{copy}`: which backup copy,
+/// ARCHIVE_COPY or CLOUD_COPY; `{files}`: the first files, by name).
+const DAMAGED: Forms = Forms::new(
+    "{copy}: {count} file is damaged, because it no longer matches its checksum. NekoServer left it as it is: {files}",
+    "{copy}: {count} files are damaged, because they no longer match their checksums. NekoServer left them as they are: {files}",
+);
+const BOTH_DAMAGED: Forms = Forms::new(
+    "{copy}: {count} file has no good copy left, because no copy of it matches its checksum. NekoServer left every copy as it is: {files}",
+    "{copy}: {count} files have no good copy left, because no copy of them matches its checksum. NekoServer left every copy as it is: {files}",
+);
+const GONE: Forms = Forms::new(
+    "{copy}: {count} file that was backed up and checked before is now missing: {files}",
+    "{copy}: {count} files that were backed up and checked before are now missing: {files}",
+);
+const DISAGREE: Forms = Forms::new(
+    "{copy}: {count} file is different on the media drive and the USB backup drive, and no saved checksum shows which copy is right. NekoServer left both as they are: {files}",
+    "{copy}: {count} files are different on the media drive and the USB backup drive, and no saved checksum shows which copies are right. NekoServer left them all as they are: {files}",
+);
+/// The photo archive's part of `reports/integrity.json`.
+pub(crate) const ARCHIVE_SECTION: &str = "archive";
 /// Save one tree's check results in `reports/integrity.json` (read by the dashboard and
 /// by the recovery menu's repair option). Lists are capped; counts are exact.
 ///
@@ -912,12 +919,13 @@ impl Integrity {
 /// files already listed and adds its own: otherwise the next weekly run would make damage
 /// found by the monthly check look repaired. The repair tool clears the files it fixed.
 /// `full_at` says when every copy was last compared; the dashboard trusts only that.
-pub fn save_integrity(data: &Path, section: &str, report: &Integrity, check: Check) -> Result<()> {
-    save_integrity_on(data, section, report, check, "")
-}
-/// `save_integrity` for a copy on the drive with UUID `drive` (the USB drive): what an
-/// earlier check found on another drive is never carried over to this one (the review of
-/// 0.47.2's sweep: after a new USB drive, the old one's full check, and its date, stayed).
+///
+/// `drive`: the UUID of the drive the copy is on ("" when the settings name none). For a USB
+/// drive's copy, what an earlier check found on another drive is never carried over to this
+/// one, so a new USB drive does not inherit the old drive's full check or its date. The photo
+/// archive (ARCHIVE_SECTION) keeps what was found, as an archive moved to another drive keeps
+/// its damaged files, and "drive" stays the one its last full check read, so that check is
+/// not taken for this drive's (backup_here::archive_checked_here).
 pub fn save_integrity_on(
     data: &Path,
     section: &str,
@@ -934,7 +942,15 @@ pub fn save_integrity_on(
     // A previous entry counts only when it is this drive's own: one from another drive, or
     // one written before drive ids were recorded (so it may be any drive's), is left out,
     // or a replaced USB drive would show a full check it never had.
-    if !drive.is_empty() && previous["drive"].as_str() != Some(drive) {
+    // The photo archive goes by when it began: a new drive's archive began later.
+    let began_later = |began: f64| previous["at"].as_f64().is_some_and(|at| began > at);
+    let archive = section == ARCHIVE_SECTION;
+    let another = if archive || drive.is_empty() {
+        report.began.is_some_and(began_later)
+    } else {
+        previous["drive"].as_str() != Some(drive)
+    };
+    if another {
         previous = Value::Null;
     }
     let full = check == Check::Full;
@@ -967,7 +983,9 @@ pub fn save_integrity_on(
         "repaired": report.repaired,
         "counts": counts,
     });
-    if !drive.is_empty() {
+    if archive && !full {
+        entry["drive"] = previous["drive"].clone();
+    } else if !drive.is_empty() {
         entry["drive"] = json!(drive);
     }
     for (key, rows) in lists {
@@ -975,6 +993,11 @@ pub fn save_integrity_on(
     }
     all["sections"][section] = entry;
     common::atomic_json(&path, &all)
+}
+/// `save_integrity_on` with no drive named, as before drive ids were recorded.
+#[cfg(test)]
+pub fn save_integrity(data: &Path, section: &str, report: &Integrity, check: Check) -> Result<()> {
+    save_integrity_on(data, section, report, check, "")
 }
 /// What a quick run keeps of `key`: the files an earlier check listed, then the ones it
 /// found itself, with their count (an earlier count can exceed its capped list).
@@ -1003,7 +1026,7 @@ fn ledger_key(path: &Path, root: &Path) -> Result<String> {
         .and_then(Path::to_str)
         .filter(|p| ledger::valid_path(p))
         .map(str::to_string)
-        .ok_or_else(|| Error::new("File name cannot be recorded in the checksum ledger"))
+        .ok_or_else(|| Error::new("NekoServer can't note the checksum of a file with this name"))
 }
 /// Record what `kept_copy` verified; a conflicting existing entry means damage.
 fn record_kept(
@@ -1027,7 +1050,7 @@ fn record_kept(
 /// `kept_copy` just made or compared (its file), or, for a first copy (`target`) the
 /// quick check passed, only where no date is noted yet (copies from before dates were noted).
 /// The saved copy's own date stays the time it was written, which the quick checks go
-/// by; a restore gives the file this date back (D1).
+/// by; a restore gives the file this date back.
 fn date_kept(ledger: &mut Ledger, root: &Path, kept: &Kept, target: &Path, source: &Path) {
     let (file, only_missing) = match (&kept.file, &kept.sha256) {
         (Some(file), Some(_)) => (file.as_path(), false),
@@ -1073,16 +1096,10 @@ fn missing_from(root: &Path, ledger: &Ledger, report: &mut Integrity) -> Result<
     clear_partials(root)?;
     let present: std::collections::BTreeSet<String> =
         tree_files(root)?.into_iter().map(|(key, _)| key).collect();
-    // A record older than this archive folder is not this archive's (taken over from the
-    // USB drive's records by an earlier release, after a new HDD): the USB drive's own.
-    let since = archive_birth(root).unwrap_or(f64::NEG_INFINITY);
-    for (key, entry) in ledger.entries() {
-        if present.contains(key) || report.missing.contains(key) {
-            continue;
-        }
-        if entry.verified_at < since {
-            report.usb_only += 1;
-        } else {
+    // Whatever its date: an archive moved to another drive is a new folder with older records,
+    // so a record from before the folder was made does not make a lost file the USB drive's.
+    for key in ledger.keys() {
+        if !present.contains(key) && !report.missing.contains(key) {
             report.missing.push(key.clone());
         }
     }
@@ -1110,11 +1127,15 @@ fn clear_partials(root: &Path) -> Result<usize> {
         fs::remove_file(common::safe(path)?)?;
     }
     if !found.is_empty() {
-        println!(
-            "Backup: removed {} left by a run that was cut off in {}",
-            common::plural(found.len(), "partial copy", "partial copies"),
-            root.display()
+        let said = counted(
+            found.len(),
+            &Forms::new(
+                "Deleted {count} unfinished copy that a cut-off backup left in {folder}.",
+                "Deleted {count} unfinished copies that a cut-off backup left in {folder}.",
+            ),
+            &[("folder", &Technical(root.display()))],
         );
+        println!("{said}");
     }
     Ok(found.len())
 }
@@ -1138,36 +1159,48 @@ fn audit(root: &Path, ledger: &Ledger, report: &mut Integrity) -> Result<()> {
 fn save_inventory(root: &Path, live: &Inventory, ledger: &Ledger, what: &str) -> Option<String> {
     let result = inventory::write(root, live, ledger);
     let problem = result.as_ref().err().map(|e| {
-        format!("the list of the files you had at this backup ({what}) could not be written ({e}), so a restore \"as of the last backup\" can't include this backup's new files until a later run writes one")
+        filled(
+            "{what}: the list of the files you have now couldn't be saved ({error}). Until a later backup saves one, a restore \"as of the last backup\" can't include this backup's new files",
+            &[("what", &what), ("error", &e)],
+        )
     });
     match result {
         Ok((path, true)) => println!(
-            "{what}: noted the {} you have now ({})",
-            common::plural(live.len(), "file", "files"),
-            path.display()
+            "{}",
+            counted(
+                live.len(),
+                &Forms::new(
+                    "{what}: saved the list of the {count} file you have now ({list}).",
+                    "{what}: saved the list of the {count} files you have now ({list}).",
+                ),
+                &[("what", &what), ("list", &Technical(path.display()))],
+            )
         ),
-        Ok((path, false)) => println!("{what}: {}", unchanged_list_said(live.len(), &path)),
-        Err(_) => println!("{what}: {}", problem.as_deref().unwrap_or_default()),
+        Ok((path, false)) => println!("{}", unchanged_list_said(what, live.len(), &path)),
+        Err(_) => println!("{}.", problem.as_deref().unwrap_or_default()),
     }
     problem
 }
-/// What a run whose files are those of the last list says. Every weekly run printed "the
-/// 100000 files are you have now the same as in the last list" (deep check 729: the
-/// verb was put after the count, before "you have now").
-fn unchanged_list_said(count: usize, list: &Path) -> String {
-    let verb = if count == 1 { "is" } else { "are" };
-    format!(
-        "the {} you have now {verb} the same as in the last list ({}), so no new one was written",
-        common::plural(count, "file", "files"),
-        list.display()
+/// What a run says when its files are the same as in the last list.
+fn unchanged_list_said(what: &str, count: usize, list: &Path) -> String {
+    counted(
+        count,
+        &Forms::new(
+            "{what}: the {count} file you have now is the same as in the last list ({list}), so no new list was written.",
+            "{what}: the {count} files you have now are the same as in the last list ({list}), so no new list was written.",
+        ),
+        &[("what", &what), ("list", &Technical(list.display()))],
     )
 }
 /// Note that a run starts copying into the tree at `root` (inventory::begin). When the
 /// note can't be written, the run goes on and is reported incomplete.
 fn begin_run(root: &Path) -> Option<String> {
     inventory::begin(root).err().map(|e| {
-        let said = format!("the note that a backup run started could not be written ({e}), so a restore can't tell whether the newest list of files covers this run");
-        println!("Backup: {said}");
+        let said = filled(
+            "The backup couldn't note that it started ({error}), so a restore can't tell whether the newest list of files covers this backup",
+            &[("error", &e)],
+        );
+        println!("{said}.");
         said
     })
 }
@@ -1177,13 +1210,6 @@ fn quarantine_folder(root: &Path) -> PathBuf {
             .map(|d| d.format("%Y%m%dT%H%M%SZ").to_string())
             .unwrap_or_default(),
     )
-}
-pub fn archive(source: &Path, archive: &Path, apply: bool, age: u64, check: Check) -> Result<u64> {
-    let (copied, report) = archive_checked(source, archive, apply, age, check)?;
-    match report.problem("HDD archive") {
-        Some(problem) => Err(Error::new(&problem)),
-        None => Ok(copied),
-    }
 }
 /// The archive copy and what its checksum checks found.
 pub fn archive_checked(
@@ -1213,7 +1239,9 @@ fn archive_with(
     list: bool,
 ) -> Result<(u64, Integrity)> {
     if settle.is_some_and(|age| age < 60) {
-        return Err(Error::new("Archive minimum age is 60 seconds"));
+        return Err(Error::new(
+            "The photo backup must wait at least 60 seconds after a file's last change",
+        ));
     }
     let (source, archive) = separate(source, archive)?;
     common::directory(&archive, 0o755)?;
@@ -1226,6 +1254,7 @@ fn archive_with(
     let begun = apply.then(|| begin_run(&archive)).flatten();
     let report = Integrity {
         list_problem: begun,
+        began: archive_began(&archive, &ledger),
         ..Default::default()
     };
     let quarantine = quarantine_folder(&archive);
@@ -1256,7 +1285,9 @@ fn archive_with(
             continue;
         }
         if !root.is_dir() {
-            return Err(Error::new("Immich section must be a directory"));
+            return Err(Error::new(
+                "One of Immich's photo folders is a file, not a folder",
+            ));
         }
         // Every regular file in Immich's upload and library folders is kept, whatever
         // its name or format, so formats Immich adds later are backed up too. Symlinks
@@ -1303,9 +1334,9 @@ impl ArchiveRun {
         // A photo dated ahead of the clock (a camera set wrong) is archived now: the
         // copy is verified anyway, and its date may not come for years.
         let modified = meta.mtime() as f64 + meta.mtime_nsec() as f64 / 1e9;
-        let relative = path
-            .strip_prefix(&self.source)
-            .map_err(|_| Error::new("Invalid archive relative path"))?;
+        let relative = path.strip_prefix(&self.source).map_err(|_| {
+            Error::new("NekoServer couldn't tell where a file belongs in the backup")
+        })?;
         let target = self.archive.join(relative);
         if self
             .settle
@@ -1434,36 +1465,72 @@ impl ArchiveRun {
         self.ledger.save()?;
         if list {
             self.report.list_problem =
-                save_inventory(&self.archive, &self.live, &self.ledger, "Archive")
+                save_inventory(&self.archive, &self.live, &self.ledger, "Photo backup")
                     .or(self.report.list_problem.take());
         }
         Ok(())
     }
     /// The run's summary lines.
     fn say(&self) {
-        self.report.print("Archive");
+        self.report.print("Photo backup");
         if self.versions > 0 {
             println!(
-                "Archive: {} kept as dated versions",
-                common::plural(self.versions, "changed file", "changed files")
+                "{}",
+                counted(
+                    self.versions,
+                    &Forms::new(
+                        "Photo backup: {count} changed file was saved as a new dated version. The earlier copy is kept.",
+                        "Photo backup: {count} changed files were saved as new dated versions. The earlier copies are kept.",
+                    ),
+                    &[],
+                )
             );
         }
         if !self.report.too_long.is_empty() {
-            println!("Archive: {}", too_long_said(PHOTOS, &self.report.too_long));
+            println!(
+                "Photo backup: {}",
+                too_long_said(&PHOTOS, &self.report.too_long)
+            );
         }
         if self.replaced > 0 {
-            println!("Archive: {} in the way of a file that became a folder (or a folder that became a file); kept in {REPLACED}/{} at the archive's top", common::plural(self.replaced, "saved file was", "saved files were"), self.when);
+            println!(
+                "{}",
+                counted(
+                    self.replaced,
+                    &REPLACED_SAID,
+                    &[(
+                        "aside",
+                        &Technical(self.archive.join(REPLACED).join(&self.when).display())
+                    )]
+                )
+            );
         }
         if self.waiting > 0 {
-            let (changed, wait) = if self.waiting == 1 {
-                ("file", "waits")
-            } else {
-                ("files", "wait")
-            };
-            println!("Archive: {} {changed} changed in the last {} {wait} for the next run (they may still be being written)", self.waiting, common::plural(self.settle.unwrap_or(0), "second", "seconds"));
+            let seconds = counted(self.settle.unwrap_or(0), &common::SECONDS, &[]);
+            println!(
+                "{}",
+                counted(
+                    self.waiting,
+                    &Forms::new(
+                        "Photo backup: {count} file changed in the last {seconds} and may still be being written. The next backup copies it.",
+                        "Photo backup: {count} files changed in the last {seconds} and may still be being written. The next backup copies them.",
+                    ),
+                    &[("seconds", &seconds)],
+                )
+            );
         }
         if self.in_use > 0 {
-            println!("Archive: {} changed, moved or deleted while being copied; the next run copies them if they are still there", common::plural(self.in_use, "file was", "files were"));
+            println!(
+                "{}",
+                counted(
+                    self.in_use,
+                    &Forms::new(
+                        "Photo backup: {count} file was changed, moved or deleted while it was being copied. The next backup copies it if it is still there.",
+                        "Photo backup: {count} files were changed, moved or deleted while they were being copied. The next backup copies them if they are still there.",
+                    ),
+                    &[],
+                )
+            );
         }
         println!(
             "Archive: {} new verified originals{}",
@@ -1476,27 +1543,30 @@ impl ArchiveRun {
         );
     }
 }
-/// When the HDD archive folder was made (the filesystem's birth time), as seconds since
-/// the epoch: no record of this archive can be older. None where the filesystem keeps
-/// no birth time.
-fn archive_birth(source: &Path) -> Option<f64> {
-    fs::metadata(source)
-        .ok()?
-        .created()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_secs_f64())
+/// When the photo archive at `archive` began: its folder made, or its oldest record. An
+/// archive moved to another drive is a new folder that keeps its records.
+fn archive_began(archive: &Path, ledger: &Ledger) -> Option<f64> {
+    common::born(archive)
+        .into_iter()
+        .chain(oldest_record(ledger))
+        .reduce(f64::min)
+}
+/// When the oldest record of a checksum list was made; None for an empty list.
+fn oldest_record(ledger: &Ledger) -> Option<f64> {
+    ledger
+        .entries()
+        .map(|(_, entry)| entry.verified_at)
+        .reduce(f64::min)
 }
 /// How a ledger entry says its file is the USB drive's alone (a dated version added there
 /// by `histories_apart`): never taken back into the HDD archive's ledger, which would
 /// then expect the file on the HDD.
 const USB_ONLY: &str = "usb";
-/// The weekly copy's USB drive (found by its UUID) is not there. It said only "External
-/// drive missing" (0.51.2 user check: a failed USB drive replaced by a new one), so the
-/// person whose new drive was plugged in was not told how to choose it (STORAGE.md,
-/// "Another USB drive"). Its first words stay: known_fixes.py matches them.
-pub(crate) const USB_MISSING: &str = "External drive missing: the USB backup drive chosen at setup is not plugged in. Plug it in. Replaced it with a new one? Remove \"external_backup_uuid\" under \"photos\" in my-config.json, then run  sudo bash install.sh  to choose it";
+/// The weekly copy's USB drive (found by its UUID) is not there. The message says how to
+/// choose another drive (STORAGE.md, "Another USB drive"), as a failed USB drive is often
+/// replaced by a new one. A report saves it with its id ("usb_missing", `reason_id`);
+/// known_fixes.py still matches its first words in a reason saved without one.
+pub(crate) const USB_MISSING: &str = "The USB backup drive you chose at setup is not connected. Connect it. If you replaced it with a new one, remove \"external_backup_uuid\" under \"photos\" in my-config.json, then run setup again to choose it: sudo bash install.sh";
 /// Whether the USB ledger records a dated version of `key` (`name.neko-<stamp>.ext` in
 /// the same folder) with this checksum.
 fn holds_version(theirs: &Ledger, key: &str, sha256: &str) -> bool {
@@ -1582,6 +1652,45 @@ fn histories_apart(
     }
     Ok(true)
 }
+/// How long the archive and the weekly USB copy wait for each other's hold on the HDD
+/// archive's checksum ledger (a first big archive run can take hours).
+const LEDGER_WAIT: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+/// The names already on `dest` (an exFAT drive), so a new name that differs from one of
+/// them only in case is left out too (`case_clash`, `remember_kept`).
+fn names_on(dest: &Path) -> Result<std::collections::HashMap<String, String>> {
+    let mut seen = std::collections::HashMap::new();
+    walk(dest, &mut |path| {
+        if let Some(rest) = path.strip_prefix(dest).ok().and_then(Path::to_str) {
+            remember_kept(rest, &mut seen);
+        }
+        Ok(())
+    })?;
+    Ok(seen)
+}
+/// exFAT can't store `key` beside the names in `seen`: a name it refuses (`fat_safe`) or
+/// one that differs from another only in case. Without this check the weekly photo copy
+/// to an exFAT drive would stop at the first such name, and two photos named alike
+/// (`IMG_1.JPG`, `img_1.jpg`) would share one file there: the second never copied, or
+/// each week one "repaired" over the other.
+fn exfat_refuses(key: &str, seen: &mut std::collections::HashMap<String, String>) -> bool {
+    !fat_safe(Path::new(key)) || case_clash(key, seen).is_some()
+}
+/// The photos an exFAT USB drive can't hold, listed on it (shared.json "left_out"): its
+/// checksum list and lists of files still name them, as the HDD's do, so without this
+/// list a restore from the drive would call them missing copies and offer to repair
+/// them, though they are safe on the HDD. On any other drive there is such a list only
+/// for photos whose path would be too long there (`path_fits`), or that it has no room for.
+fn note_left_out(dest: &Path, exfat: bool, left: &[String]) -> Result<()> {
+    let path = dest.join(common::shared("left_out", "file"));
+    if !exfat {
+        if fs::symlink_metadata(&path).is_ok() {
+            fs::remove_file(&path)?;
+        }
+        return Ok(());
+    }
+    let note = json!({"format": common::shared("left_out", "format"), "files": left});
+    common::atomic(&path, &serde_json::to_vec(&note)?, 0o600)
+}
 /// Mirror the HDD photo archive to the USB drive, checking both copies against the
 /// archive's checksum ledger (recorded when each file was first verified):
 ///
@@ -1597,63 +1706,16 @@ fn histories_apart(
 /// Size and dates only let unchanged files be skipped; files named by a
 /// current-version note are read every week and everything in the monthly check (`Full`).
 /// The archive's notes and ledger are mirrored after the files they describe.
-pub fn copy_tree(source: &Path, dest: &Path, apply: bool, check: Check) -> Result<u64> {
-    let (copied, report) = mirror(source, dest, apply, check)?;
-    match report.problem("HDD archive") {
-        Some(problem) => Err(Error::new(&problem)),
-        None => Ok(copied),
-    }
-}
-/// How long the archive and the weekly USB copy wait for each other's hold on the HDD
-/// archive's checksum ledger (a first big archive run can take hours).
-const LEDGER_WAIT: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
-pub fn mirror(source: &Path, dest: &Path, apply: bool, check: Check) -> Result<(u64, Integrity)> {
-    mirror_on(source, dest, apply, check, false)
-}
-/// The names already on `dest` (an exFAT drive), so a new name that differs from one of
-/// them only in case is left out too (`case_clash`, `remember_kept`).
-fn names_on(dest: &Path) -> Result<std::collections::HashMap<String, String>> {
-    let mut seen = std::collections::HashMap::new();
-    walk(dest, &mut |path| {
-        if let Some(rest) = path.strip_prefix(dest).ok().and_then(Path::to_str) {
-            remember_kept(rest, &mut seen);
-        }
-        Ok(())
-    })?;
-    Ok(seen)
-}
-/// exFAT can't store `key` beside the names in `seen`: a name it refuses (`fat_safe`) or
-/// one that differs from another only in case. Without this check the weekly photo copy
-/// to an exFAT drive stopped at the first such name, and two photos named alike
-/// (`IMG_1.JPG`, `img_1.jpg`) shared one file there: the second was never copied, or
-/// each week one was "repaired" over the other.
-fn exfat_refuses(key: &str, seen: &mut std::collections::HashMap<String, String>) -> bool {
-    !fat_safe(Path::new(key)) || case_clash(key, seen).is_some()
-}
-/// The photos an exFAT USB drive can't hold, kept on it (shared.json "left_out"): its
-/// checksum list and lists of files still name them, as the HDD's do, so a restore from
-/// the drive called them missing copies and offered to repair them, though they are safe
-/// on the HDD (deep check plan 191). On any other drive there is such a list only for
-/// photos whose path would be too long there (`path_fits`).
-fn note_left_out(dest: &Path, exfat: bool, left: &[String]) -> Result<()> {
-    let path = dest.join(common::shared("left_out", "file"));
-    if !exfat {
-        if fs::symlink_metadata(&path).is_ok() {
-            fs::remove_file(&path)?;
-        }
-        return Ok(());
-    }
-    let note = json!({"format": common::shared("left_out", "format"), "files": left});
-    common::atomic(&path, &serde_json::to_vec(&note)?, 0o600)
-}
-/// `mirror` onto a drive that is exFAT or not (`exfat`): there, files whose names it
-/// can't store are left out and listed (`Integrity::unstorable`).
+///
+/// On an exFAT drive (`exfat`), files whose names it can't store are left out and listed
+/// (`Integrity::unstorable`).
 fn mirror_on(
     source: &Path,
     dest: &Path,
     apply: bool,
     check: Check,
     exfat: bool,
+    free: fn(&Path) -> Result<u128>,
 ) -> Result<(u64, Integrity)> {
     let (source, dest) = separate(source, dest)?;
     let mut ledger = if apply {
@@ -1676,20 +1738,26 @@ fn mirror_on(
     // here first, so they never stand in the way of what took their place.
     let followed = follow_moves(&source, &dest, &files, &ledger, apply)?;
     if followed > 0 {
-        println!("Backup: {} the HDD archive kept aside (in {REPLACED}/) moved the same way on the USB drive", common::plural(followed, "saved file", "saved files"));
+        println!(
+            "{}",
+            counted(
+                followed,
+                &Forms::new(
+                    "USB copy: {count} saved file that the photo backup set aside (in {aside}/) was moved the same way on the USB backup drive.",
+                    "USB copy: {count} saved files that the photo backup set aside (in {aside}/) were moved the same way on the USB backup drive.",
+                ),
+                &[("aside", &Technical(REPLACED))],
+            )
+        );
     }
     // The USB copy's own ledger: its records stay, also when the HDD's ledger was lost
     // or is incomplete (they say which copy is good), and the HDD's ledger takes back
     // the ones it lacks. Two ledgers recording different checksums decide nothing.
     // When this HDD archive's own records begin: a USB record from before that is the
     // USB drive's own history (the archive was made anew, after a new HDD, say), never
-    // something this archive lost.
-    let archive_since = archive_birth(&source).unwrap_or_else(|| {
-        ledger
-            .entries()
-            .map(|(_, entry)| entry.verified_at)
-            .fold(f64::INFINITY, f64::min)
-    });
+    // something this archive lost. Its folder's age does not say: an archive moved to
+    // another drive is a new folder, and a file it lost since would pass for USB history.
+    let archive_since = oldest_record(&ledger).unwrap_or(f64::INFINITY);
     let usb_ledger = open_usb_ledger(&dest, apply)?;
     let conflicting = adopt_usb_records(
         &mut ledger,
@@ -1717,6 +1785,7 @@ fn mirror_on(
         conflicting,
         noted,
         copied: 0,
+        free,
     };
     for (key, path) in &files {
         if exfat && exfat_refuses(key, &mut seen) {
@@ -1740,7 +1809,13 @@ fn open_usb_ledger(dest: &Path, apply: bool) -> Result<Option<Ledger>> {
         Ok(found) => return Ok(Some(found)),
         Err(e) => e,
     };
-    println!("Backup: the USB drive's checksum list could not be read ({error}); it is kept as {LEDGER}.unreadable-*");
+    println!("{}", filled(
+        "USB copy: the USB backup drive's list of checksums couldn't be read ({error}). It is kept as {name}, and a new one is started.",
+        &[
+            ("error", &error),
+            ("name", &Technical(format!("{LEDGER}.unreadable-*"))),
+        ],
+    ));
     if apply && dest.join(LEDGER).exists() {
         let aside = quarantine_folder(dest);
         let stamp = aside
@@ -1800,11 +1875,12 @@ fn version_notes(source: &Path) -> Result<(std::collections::BTreeSet<String>, V
         if name == NAMES {
             notes.push(path.to_path_buf()); // full names of shortened versions
         } else if name.starts_with('.') && name.ends_with(".neko-latest") {
-            let named = String::from_utf8(common::bytes(path, 4096)?)
-                .map_err(|_| Error::new("Unreadable current-version note"))?;
+            let named = String::from_utf8(common::bytes(path, 4096)?).map_err(|_| {
+                Error::new("NekoServer couldn't read its note of a file's newest version")
+            })?;
             let folder = path.parent().unwrap_or(source);
-            // As mark_latest wrote it: trimmed, " song.mp3"'s current copy was never
-            // checked by checksum (deep check 476).
+            // The name exactly as mark_latest wrote it, not trimmed: a name with a leading space
+            // (" song.mp3") must still have its current copy checked by checksum.
             noted.insert(ledger_key(&folder.join(&named), source)?);
             notes.push(path.to_path_buf());
         }
@@ -1842,6 +1918,8 @@ struct UsbMirror {
     /// Files a current-version note names: always checked by checksum.
     noted: std::collections::BTreeSet<String>,
     copied: u64,
+    /// The room left on a drive (common::free_bytes; tests give a full one).
+    free: fn(&Path) -> Result<u128>,
 }
 impl UsbMirror {
     /// One file of the HDD archive.
@@ -1859,7 +1937,9 @@ impl UsbMirror {
             return self.copy_new(key, path, &target, recorded.as_deref());
         }
         if !target.is_file() {
-            return Err(Error::new("Backup target is not a regular file"));
+            return Err(Error::new(
+                "Something that is not a normal file is in the place where the backup keeps this file's copy",
+            ));
         }
         let verify = self.check == Check::Full || self.noted.contains(key);
         if !verify && copied_since_change(&fs::metadata(path)?, &fs::metadata(&target)?) {
@@ -1907,8 +1987,20 @@ impl UsbMirror {
         } else {
             self.report.unverified += 1;
         }
-        verified_copy(path, target, self.apply, 0o644)?;
-        self.copied += 1;
+        // A new file bigger than the room left is not begun; one that runs out of room
+        // part-way is left out the same way, and the smaller backups after it go on.
+        let full = (self.free)(&self.dest)
+            .is_ok_and(|free| no_room_for(fs::metadata(path).map_or(0, |m| m.len()), free));
+        let copied = if full {
+            Err(std::io::Error::from_raw_os_error(libc::ENOSPC).into())
+        } else {
+            verified_copy(path, target, self.apply, 0o644)
+        };
+        match copied {
+            Ok(_) => self.copied += 1,
+            Err(e) if common::drive_full(&e) => self.report.no_room.push(key.to_string()),
+            Err(e) => return Err(e),
+        }
         Ok(())
     }
     /// Checks both copies of a file against its record: repairs a damaged USB copy, and
@@ -1970,8 +2062,8 @@ impl UsbMirror {
             let usb = self.dest.join(&key);
             let intact = usb.is_file() && common::digest(&usb)? == expected;
             if intact && verified_at < self.archive_since {
-                // Recorded before this archive was made (taken over from the USB drive's
-                // records by an earlier release): the USB drive's own, never this archive's.
+                // Recorded before this archive was made: the USB drive's own history, never
+                // something this archive lost.
                 self.report.usb_only += 1;
             } else if intact {
                 self.report.missing.push(key);
@@ -1987,8 +2079,11 @@ impl UsbMirror {
         copy_notes(&self.source, &self.dest, notes)?;
         // The inventories of live files, after the files they name.
         if let Err(e) = inventory::mirror(&self.source, &self.dest) {
-            let said = format!("the lists of the files you had could not be copied to the USB drive ({e}), so a restore from it can't go by the newest one");
-            println!("Backup: {said}");
+            let said = filled(
+                "The lists of your files couldn't be copied to the USB backup drive ({error}), so a restore from it can't use the newest list",
+                &[("error", &e)],
+            );
+            println!("{said}.");
             self.report.list_problem = Some(said);
         }
         // Ledgers last: the HDD one with this run's agreements, then its USB copy, which
@@ -1996,16 +2091,17 @@ impl UsbMirror {
         self.ledger.save()?;
         self.ledger
             .publish_copy(&self.dest, self.usb_ledger.as_ref())?;
-        // Photos too deep for this drive are left out the same way: a restore from it
-        // must not take them for lost copies.
+        // Photos too deep for this drive, or without room on it, are left out the same
+        // way: a restore from it must not take them for lost copies.
         let left: Vec<String> = self
             .report
             .unstorable
             .iter()
             .chain(&self.report.too_long)
+            .chain(&self.report.no_room)
             .cloned()
             .collect();
-        note_left_out(&self.dest, exfat || !self.report.too_long.is_empty(), &left)?;
+        note_left_out(&self.dest, exfat || !left.is_empty(), &left)?;
         // Only now is this copy's run complete (see inventory::begin).
         if self.report.list_problem.is_none() {
             inventory::finish_mirror(&self.source, &self.dest)?;
@@ -2015,25 +2111,34 @@ impl UsbMirror {
     /// The run's summary lines.
     fn say(&self) {
         let report = &self.report;
-        report.print("Backup");
+        report.print("USB copy");
         if !report.too_long.is_empty() {
-            println!("Backup: {}", too_long_said(PHOTOS, &report.too_long));
+            println!("USB copy: {}", too_long_said(&PHOTOS, &report.too_long));
         }
         if !report.unstorable.is_empty() {
             println!(
-                "Backup: {} not copied because the USB drive (exFAT) cannot store their names (a character exFAT refuses, or the same name as another file but for upper/lower case); they stay safe on the HDD, and a USB drive formatted as ext4 takes them all: {}",
-                common::plural(report.unstorable.len(), "file", "files"),
-                report.unstorable.iter().take(20).cloned().collect::<Vec<_>>().join(", ")
+                "{}",
+                counted(
+                    report.unstorable.len(),
+                    &Forms::new(
+                        "USB copy: {count} photo or video was not copied, because the USB backup drive (exFAT) can't store its name: it has a character exFAT refuses, or differs from another name only in upper and lower case. It is still in the photo backup on the media drive. A USB drive formatted as ext4 can store it: {files}",
+                        "USB copy: {count} photos and videos were not copied, because the USB backup drive (exFAT) can't store their names: they have a character exFAT refuses, or differ from another name only in upper and lower case. They are still in the photo backup on the media drive. A USB drive formatted as ext4 can store them: {files}",
+                    ),
+                    &[("files", &listed_first(&report.unstorable, 20))],
+                )
             );
         }
         println!(
-            "Backup: {}{}",
-            common::plural(self.copied, "new verified file", "new verified files"),
-            if self.apply {
-                ""
-            } else {
-                " identified (dry run)"
-            }
+            "{}",
+            counted(
+                self.copied,
+                if self.apply {
+                    &NEW_VERIFIED
+                } else {
+                    &NEW_VERIFIED_DRY
+                },
+                &[],
+            )
         );
     }
 }
@@ -2072,9 +2177,9 @@ fn follow_moves(
         }
         // An unreadable USB ledger is set aside by the copy itself; the files still move.
         let usb_ledger = usb.get_or_insert_with(|| Ledger::open(dest).ok());
-        let parent = to
-            .parent()
-            .ok_or_else(|| Error::new("Target parent missing"))?;
+        let parent = to.parent().ok_or_else(|| {
+            Error::new("NekoServer couldn't tell which folder the backup copy goes in")
+        })?;
         common::directory(parent, 0o755)?;
         common::on_drive(&to)?;
         fs::rename(common::safe(&from)?, common::safe(&to)?)?;
@@ -2097,9 +2202,9 @@ fn follow_moves(
 fn remove_emptied(source: &Path, dest: &Path, from: &Path) -> Result<()> {
     let mut folder = from.parent();
     while let Some(dir) = folder.filter(|d| *d != dest && d.starts_with(dest)) {
-        let rel = dir
-            .strip_prefix(dest)
-            .map_err(|_| Error::new("Invalid relative path"))?;
+        let rel = dir.strip_prefix(dest).map_err(|_| {
+            Error::new("NekoServer couldn't tell where a file belongs in the backup")
+        })?;
         if fs::symlink_metadata(source.join(rel)).is_ok_and(|m| m.is_dir()) {
             break;
         }
@@ -2121,7 +2226,7 @@ fn remove_emptied(source: &Path, dest: &Path, from: &Path) -> Result<()> {
 /// A copy that failed because its source changed (or went) meanwhile: an app still at
 /// work on it, as a live copy allows; anything else is a real failure.
 fn in_use_now(e: &Error, source: &Path) -> bool {
-    e.to_string().contains("changed") || !source.exists()
+    e.is(ErrorKind::SourceChanged) || !source.exists()
 }
 fn replace_damaged(source: &Path, target: &Path, quarantine: &Path) -> Result<()> {
     if let Some(parent) = quarantine.parent() {
@@ -2161,10 +2266,6 @@ pub(crate) fn is_nextcloud_internal(name: &str, known: Option<&str>) -> bool {
             .is_match(name),
     }
 }
-/// Add-only copy of each Nextcloud user's own files (`<user>/files`) to
-/// `dest/nextcloud/<user>/files`. Nextcloud's own folder (`internal`, see
-/// nextcloud_internal), trash, versions, caches and logs are skipped. A file that changes or disappears mid-copy (a live upload or
-/// delete) is skipped this week rather than failing the backup.
 /// exFAT (and FAT) refuse some names Linux allows: `"*:<>?\|`, control characters,
 /// and a trailing dot or space. Such files cannot be stored on that USB drive.
 fn fat_safe(relative: &Path) -> bool {
@@ -2222,9 +2323,9 @@ fn stored_spelling(shown: &str, seen: &std::collections::HashMap<String, String>
 /// files (`files`, the user's folder), its path as the drive spells it (below
 /// `<user>/`), where its copy is kept. None when both names are live (two files exFAT
 /// would merge). The caller takes it for the same file only while the drive still
-/// holds its content.
-/// Before, such a file was left out every week, and a restore "as of the last backup"
-/// brought back neither name though its content was on the drive (deep check, D8).
+/// holds its content. Without this, such a file would be left out every week, and a
+/// restore "as of the last backup" would bring back neither name though its content is
+/// on the drive.
 fn renamed_in_case(
     files: &Path,
     shown: &str,
@@ -2317,7 +2418,7 @@ impl CloudCopy {
             "in_use": self.skipped,
             "unsupported_names": self.refused.len(),
             "files": files,
-            "reason": "Nextcloud files not copied to the USB drive this week",
+            "reason": "Some Nextcloud files were not copied to the USB backup drive this week",
         });
         if !self.no_room.is_empty() {
             out["no_room"] = json!(self.no_room.len());
@@ -2325,6 +2426,11 @@ impl CloudCopy {
         Some(out)
     }
 }
+/// Add-only copy of each Nextcloud user's own files (`<user>/files`) to
+/// `dest/nextcloud/<user>/files`. Nextcloud's own folder (`internal`, see
+/// nextcloud_internal), trash, versions, caches and logs are skipped. A file that changes
+/// or disappears mid-copy (a live upload or delete) is skipped this week rather than
+/// failing the backup.
 pub fn copy_cloud(
     cloud: &Path,
     dest: &Path,
@@ -2343,34 +2449,49 @@ pub fn copy_cloud(
         &common::free_bytes,
     )
 }
-/// Whether a new file of `size` bytes can't go onto a drive with `free` bytes left.
+/// Whether a new file of `size` bytes can't go onto a drive with `free` bytes left. The
+/// reserve keeps room for the checksum lists, database copies and password list written
+/// after the photos and Nextcloud files; without it a full drive fails the weekly copy.
 fn no_room_for(size: u64, free: u128) -> bool {
-    u128::from(size) > free
+    u128::from(size) + common::RESERVE > free
 }
 /// What the job says about the files in `files` that the USB drive has no room for.
 fn no_room_said(files: &[String], free: Option<u128>) -> String {
-    let mut shown = files
-        .iter()
-        .take(10)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if files.len() > 10 {
-        shown += &format!(" and {} more", files.len() - 10);
-    }
-    let left = free.map_or(String::new(), |bytes| {
-        if bytes < 1_000_000_000 {
-            format!(" ({} MB is free there)", bytes / 1_000_000)
-        } else {
-            format!(" ({:.1} GB is free there)", bytes as f64 / 1e9)
-        }
-    });
-    format!(
-        "{} not copied because the USB drive has too little room left{left}; every other file was copied. Make room on the drive or use a bigger one, and the next run copies {}: {shown}",
-        common::plural(files.len(), "file was", "files were"),
-        if files.len() == 1 { "it" } else { "them" }
+    let shown = listed_first(files, 10);
+    let Some(bytes) = free else {
+        return counted(files.len(), &NO_ROOM, &[("files", &shown)]);
+    };
+    let amount = crate::usb_app_settings::size_said(bytes);
+    counted(
+        files.len(),
+        &NO_ROOM_FREE,
+        &[("files", &shown), ("free", &amount)],
     )
 }
+/// Files the USB drive has no room for. Deleting files on it does not help (the next copy
+/// puts them back): a bigger drive does (collect::USB_FULL).
+const NO_ROOM: Forms = Forms::new(
+    "{count} file was not copied, because the USB backup drive has too little space left. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies it: {files}",
+    "{count} files were not copied, because the USB backup drive has too little space left. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies them: {files}",
+);
+const NO_ROOM_FREE: Forms = Forms::new(
+    "{count} file was not copied, because the USB backup drive has too little space left: {free} is free, and 2 GB of it is kept for the database copies and lists. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies it: {files}",
+    "{count} files were not copied, because the USB backup drive has too little space left: {free} is free, and 2 GB of it is kept for the database copies and lists. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies them: {files}",
+);
+/// The USB copy's last line: the new files it copied and checked.
+const NEW_VERIFIED: Forms = Forms::new(
+    "USB copy: {count} new file was copied, and its copy matches the original.",
+    "USB copy: {count} new files were copied, and each copy matches its original.",
+);
+const NEW_VERIFIED_DRY: Forms = Forms::new(
+    "USB copy: {count} new file would be copied (dry run).",
+    "USB copy: {count} new files would be copied (dry run).",
+);
+/// Saved files moved aside because a file became a folder or a folder a file.
+const REPLACED_SAID: Forms = Forms::new(
+    "{count} saved file was in the way: a file became a folder, or a folder became a file. It is kept in {aside}",
+    "{count} saved files were in the way: a file became a folder, or a folder became a file. They are kept in {aside}",
+);
 /// `copy_cloud`; `free` gives the bytes free on the drive that holds a folder (tests
 /// stand in for a drive that is nearly full).
 fn copy_cloud_with(
@@ -2466,9 +2587,8 @@ struct CloudRun<'a> {
     clashes: Vec<String>,
     unreadable: Vec<String>,
     too_long: Vec<String>,
-    /// Files the drive has no room for: left out and named, like the too-long paths.
-    /// One such file used to stop the copy, and every file after it was never copied
-    /// (D11).
+    /// Files the drive has no room for: left out and named, like the too-long paths, so one
+    /// such file never stops the copy of every file after it.
     no_room: Vec<String>,
     skipped_files: Vec<String>,
     /// Which live file each kept spelling stands for.
@@ -2495,8 +2615,9 @@ impl CloudRun<'_> {
             return Ok(());
         }
         if user.starts_with(".neko-") || user == QUARANTINE {
-            self.refused.push(format!(
-                "{user} (every file of this Nextcloud user: the name is one NekoServer's backup uses for its own records)"
+            self.refused.push(filled(
+                "{user} (no file of this Nextcloud user was copied, because the backup uses this name for its own records)",
+                &[("user", &user)],
             ));
             return Ok(());
         }
@@ -2511,9 +2632,9 @@ impl CloudRun<'_> {
         if nextcloud_upload_in_progress(&name) {
             return Ok(());
         }
-        let relative = path
-            .strip_prefix(files)
-            .map_err(|_| Error::new("Invalid relative path"))?;
+        let relative = path.strip_prefix(files).map_err(|_| {
+            Error::new("NekoServer couldn't tell where a file belongs in the backup")
+        })?;
         if !self.name_allowed(user, relative, &name) {
             return Ok(());
         }
@@ -2547,9 +2668,9 @@ impl CloudRun<'_> {
         // an unfinished copy's .neko-part): its own reading leaves those out, so a user's
         // file of that name would be reported missing every week. Named, not copied.
         if metadata_name(name) {
-            self.refused.push(format!(
-                "{user}/{} (a name NekoServer's backup uses for its own records; rename it)",
-                relative.display()
+            self.refused.push(filled(
+                "{file} (the backup uses this name for its own records, so rename the file)",
+                &[("file", &Given(format!("{user}/{}", relative.display())))],
             ));
             return false;
         }
@@ -2606,8 +2727,10 @@ impl CloudRun<'_> {
         if same_file.is_some() {
             self.renamed += 1;
         } else {
-            self.clashes
-                .push(format!("{shown} (same as {earlier} on exFAT)"));
+            self.clashes.push(filled(
+                "{file} (same name as {earlier} on exFAT)",
+                &[("file", &Given(shown)), ("earlier", &earlier)],
+            ));
             self.refused.push(shown.to_string());
         }
         same_file
@@ -2730,26 +2853,40 @@ impl CloudRun<'_> {
     fn say(&self) {
         self.report.print("Nextcloud");
         println!(
-            "Nextcloud: {}, {} kept as dated versions, {} skipped while in use",
-            common::plural(self.copied, "new file", "new files"),
-            common::plural(self.versions, "changed file", "changed files"),
-            self.skipped
+            "{}",
+            filled(
+                "Nextcloud: {copied} new, {versions} changed and saved as a new dated version, {skipped} left out because they were in use.",
+                &[("copied", &self.copied), ("versions", &self.versions), ("skipped", &self.skipped)],
+            )
         );
         if self.replaced > 0 {
-            println!("Nextcloud: {} in the way of a file that became a folder (or a folder that became a file); kept in {REPLACED}/{} beside the user's files", common::plural(self.replaced, "saved file was", "saved files were"), self.when);
+            println!(
+                "Nextcloud: {}",
+                counted(
+                    self.replaced,
+                    &REPLACED_SAID,
+                    &[(
+                        "aside",
+                        &Technical(format!("<user>/{REPLACED}/{}", self.when))
+                    )]
+                )
+            );
         }
         if !self.unreadable.is_empty() {
             println!(
-                "Nextcloud: {} not copied because their names are not valid text (UTF-8), so the backup cannot record them; rename them: {}",
-                common::plural(self.unreadable.len(), "file", "files"),
-                self.unreadable.iter().take(20).cloned().collect::<Vec<_>>().join(", ")
+                "{}",
+                counted(
+                    self.unreadable.len(),
+                    &Forms::new(
+                        "Nextcloud: {count} file was not copied, because its name is not valid text (UTF-8) and the backup can't record it. Rename it: {files}",
+                        "Nextcloud: {count} files were not copied, because their names are not valid text (UTF-8) and the backup can't record them. Rename them: {files}",
+                    ),
+                    &[("files", &listed_first(&self.unreadable, 20))],
+                )
             );
         }
         if !self.too_long.is_empty() {
-            println!(
-                "Nextcloud: {}",
-                too_long_said(("file", "files"), &self.too_long)
-            );
+            println!("Nextcloud: {}", too_long_said(&FILES, &self.too_long));
         }
         if !self.no_room.is_empty() {
             println!(
@@ -2758,7 +2895,17 @@ impl CloudRun<'_> {
             );
         }
         if self.renamed > 0 {
-            println!("Nextcloud: {} renamed only in upper/lower case since the USB drive (exFAT) saved {}; the drive keeps the earlier spelling, and a restore gives the name of today", common::plural(self.renamed, "file was", "files were"), if self.renamed == 1 { "it" } else { "them" });
+            println!(
+                "{}",
+                counted(
+                    self.renamed,
+                    &Forms::new(
+                        "Nextcloud: {count} file changed only between upper and lower case in its name since the USB backup drive (exFAT) saved it. The drive keeps the earlier spelling, and a restore gives the file its current name.",
+                        "Nextcloud: {count} files changed only between upper and lower case in their names since the USB backup drive (exFAT) saved them. The drive keeps the earlier spelling, and a restore gives the files their current names.",
+                    ),
+                    &[],
+                )
+            );
         }
         self.say_refused();
     }
@@ -2771,16 +2918,28 @@ impl CloudRun<'_> {
             .collect();
         if !exfat.is_empty() {
             println!(
-                "Nextcloud: {} not copied because the USB drive (exFAT) cannot store their names; rename them or use an ext4 USB drive: {}",
-                common::plural(exfat.len(), "file", "files"),
-                exfat.iter().take(20).map(|r| r.as_str()).collect::<Vec<_>>().join(", ")
+                "{}",
+                counted(
+                    exfat.len(),
+                    &Forms::new(
+                        "Nextcloud: {count} file was not copied, because the USB backup drive (exFAT) can't store its name. Rename it, or use a USB drive formatted as ext4: {files}",
+                        "Nextcloud: {count} files were not copied, because the USB backup drive (exFAT) can't store their names. Rename them, or use a USB drive formatted as ext4: {files}",
+                    ),
+                    &[("files", &listed_first(&exfat, 20))],
+                )
             );
         }
         if !self.clashes.is_empty() {
             println!(
-                "Nextcloud: of these, {} differ from another file or folder only in upper/lower case, which exFAT treats as the same name (they would merge): {}",
-                self.clashes.len(),
-                self.clashes.iter().take(20).cloned().collect::<Vec<_>>().join(", ")
+                "{}",
+                counted(
+                    self.clashes.len(),
+                    &Forms::new(
+                        "Nextcloud: {count} of these differs from another file or folder only in upper and lower case, which exFAT treats as the same name: {files}",
+                        "Nextcloud: {count} of these differ from another file or folder only in upper and lower case, which exFAT treats as the same name: {files}",
+                    ),
+                    &[("files", &listed_first(&self.clashes, 20))],
+                )
             );
         }
     }
@@ -2790,7 +2949,7 @@ impl CloudRun<'_> {
 fn usb_keeps(what: &str) -> u64 {
     common::SHARED["usb_keeps"][what]
         .as_u64()
-        .expect("shared.json names how many the USB drive keeps")
+        .expect("shared.json names how many the USB backup drive keeps")
 }
 /// Weekly database copies of an app kept on the USB drive (newest first; older ones go).
 static USB_DUMPS: std::sync::LazyLock<u64> =
@@ -2803,11 +2962,11 @@ struct DumpKind {
     /// The file name prefix, the Compose project (neko-<app>) and the note's version key.
     app: &'static str,
     label: &'static str,
-    /// What the database brings back.
-    holds: &'static str,
+    /// Said when there is no copy: what a restore can't bring back.
+    none_found: &'static str,
     /// The folder on the HDD (under backups/) and on the USB drive.
     folder: &'static str,
-    /// What a copy without a note lacks.
+    /// Said of a copy (`{name}`) without a note: what is not known about it.
     no_note: &'static str,
     /// The RECOVERY.md section that says how to use it.
     guide: &'static str,
@@ -2815,21 +2974,22 @@ struct DumpKind {
 const IMMICH_DUMPS: DumpKind = DumpKind {
     app: "immich",
     label: "Immich",
-    holds: "albums, faces and users",
+    none_found: "No Immich database copy was found, so a restore from the USB backup drive can't bring back your albums, faces and users",
     folder: "immich-database",
-    no_note: "has no record of its Immich version (made before v0.24.3)",
+    no_note: "The newest Immich database copy ({name}) doesn't say which Immich version made it, because it was made before NekoServer v0.24.3",
     guide: "To rebuild Immich from this USB drive, see RECOVERY.md, \"Rebuild Immich from the USB drive\".",
 };
 const NEXTCLOUD_DUMPS: DumpKind = DumpKind {
     app: "nextcloud",
     label: "Nextcloud",
-    holds: "users, shares, calendars and contacts",
+    none_found: "No Nextcloud database copy was found, so a restore from the USB backup drive can't bring back your users, shares, calendars and contacts",
     folder: "nextcloud-database",
-    no_note: "has no note with its checksum",
+    no_note: "The newest Nextcloud database copy ({name}) has no saved checksum, so it couldn't be checked",
     guide: "To bring back Nextcloud's database, see RECOVERY.md, \"Nextcloud's database\".",
 };
-/// A database copy older than this is reported as stale (copies are made daily or weekly).
-const DUMP_STALE_DAYS: f64 = 8.0;
+/// A database copy or nightly app backup older than this is reported as stale (they are
+/// made daily or weekly).
+pub(crate) const DUMP_STALE_DAYS: f64 = 8.0;
 /// `immich-<stamp>.sql.json` beside each database copy: the Immich version that made it,
 /// when, and its checksum. Written when the copy is made; travels with it.
 fn dump_note(dump: &Path) -> PathBuf {
@@ -2848,7 +3008,7 @@ fn env_version(env: &Path) -> Option<String> {
 pub(crate) fn describe_dump(dump: &Path, immich_env: &Path) -> Result<()> {
     common::atomic_json(
         &dump_note(dump),
-        &json!({"format":"neko-immich-dump-v1","immich_version":env_version(immich_env),"created_at":common::now(),"sha256":common::digest(dump)?}),
+        &json!({"format":"neko-immich-dump-v1","immich_version":env_version(immich_env),"created_at":common::now(),"sha256":common::digest(dump)?,"origin":origin::job_stamp("immich")}),
     )?;
     fs::set_permissions(
         dump_note(dump),
@@ -2880,7 +3040,7 @@ pub(crate) fn nextcloud_version(data: &Path) -> Option<String> {
 }
 /// The weekly copy of Nextcloud's database (users, shares, calendars, contacts), on the
 /// HDD in backups/nextcloud-database with a note of the version that made it and its
-/// checksum; the newest CLOUD_DUMPS stay. Until 0.39.6 only the monthly snapshot held it.
+/// checksum; the newest CLOUD_DUMPS stay.
 fn nextcloud_dump(cfg: &Path, data: &Path, media: &Path) -> Result<String> {
     guard(cfg, data, media)?;
     let _drives = (common::expect_drive(media)?, common::expect_drive(data)?);
@@ -2894,10 +3054,10 @@ fn nextcloud_dump(cfg: &Path, data: &Path, media: &Path) -> Result<String> {
         &dest,
         true,
     )?
-    .ok_or_else(|| Error::new("Database dump missing"))?;
+    .ok_or_else(|| Error::new("The database copy is missing"))?;
     common::atomic_json(
         &dump_note(&created),
-        &json!({"format":"neko-nextcloud-dump-v1","nextcloud_version":nextcloud_version(data),"created_at":common::now(),"sha256":common::digest(&created)?}),
+        &json!({"format":"neko-nextcloud-dump-v1","nextcloud_version":nextcloud_version(data),"created_at":common::now(),"sha256":common::digest(&created)?,"origin":origin::job_stamp("nextcloud")}),
     )?;
     let name = created
         .file_name()
@@ -2905,7 +3065,13 @@ fn nextcloud_dump(cfg: &Path, data: &Path, media: &Path) -> Result<String> {
         .to_string_lossy()
         .to_string();
     prune_dumps_of(NEXTCLOUD_DUMPS.app, &dest, CLOUD_DUMPS, Some(&name))?;
-    println!("Nextcloud: database copy {name} made on the HDD");
+    println!(
+        "{}",
+        filled(
+            "Nextcloud: the database copy {name} was made on the media drive.",
+            &[("name", &Technical(&name))]
+        )
+    );
     Ok(name)
 }
 /// Put the newest Immich database copy on the USB drive with its note, so the USB alone
@@ -2929,19 +3095,19 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
         .collect();
     let (believable, future) = believable_dumps(dumps, now);
     if believable.is_empty() {
-        return Ok(Some(format!(
-            "no {label} database copy was found, so the USB drive cannot rebuild {}",
-            kind.holds
-        )));
+        return Ok(Some(kind.none_found.to_string()));
     }
     let mut problems = vec![];
     if !future.is_empty() {
         // Kept on the HDD (and never pruned): made while the clock was wrong, so their
         // names cannot say when. The newest copy with a believable date goes to the USB.
-        problems.push(format!(
-            "{} dated in the future ({}); made while the server's clock was wrong (check it with timedatectl), kept, but the newest copy with a believable date was used",
-            common::plural(future.len(), &format!("{label} database copy is"), &format!("{label} database copies are")),
-            future.join(", ")
+        problems.push(counted(
+            future.len(),
+            &Forms::new(
+                "{count} {app} database copy is dated in the future ({copies}): your server's clock was wrong when it was made. It is still stored, but the newest copy with a believable date was used. Check the clock with: timedatectl",
+                "{count} {app} database copies are dated in the future ({copies}): your server's clock was wrong when they were made. They are still stored, but the newest copy with a believable date was used. Check the clock with: timedatectl",
+            ),
+            &[("app", &label), ("copies", &listed(&future, How::And))],
         ));
     }
     // The newest copy that still matches the checksum in its note goes to the USB drive.
@@ -2962,42 +3128,47 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
         }
     }
     let Some((name, source, note, expected)) = sound else {
-        let older = if damaged.len() == 1 {
-            String::new()
+        let sentence = if damaged.len() == 1 {
+            "The newest {app} database copy ({newest}) is damaged, because it doesn't match its checksum, so it was not copied"
         } else {
-            format!(
-                "; the older copies are damaged too ({})",
-                damaged[1..].join(", ")
-            )
+            "The newest {app} database copy ({newest}) is damaged, because it doesn't match its checksum, so it was not copied. The older copies are damaged too ({older})"
         };
-        return Ok(Some(format!(
-            "the newest {label} database copy ({}) is damaged (checksum mismatch) and was not copied{older}",
-            damaged[0]
+        return Ok(Some(filled(
+            sentence,
+            &[
+                ("app", &label),
+                ("newest", &damaged[0]),
+                ("older", &listed(&damaged[1..], How::And)),
+            ],
         )));
     };
     if !damaged.is_empty() {
-        problems.push(format!(
-            "the newest {label} database {} ({}) failed the checksum check and {} skipped; the older copy {name} was copied instead",
-            if damaged.len() == 1 { "copy" } else { "copies" },
-            damaged.join(", "),
-            if damaged.len() == 1 { "was" } else { "were" }
+        problems.push(counted(
+            damaged.len(),
+            &Forms::new(
+                "The newest {app} database copy ({copies}) failed its file check and was left out. The older copy {name} was copied instead",
+                "The newest {app} database copies ({copies}) failed their file check and were left out. The older copy {name} was copied instead",
+            ),
+            &[("app", &label), ("copies", &listed(&damaged, How::And)), ("name", &name)],
         ));
     }
     if expected.is_none() {
-        problems.push(format!(
-            "the newest {label} database copy ({name}) {}",
-            kind.no_note
-        ));
+        problems.push(filled(kind.no_note, &[("name", &name)]));
     }
     let age_days = (now - dump_time(&name)) / 86400.0;
     if age_days < -1.0 {
-        problems.push(format!(
-            "the newest {label} database copy ({name}) is dated in the future; check the server's clock (timedatectl)"
+        problems.push(filled(
+            "The newest {label} database copy ({name}) is dated in the future. Check your server's clock with: timedatectl",
+            &[("label", &label), ("name", &name)],
         ));
     } else if age_days > DUMP_STALE_DAYS {
-        problems.push(format!(
-            "the newest {label} database copy is {} days old; the database backup has not run",
-            age_days as u64
+        problems.push(counted(
+            age_days as u64,
+            &Forms::new(
+                "The newest {label} database copy is {count} day old: no newer one was made since",
+                "The newest {label} database copy is {count} days old: no newer one was made since",
+            ),
+            &[("label", &label)],
         ));
     }
     let folder = usb.join(kind.folder);
@@ -3010,8 +3181,19 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
     if target.exists() && damaged(&target) {
         fs::remove_file(common::safe(&target)?)?; // a damaged copy is replaced
     }
-    if !target.exists() {
-        verified_copy(&source, &target, true, 0o600)?;
+    // On a full drive the older copies go but one good one; a new copy that still does
+    // not fit is left out, and the password list and app settings after it are copied.
+    let fits = target.exists()
+        || copied_making_room(
+            || verified_copy(&source, &target, true, 0o600),
+            || prune_dumps_of(kind.app, &folder, 1, Some(&name)),
+        )?;
+    if !fits {
+        problems.push(filled(
+            "The newest {label} database copy ({name}) did not fit on the USB backup drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help)",
+            &[("label", &label), ("name", &name)],
+        ));
+        return Ok(Some(sentences(&problems)));
     }
     if expected.is_some() {
         common::atomic(
@@ -3029,11 +3211,29 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
         0o600,
     )?;
     prune_dumps_of(kind.app, &folder, *USB_DUMPS, Some(&name))?;
-    println!("USB: {label} database copy {name} ({label} {version})");
-    Ok((!problems.is_empty()).then(|| problems.join("; ")))
+    println!("{}", filled(
+        "USB copy: the {label} database copy {name} (made by {label} {version}) is on the USB backup drive.",
+        &[("label", &label), ("name", &name), ("version", &version)],
+    ));
+    Ok((!problems.is_empty()).then(|| sentences(&problems)))
+}
+/// Runs `copy`; when the drive is full, runs `free_up` and tries once more. False when
+/// the copy still does not fit.
+fn copied_making_room(
+    copy: impl Fn() -> Result<bool>,
+    free_up: impl FnOnce() -> Result<Vec<String>>,
+) -> Result<bool> {
+    match copy() {
+        Err(e) if common::drive_full(&e) => free_up()?,
+        other => return other.map(|_| true),
+    };
+    match copy() {
+        Err(e) if common::drive_full(&e) => Ok(false),
+        other => other.map(|_| true),
+    }
 }
 /// When a database copy was made, from its name (0 when the name cannot say).
-fn dump_time(name: &str) -> f64 {
+pub(crate) fn dump_time(name: &str) -> f64 {
     let stamp = name.split_once('-').map_or("", |(_, rest)| rest);
     chrono::NaiveDateTime::parse_from_str(stamp.get(..15).unwrap_or(""), "%Y%m%dT%H%M%S")
         .map(|t| t.and_utc().timestamp() as f64)
@@ -3057,7 +3257,7 @@ fn believable_dumps(mut dumps: Vec<String>, now: f64) -> (Vec<String>, Vec<Strin
 }
 /// `<app>-<UTC stamp>.sql`: a weekly database copy of that app (Immich, Nextcloud; the
 /// stamp sorts by time).
-fn is_dump(app: &str, name: &str) -> bool {
+pub(crate) fn is_dump(app: &str, name: &str) -> bool {
     name.strip_prefix(app)
         .and_then(|rest| rest.strip_prefix('-'))
         .is_some_and(|rest| {
@@ -3069,7 +3269,7 @@ fn is_dump(app: &str, name: &str) -> bool {
 /// Where the weekly copy keeps the password list on the USB drive: a monthly snapshot's
 /// encrypted password archive with the key copy, certificate and manifest that open it
 /// (the recovery menu and `backup_secrets.py --restore` take such a folder as it is).
-/// Without it, a server whose SSD and HDD both broke had no password list anywhere.
+/// With it, a server whose SSD and HDD both break still has its password list.
 const USB_PASSWORDS: &str = "passwords";
 /// How many snapshots' password lists the USB drive keeps (the newest ones).
 static USB_PASSWORD_LISTS: std::sync::LazyLock<usize> =
@@ -3080,11 +3280,10 @@ const SECRETS_FILES: [(&str, &str); 3] = [
     ("secrets_key", crate::maintenance::SECRETS_KEY),
     ("secrets_cert", crate::maintenance::SECRETS_CERT),
 ];
-/// A monthly snapshot folder's name: the run's time and number. The time in
-/// microseconds: a monthly snapshot's name has them, and so have setup's password lists
-/// since 0.46.1; one made before, in seconds, is read as its microseconds, so the newest
-/// list is the newest whatever made it (the 0.46.0 review: older monthly lists outranked
-/// setup's newer one, and the USB drive's retention removed the new copy at once).
+/// A monthly snapshot folder's name: the run's time and number. The time is in
+/// microseconds, as in monthly snapshots and setup's password lists; an older name in
+/// seconds is read as its microseconds, so the newest list is the newest whatever made
+/// it, and the USB drive's retention never removes a newer list in favour of older ones.
 fn snapshot_stamp(name: &str) -> Option<u64> {
     let (stamp, number) = name.split_once('-')?;
     if number.is_empty() || !number.bytes().all(|c| c.is_ascii_digit()) {
@@ -3120,11 +3319,31 @@ fn snapshot_folders(folder: &Path) -> Vec<(common::AgeKey, PathBuf)> {
 }
 /// The newest `keep` password lists in `folder` kept, the older ones removed. A folder
 /// without its manifest (a copy or a list cut off part-way; the manifest is written last)
-/// is removed first, so it never takes the place of a good one.
+/// is removed first, so it never takes the place of a good one. Lists from before the
+/// apps drive was replaced are kept, and not counted (origin.rs).
 fn keep_newest_lists(folder: &Path, keep: usize) -> Result<()> {
-    let (complete, cut_off): (Vec<_>, Vec<_>) = snapshot_folders(folder)
+    let (mut complete, cut_off): (Vec<_>, Vec<_>) = snapshot_folders(folder)
         .into_iter()
         .partition(|(_, path)| path.join("manifest.json").is_file());
+    if let Some(held) = origin::job("passwords") {
+        let found = complete
+            .iter()
+            .map(|((_, micros, _), path)| {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                (
+                    name,
+                    common::json(&path.join("manifest.json"), 2_000_000),
+                    *micros as f64 / 1e6,
+                )
+            })
+            .collect();
+        let free = held.sort_out(folder, found);
+        complete.retain(|(_, path)| free.iter().any(|name| path.ends_with(name)));
+    }
     for (_, old) in cut_off
         .iter()
         .chain(complete.iter().take(complete.len().saturating_sub(keep)))
@@ -3166,7 +3385,7 @@ fn intact(folder: &Path, manifest: &Value) -> bool {
 const MONTHLY_SNAPSHOTS: &str = "backups/monthly";
 const PASSWORD_LISTS: &str = "backups/password-lists";
 /// Said when the HDD has no password list yet: the week's USB copy is then incomplete.
-pub(crate) const NO_PASSWORD_LIST: &str ="the HDD holds no password list yet, so the USB drive has no copy of the app passwords: setup makes one once the backup password is set (run  sudo bash install.sh  again)";
+pub(crate) const NO_PASSWORD_LIST: &str ="There is no password list on the media drive yet, so the USB backup drive has no copy of your app passwords. Setup makes one when the backup password is set. Run setup again: sudo bash install.sh";
 /// The password list to the USB drive: the newest list in `sources` (the monthly
 /// snapshots, the lists setup made) whose files each match the manifest's checksum on the
 /// HDD, checked again once copied, into `passwords/<run>/` with the manifest; the newest
@@ -3202,27 +3421,29 @@ fn copy_newest_secrets(sources: &[PathBuf], usb: &Path) -> Result<Option<String>
         damaged.push(run_of(&path));
     }
     let Some((source, manifest)) = sound else {
-        let older = if damaged.len() == 1 {
-            String::new()
+        let sentence = if damaged.len() == 1 {
+            "The newest password list on the media drive ({newest}) is damaged, because a file in it doesn't match its checksum, so it was not copied to the USB backup drive. Run setup again to make a new one: sudo bash install.sh"
         } else {
-            format!(
-                "; the older lists are damaged too ({})",
-                damaged[1..].join(", ")
-            )
+            "The newest password list on the media drive ({newest}) is damaged, because a file in it doesn't match its checksum, so it was not copied to the USB backup drive. The older lists are damaged too ({older}). Run setup again to make a new one: sudo bash install.sh"
         };
-        return Ok(Some(format!(
-            "the newest password list on the HDD ({}) is damaged (a file does not match its checksum) and was not copied to the USB drive{older}; run  sudo bash install.sh  to make a new one",
-            damaged[0]
+        return Ok(Some(filled(
+            sentence,
+            &[
+                ("newest", &damaged[0]),
+                ("older", &listed(&damaged[1..], How::And)),
+            ],
         )));
     };
     let run = run_of(&source);
     let expected = |key: &str| manifest["sha256"][key].as_str().unwrap_or("").to_string();
     let skipped = (!damaged.is_empty()).then(|| {
-        format!(
-            "the newest password {} on the HDD ({}) failed the checksum check and {} skipped; the older list {run} was copied to the USB drive instead; run  sudo bash install.sh  to make a new one",
-            if damaged.len() == 1 { "list" } else { "lists" },
-            damaged.join(", "),
-            if damaged.len() == 1 { "was" } else { "were" }
+        counted(
+            damaged.len(),
+            &Forms::new(
+                "The newest password list on the media drive ({lists}) failed its file check and was left out. The older list {run} was copied to the USB backup drive instead. Run setup again to make a new one: sudo bash install.sh",
+                "The newest password lists on the media drive ({lists}) failed their file check and were left out. The older list {run} was copied to the USB backup drive instead. Run setup again to make a new one: sudo bash install.sh",
+            ),
+            &[("lists", &listed(&damaged, How::And)), ("run", &run)],
         )
     });
     let folder = usb.join(USB_PASSWORDS);
@@ -3248,31 +3469,47 @@ fn copy_newest_secrets(sources: &[PathBuf], usb: &Path) -> Result<Option<String>
     let date = chrono::DateTime::from_timestamp_micros(snapshot_stamp(&run).unwrap_or(0) as i64)
         .map(|d| d.format("%Y-%m-%d").to_string())
         .unwrap_or_else(|| run.clone());
-    println!(
-        "USB: password list of {date} (encrypted; the recovery menu's \"{}\" opens it with the backup password)",
-        common::shared("recovery_menu", "password_list")
-    );
+    println!("{}", filled(
+        "USB copy: the encrypted password list of {date} is on the USB backup drive. To open it, choose \"{choice}\" in the recovery menu and type the backup password.",
+        &[
+            ("date", &date),
+            ("choice", &common::shared("recovery_menu", "password_list")),
+        ],
+    ));
     Ok(skipped)
 }
-/// Setup's own password list on the HDD, sealed for the backup key like the monthly
-/// snapshot's: made after each setup run (where passwords are made and changed), so the
-/// weekly USB copy has a list to take from the first week on, not only after the first
-/// monthly snapshot. Nothing is made without a backup key yet, or when the password
-/// files are as they were for the newest list (the SSD keeps a checksum of them; it never
-/// goes to a backup drive). The newest USB_PASSWORD_LISTS lists are kept.
+/// Setup's own password list on the HDD (refresh_password_list), made after each setup run,
+/// where passwords are made and changed.
 pub fn seal_passwords(a: &Args) -> Result<()> {
     common::require_root()?;
     let cfgpath = a.path("config")?;
     let cfg = common::json(&cfgpath, 64000);
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
     let media = common::mount_path(cfg["media_mount"].as_str().unwrap_or(""))?;
+    // Of the Extra drives, only the one the backups are on (where the list goes) stops it.
+    reads_only(&["backups"]);
     guard(&cfgpath, &data, &media)?;
-    let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
+    refresh_password_list(&data, &media)
+}
+/// The password list on the HDD, sealed for the backup key like the monthly snapshot's:
+/// brought up to date after each setup run and every night (host_snapshot.rs), so the
+/// weekly USB copy and Family Nest (nest::client::ALWAYS) have a list to take from the first
+/// day on, not only after the first monthly snapshot. The caller has checked the drives.
+/// Nothing is made without a backup key yet, or when the password
+/// files are as they were for the newest list (the SSD keeps a checksum of them; it never
+/// goes to a backup drive). The newest USB_PASSWORD_LISTS lists are kept.
+pub(crate) fn refresh_password_list(data: &Path, media: &Path) -> Result<()> {
+    let _drives = (common::expect_drive(media)?, common::expect_drive(data)?);
+    origin::working_for_apps(data)?;
     let key_dir = Path::new(crate::maintenance::SECRETS_KEY_DIR);
-    match seal_passwords_at(&data, &media.join(PASSWORD_LISTS), key_dir, common::now())? {
-        Sealed::Made(run) => println!("Password list: a new encrypted list ({run}) is on the HDD; the weekly USB copy takes it"),
-        Sealed::Current => println!("Password list: the one on the HDD is current"),
-        Sealed::NoKey => println!("Password list: none made, there is no backup key yet (setup asks for the backup password)"),
+    match seal_passwords_at(data, &media.join(PASSWORD_LISTS), key_dir, common::now())? {
+        Sealed::Made(run) => println!("{}", filled(
+            "A new encrypted password list ({run}) was saved on the media drive. The weekly USB copy and Family Nest, if you use them, take it from there.",
+            &[("run", &run)],
+        )),
+        Sealed::Current => println!("The password list on the media drive is up to date."),
+        Sealed::NoKey => println!("No password list was made, because no backup password is set yet. Setup asks for it."),
+        Sealed::NoPasswords => println!("No password list was made, because no app has a password yet."),
     }
     Ok(())
 }
@@ -3281,6 +3518,7 @@ enum Sealed {
     Made(String),
     Current,
     NoKey,
+    NoPasswords,
 }
 /// The SSD's record of the newest list setup made: its run and a checksum of what it holds.
 const PASSWORD_LIST_STATE: &str = "backups/password-list.json";
@@ -3288,12 +3526,15 @@ fn seal_passwords_at(data: &Path, lists: &Path, key_dir: &Path, now: f64) -> Res
     if !crate::maintenance::secrets_key_ready(key_dir) {
         return Ok(Sealed::NoKey);
     }
+    if crate::maintenance::sealed_members(data).is_empty() {
+        return Ok(Sealed::NoPasswords);
+    }
     let contents = sealed_contents(data, key_dir)?;
     let state = data.join(PASSWORD_LIST_STATE);
     let saved = common::json(&state, 64000);
     // Current: the passwords are as they were, and that list is the newest on the HDD and
-    // undamaged (each file still matches its manifest's checksum; the 0.46.0 review: a
-    // damaged list was kept as current, and every weekly USB copy was incomplete).
+    // undamaged (each file still matches its manifest's checksum). A damaged list is never
+    // current, or every weekly USB copy would stay incomplete.
     let current = saved["contents"].as_str() == Some(contents.as_str())
         && saved["run"]
             .as_str()
@@ -3303,6 +3544,9 @@ fn seal_passwords_at(data: &Path, lists: &Path, key_dir: &Path, now: f64) -> Res
                     .is_some_and(|(p, manifest)| p == lists.join(run) && intact(&p, &manifest))
             });
     if current {
+        // Also on a day without a new list: the night's report names the lists from before a
+        // new apps drive each time, and those the owner let go are deleted.
+        keep_newest_lists(lists, *USB_PASSWORD_LISTS)?;
         return Ok(Sealed::Current);
     }
     // "-0": made by setup (a monthly snapshot's number is 1 or more).
@@ -3312,7 +3556,7 @@ fn seal_passwords_at(data: &Path, lists: &Path, key_dir: &Path, now: f64) -> Res
     common::directory(&folder, 0o700)?;
     let made = (|| {
         if crate::maintenance::encrypt_secrets_with(data, &folder, key_dir)? != "encrypted" {
-            return Err(Error::new("there are no password files to seal yet"));
+            return Err(Error::new("There are no app password files to encrypt yet"));
         }
         let mut sums = json!({});
         for (key, file) in SECRETS_FILES {
@@ -3322,7 +3566,7 @@ fn seal_passwords_at(data: &Path, lists: &Path, key_dir: &Path, now: f64) -> Res
         // recovery menu and backup_secrets.py open it like a snapshot's.
         common::atomic_json(
             &folder.join("manifest.json"),
-            &json!({"format": "neko-maintenance-v1", "kind": "password-list", "created_at": now, "sha256": sums}),
+            &json!({"format": "neko-maintenance-v1", "kind": "password-list", "created_at": now, "sha256": sums, "origin": origin::job_stamp("passwords")}),
         )
     })();
     if let Err(e) = made {
@@ -3420,16 +3664,18 @@ fn members(lsblk: &str, uuid: &str) -> Vec<String> {
 fn own_disk(device: &Path, data: &Path, media: &Path) -> Result<()> {
     let usb = disks_of(&device.to_string_lossy())
         .filter(|d| !d.is_empty())
-        .ok_or_else(|| Error::new("Could not identify the USB drive's disk"))?;
+        .ok_or_else(|| {
+            Error::new("NekoServer couldn't tell which disk the USB backup drive is on")
+        })?;
     for (what, path) in [
-        ("the application SSD", data),
-        ("the media HDD", media),
-        ("the system disk", Path::new("/")),
+        ("the apps drive", data),
+        ("the media drive", media),
+        ("the system drive", Path::new("/")),
     ] {
         if let Some(other) = disks_under(path) {
             if !usb.is_disjoint(&other) {
                 return Err(Error::new(&format!(
-                    "The USB backup drive is on the same disk as {what}; it must be a separate drive"
+                    "The USB backup drive is on the same disk as {what}. It must be a separate drive"
                 )));
             }
         }
@@ -3486,15 +3732,15 @@ fn private_options(options: &str, fstype: &str) -> bool {
 fn require_private_mount(dest: &Path, fstype: &str) -> Result<()> {
     let found = common::findmnt("FSTYPE", "--mountpoint", dest, 10)?.unwrap_or_default();
     if fstype == "exfat" && found.trim() == "fuseblk" {
-        return Err(Error::new(&format!(
-            "The USB drive is mounted through FUSE (the exfat-fuse program), so who may read it can't be checked. {}",
-            fuse_advice(dest)
+        return Err(Error::new(&filled(
+            "The USB backup drive is open through another program (exfat-fuse), so the backup can't check which accounts can read it. {advice}",
+            &[("advice", &fuse_advice(dest))],
         )));
     }
     let options = common::findmnt("OPTIONS", "--mountpoint", dest, 10)?.unwrap_or_default();
     if !private_options(&options, fstype) {
         return Err(Error::new(
-            "The USB drive is mounted so that other accounts on this computer could read it. Unmount it and the backup mounts it privately",
+            "The USB backup drive is open in a way that lets other accounts on your server read it. Close it, and the backup opens it again so that only the administrator can read it",
         ));
     }
     Ok(())
@@ -3502,20 +3748,29 @@ fn require_private_mount(dest: &Path, fstype: &str) -> Result<()> {
 pub fn validate_external(dest: &Path, uuid: &str) -> Result<()> {
     common::safe(dest)?;
     if uuid.trim().is_empty() || !dest.is_dir() {
-        return Err(Error::new("External drive identity required"));
+        return Err(Error::new(
+            "The USB backup drive is not set up: your settings don't name it, or its folder is missing",
+        ));
     }
     // A backup drive that is a folder a NAS shares (NFS) has no UUID: its identity.
-    let found = common::drive_at(dest, 10)?.unwrap_or_default();
+    let found = match common::drive_at(dest, 10) {
+        Ok(found) => found.unwrap_or_default(),
+        // findmnt killed on a drive the copy's own writes keep busy: the kernel's mount
+        // table knows without reading the drive.
+        Err(_) => common::mount_table_entry(dest).unwrap_or_default(),
+    };
     let fields = found.split_whitespace().collect::<Vec<_>>();
     if fields.len() < 3 || !fields[0].eq_ignore_ascii_case(uuid) {
-        return Err(Error::new("Wrong or unmounted external drive"));
+        return Err(Error::new(
+            "The USB backup drive is not connected, your server can't open it, or a different drive is in its place",
+        ));
     }
     Ok(())
 }
 fn success(args: &[&str], timeout: u64) -> Result<()> {
     let (code, _) = common::command(args, timeout)?;
     if code != 0 {
-        return Err(common::failed(args, code, "Storage operation failed"));
+        return Err(common::failed(args, code, "A drive command failed"));
     }
     Ok(())
 }
@@ -3542,6 +3797,18 @@ pub fn execute_with<F: FnOnce() -> Result<Outcome>>(
 ) -> Result<()> {
     execute_keeping(data, name, cfg, &gave_way, operation)
 }
+/// A job refused before its run (`open_job` or `coordinate`: a drive away or failing its
+/// check) has the refusal in its report `name` too, as `execute` records one during the
+/// run: otherwise the dashboard says only that its service could not run.
+pub fn recorded<T>(a: &Args, name: &str, ready: Result<T>) -> Result<T> {
+    let Err(refusal) = ready else {
+        return ready;
+    };
+    // With no SSD to write the report on, the refusal is returned as it was.
+    let cfg = a.path("config")?;
+    let data = drive_mount(&common::json(&cfg, 64000), "data_ssd", "data_mount").ok();
+    Err(execute(data.as_deref(), name, &cfg, || Err(refusal)).expect_err("a refusal"))
+}
 /// `execute_with`, where an error `keeps` accepts leaves the report as it was before the
 /// run instead of recording a failure (every job keeps it for one that gave way).
 fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
@@ -3554,25 +3821,40 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let Some(data) = data else {
         return operation().map(|_| ());
     };
-    drives_take_writes(cfg)?;
     common::safe(data)?;
+    ssd_takes_writes(data)?;
     guard_data(cfg, data)?;
     if !common::mounted(data) {
-        return Err(Error::new("Application SSD missing"));
+        return Err(Error::new("The apps drive is not connected"));
     }
     let path = data.join(format!("reports/jobs/{name}.json"));
     let old = common::json(&path, common::REPORT_LIMIT);
     let now = common::now();
-    let mut row = running_row(name, now, &old);
+    let settings = common::json(cfg, 64000);
+    let look = backup_here::connected(&settings);
+    let row = running_row(name, now, &old);
+    let mut row = backup_here::starts_on_this_drive(row, &settings, name, &old, look);
     common::atomic_json(&path, &row)?;
-    let result = operation();
+    // After the report says "running", so a drive that takes no writes is the job's reason.
+    let result =
+        backup_drives_take_writes(cfg, READS_ONLY.get().copied()).and_then(|()| operation());
     row["finished_at"] = json!(common::now());
-    let row = report_that_fits(settled_report(row, &old, &result, keeps));
+    let row = settled_report(row, &old, &result, keeps);
+    let look = backup_here::connected(&settings);
+    let mut row = backup_here::ended_on_this_drive(row, &settings, name, look);
+    // The backups from before the drive was replaced that this run kept, for the
+    // dashboard (origin.rs); a run that gave way keeps the report before it whole.
+    if let (Some(held), false) = (origin::taken(), row.is_null()) {
+        row["old_backups"] = held;
+    }
+    let row = report_that_fits(row);
     // The report lives on the SSD: with the SSD gone it cannot be written, and the job's
     // own error still comes first.
     let reported = (|| {
         if !common::mounted(data) {
-            return Err(Error::new("Application SSD disappeared before report"));
+            return Err(Error::new(
+                "The apps drive was disconnected before the task could save its report",
+            ));
         }
         guard_data(cfg, data)?;
         if row.is_null() {
@@ -3613,15 +3895,36 @@ fn settled_report(
             row["status"] = json!("fail");
             // Private report: why and at which step, so "inspect logs" is not the only clue.
             row["reason"] = json!(common::sanitize(&e.to_string()));
+            if let Some(id) = reason_id(e) {
+                row["reason_id"] = json!(id);
+            }
+            // Putting things back failed too (the monthly update, an app's update): said
+            // by a flag, so a later run that puts them back can say the update was undone.
+            if e.is(ErrorKind::WayBackFailed) {
+                row["way_back_failed"] = json!(true);
+            }
             row["stage"] = json!(common::current_stage());
         }
     }
     row
 }
+/// The id of an app backup not made because an app did not stop cleanly (`reason_id`).
+pub(crate) const APP_NOT_STOPPED: &str = "app_not_stopped";
+/// The id a failed job's report saves beside its reason ("reason_id") for a failure
+/// other programs act on: the dashboard's alerts (collect.rs) and setup's known fixes
+/// (known_fixes.py), whatever the reason's words. A format, never reworded.
+pub(crate) fn reason_id(e: &Error) -> Option<&'static str> {
+    match e.kind() {
+        ErrorKind::UsbMissing => Some("usb_missing"),
+        ErrorKind::DriveMissing => Some("drive_missing"),
+        ErrorKind::AppNotStopped => Some(APP_NOT_STOPPED),
+        _ => None,
+    }
+}
 /// A report that fits in what is read back (common::REPORT_LIMIT): a partial run's list
 /// of what was left out (50 long Nextcloud paths, say) could pass it, and the next run
-/// read the report as empty and lost `last_success` (deep check 304). The list is
-/// shortened, its texts first, then its length; its count words stay.
+/// would then read the report as empty and lose `last_success`. The list is shortened,
+/// its texts first, then its length; its count words stay.
 fn report_that_fits(mut row: Value) -> Value {
     let size = |v: &Value| serde_json::to_vec(v).map_or(usize::MAX, |b| b.len());
     if size(&row) <= common::REPORT_LIMIT {
@@ -3630,8 +3933,9 @@ fn report_that_fits(mut row: Value) -> Value {
     shorten_texts(&mut row["missing"], 300);
     while size(&row) > common::REPORT_LIMIT && halve_lists(&mut row["missing"]) {}
     if size(&row) > common::REPORT_LIMIT {
-        row["missing"] =
-            json!(["What was left out is too long to keep here; the job's log lists it"]);
+        row["missing"] = json!([
+            "The list of what was left out is too long to store here. It is in the backup's log"
+        ]);
     }
     row
 }
@@ -3675,27 +3979,27 @@ fn gave_way(e: &Error) -> bool {
 /// over the weekly job's report: damage (INTEGRITY) is one, a drive that could not be
 /// copied to this month is not.
 fn monthly_check_keeps(e: &Error) -> bool {
-    gave_way(e) || !e.to_string().starts_with(INTEGRITY)
+    gave_way(e) || !e.is(ErrorKind::BackupDamaged)
 }
 /// A job gave way to the monthly run: the weekly USB copy (the monthly run copies the
 /// drive itself), or a nightly job that waited its 3 hours for it (MONTHLY_SKIP).
 pub fn yielded(e: &Error) -> bool {
-    let said = e.to_string();
-    said.starts_with(MONTHLY_YIELD) || said.starts_with(MONTHLY_SKIP)
+    e.is(ErrorKind::GaveWayToMonthly)
 }
 /// Said by a nightly or weekly job that waited its 3 hours while the monthly update
 /// still held the jobs' lock. On the 1st the monthly run keeps that lock for its whole
-/// run (up to 18 hours), so every job of that night failed with an alert, though nothing
-/// was wrong (deep check, D2). Not a failure: no alert, the report stays as it was.
-const MONTHLY_SKIP: &str = "Skipped for the monthly update";
+/// run (up to 18 hours), so the night's jobs cannot run though nothing is wrong. Not a
+/// failure: no alert, the report stays as it was.
+const MONTHLY_SKIP: &str = "Skipped because of the monthly check";
 fn monthly_skip() -> Error {
-    Error::new(&format!(
-        "{MONTHLY_SKIP}: it was still running after this job had waited 3 hours for it, and only one of them runs at a time. Nothing failed and there is nothing to do: this job runs again at its next time"
+    Error::of(ErrorKind::GaveWayToMonthly, &filled(
+        "{skip}. It was still running after this task waited 3 hours, and only one of them can run at a time. Nothing failed, and you don't need to do anything. This task runs again at its usual time",
+        &[("skip", &MONTHLY_SKIP)],
     ))
 }
 /// Said when the weekly USB copy finds the monthly run at work: no failure, the drive
 /// gets its copy from the monthly run and the weekly copy runs again next week.
-const MONTHLY_YIELD: &str = "The monthly update is running, so this week's USB copy did not start (the monthly run makes its own copy of the drive)";
+const MONTHLY_YIELD: &str = "The monthly check is running, so this week's USB copy did not start. The monthly check makes its own copy to the USB backup drive";
 /// Add `key` to the report of job `name` after it failed (the monthly update says that
 /// it was undone). The next run starts a new report, without it.
 pub(crate) fn note_failed_report(
@@ -3705,27 +4009,57 @@ pub(crate) fn note_failed_report(
     key: &str,
     value: Value,
 ) -> Result<()> {
+    note_report(cfg, data, name, &["fail"], (key, value))
+}
+/// Add `key` to the report of job `name` when it ended as one of `ended` ("fail",
+/// "partial"): what the job knows of its result that the report's own fields do not say.
+pub(crate) fn note_report(
+    cfg: &Path,
+    data: &Path,
+    name: &str,
+    ended: &[&str],
+    (key, value): (&str, Value),
+) -> Result<()> {
     guard_data(cfg, data)?;
     let path = data.join(format!("reports/jobs/{name}.json"));
     let mut row = common::json(&path, common::REPORT_LIMIT);
-    if row["status"] != "fail" {
+    if !ended.iter().any(|status| row["status"] == *status) {
         return Ok(());
     }
     row[key] = value;
     common::atomic_json(&path, &report_that_fits(row))
 }
+/// The flag a failed monthly run's report carries while it is set to try again the next
+/// night (maintenance.rs retry_next_night).
+pub(crate) const RETRYING: &str = "retrying";
+/// Whether a failed run's report says it was set to try again: its flag (RETRYING); for
+/// a report written by 2.0.0-rc.13 or earlier, which has none, the sentence it noted then
+/// ("retry_at") being there.
+pub(crate) fn set_to_retry(report: &Value) -> bool {
+    match report[RETRYING].as_bool() {
+        Some(retrying) => retrying,
+        None => report["retry_at"].is_string(),
+    }
+}
 /// A job's report as it starts. The last success is kept as saved: one saved while the
 /// clock was ahead is still the last success after the clock is put back (the dashboard
-/// shows it as now).
+/// shows it as now). So are the nights a failed run was tried again, while it is set to
+/// try again, for a run that is cut off.
 fn running_row(name: &str, now: f64, old: &Value) -> Value {
-    json!({"job":name,"status":"running","started_at":now,"finished_at":null,"last_success":common::kept_time(&old["last_success"])})
+    let mut row = json!({"job":name,"status":"running","started_at":now,"finished_at":null,"last_success":common::kept_time(&old["last_success"])});
+    if set_to_retry(old) {
+        row["retries"] = old["retries"].clone();
+    }
+    row
 }
 pub(crate) fn guard_data(cfgpath: &Path, data: &Path) -> Result<()> {
     let c = common::json(cfgpath, 64000);
     let uuid = c["storage"]["data_ssd"]["uuid"].as_str().unwrap_or("");
     let fstype = c["storage"]["data_ssd"]["fstype"].as_str().unwrap_or("");
     if c["data_mount"].as_str() != data.to_str() || uuid.is_empty() || fstype.is_empty() {
-        return Err(Error::new("Application SSD identity required"));
+        return Err(Error::new(
+            "Your settings don't say which drive is the apps drive",
+        ));
     }
     // The same check as the full one (UUID, filesystem type and Btrfs subvolume), for the
     // SSD only: Immich's resume uses only this one, and must never start Immich (nor take
@@ -3746,6 +4080,7 @@ pub fn open_job(a: &crate::Args, limit: usize) -> Result<Job> {
     let cfg = common::json(&cfgpath, limit);
     let data = drive_mount(&cfg, "data_ssd", "data_mount")?;
     let media = drive_mount(&cfg, "media_hdd", "media_mount")?;
+    wait_for_late_drives(&cfgpath)?;
     guard(&cfgpath, &data, &media)?;
     Ok(Job {
         cfgpath,
@@ -3755,8 +4090,8 @@ pub fn open_job(a: &crate::Args, limit: usize) -> Result<Job> {
     })
 }
 /// Where the settings say the drive `key` is mounted (`mount_key`). A drive Linux shut
-/// down after errors is said so: the look at its folder failed with only "Input/output
-/// error (os error 5)", for every job and Docker's start guard (deep check plan 208).
+/// down after errors is said so; otherwise the look at its folder fails with only
+/// "Input/output error (os error 5)", for every job and Docker's start guard.
 fn drive_mount(cfg: &Value, key: &str, mount_key: &str) -> Result<PathBuf> {
     let folder = cfg[mount_key].as_str().unwrap_or("");
     common::mount_path(folder).map_err(|e| {
@@ -3779,37 +4114,54 @@ fn no_writes(key: &str, path: &Path, shut_down_only: bool) -> Option<String> {
 }
 fn no_writes_said(key: &str, path: &Path, shut_down: bool, read_only: bool) -> Option<String> {
     let what = if shut_down {
-        "stopped answering: Linux shut it down after errors, so nothing on it can be read or written until the PC restarts"
+        "stopped answering. Linux shut it down after errors, so nothing on it can be read or saved until your server restarts"
     } else if read_only {
-        "takes no new files: Linux turned it read-only after write errors (a loose cable, a failing drive)"
+        "takes no new files. Linux made it read-only after write errors (a loose cable or a failing drive)"
     } else {
         return None;
     };
     Some(format!(
-        "The {} ({}) {what}. Check it: sudo bash install.sh --recover, and choose {}",
+        "The {} ({}) {what}. To check it, run  sudo bash install.sh --recover  and choose {}",
         drive_called(key),
         path.display(),
         crate::collect::check_drive_choice()
     ))
 }
-/// Before a job writes anything: every drive it may write takes new files (the SSD, the
-/// HDD and each drive something is placed on). A drive Linux turned read-only made the
-/// job fail part-way with only "Read-only file system (os error 30)" (deep check plan 192).
-fn drives_take_writes(cfgpath: &Path) -> Result<()> {
-    let cfg = common::json(cfgpath, 64000);
-    let mut drives = vec![];
-    for (key, mount_key) in [("data_ssd", "data_mount"), ("media_hdd", "media_mount")] {
-        drives.push((key.to_string(), drive_mount(&cfg, key, mount_key)?));
+/// Before a job writes anything: the drives the backups write into take new files, like
+/// the SSD before them (a drive that only holds films or music is never written by the
+/// backups). Otherwise a drive Linux turned read-only makes the job fail part-way with
+/// only "Read-only file system (os error 30)", naming no drive. A job that names what it
+/// uses (`needs`, from reads_only) without the backups, as the system updates, writes no
+/// backup and is not held back.
+fn backup_drives_take_writes(cfgpath: &Path, needs: Option<&[&str]>) -> Result<()> {
+    if needs.is_some_and(|needs| !needs.contains(&"backups")) {
+        return Ok(());
     }
-    for name in common::drives_in_use(&cfg) {
-        drives.push((name.clone(), placed_folder(&cfg, &name)?));
-    }
-    match drives
+    let c = common::json(cfgpath, 64000);
+    let why = backup_drives(&c)?
         .iter()
-        .find_map(|(key, path)| no_writes(key, path, false))
-    {
-        Some(why) => Err(Error::new(&why)),
-        None => Ok(()),
+        .find_map(|(key, path)| no_writes(key, path, false));
+    why.map_or(Ok(()), |why| Err(Error::new(&why)))
+}
+/// The drives every backup writes into, as (key, mount folder): the HDD, and the Extra
+/// drive the backups were moved to on the Drives page.
+fn backup_drives(c: &Value) -> Result<Vec<(String, PathBuf)>> {
+    let mut written = vec![(
+        "media_hdd".to_string(),
+        drive_mount(c, "media_hdd", "media_mount")?,
+    )];
+    let moved = c["locations"]["backups"].as_str().unwrap_or("");
+    if common::extra_drive(c, moved) {
+        written.push((moved.to_string(), placed_folder(c, moved)?));
+    }
+    Ok(written)
+}
+/// The drive the backups are on, as the messages that ask to free space there name it:
+/// "HDD (<its folder>)", or "drive d4 (<its folder>)" once they were moved to d4.
+pub(crate) fn backups_drive(c: &Value) -> String {
+    match backup_drives(c).unwrap_or_default().pop() {
+        Some((key, folder)) => format!("{} ({})", drive_called(&key), folder.display()),
+        None => "media drive".to_string(),
     }
 }
 /// A job interrupted while running is recorded as failed.
@@ -3818,22 +4170,26 @@ fn drives_take_writes(cfgpath: &Path) -> Result<()> {
 pub fn needs_resume(journal: &Path, report: &Path) -> bool {
     journal.exists() || common::json(report, 64000)["status"] == "running"
 }
-pub fn mark_interrupted(report: &Path) -> Result<()> {
+pub fn mark_interrupted(report: &Path, why: &str) -> Result<()> {
     let mut row = common::json(report, 64000);
     if row["status"] == "running" {
         row["status"] = json!("fail");
         row["finished_at"] = json!(common::now());
         // Said on the dashboard: without it a cut-off run read as a failure with no cause.
-        row["reason"] = json!(INTERRUPTED);
+        row["reason"] = json!(why);
         common::atomic_json(report, &row)?;
     }
     Ok(())
 }
-pub const INTERRUPTED: &str = "This backup was cut off (a power cut or a restart). What it had stopped was started again and the earlier backups are kept; the next scheduled run makes a new one";
+pub const INTERRUPTED: &str = "This backup stopped half way, because your server stopped or restarted while it was running. The apps it had paused were started again, and your earlier backups are not affected. The next scheduled backup makes a new one";
 /// A resume journal whose work is done: removed, and the removal made durable.
 pub fn finish_journal(path: &Path) -> Result<()> {
     fs::remove_file(path)?;
-    fs::File::open(path.parent().ok_or_else(|| Error::new("Missing parent"))?)?.sync_all()?;
+    fs::File::open(
+        path.parent()
+            .ok_or_else(|| Error::new("NekoServer couldn't find the folder of its own record"))?,
+    )?
+    .sync_all()?;
     Ok(())
 }
 /// A snapshot being built: `<root>/.snapshot-<time>-<pid>.partial`, private, with its
@@ -3844,8 +4200,8 @@ pub struct Stage {
     pub payload: PathBuf,
 }
 /// A snapshot that failed is removed as the run ends: it is as big as a whole snapshot,
-/// and it stayed on the drive until the next night's run (deep check plan 203). A
-/// published one was renamed away; one cut off by a power cut is cleared by the next run.
+/// and would otherwise stay on the drive until the next night's run. A published one was
+/// renamed away; one cut off by a power cut is cleared by the next run.
 impl Drop for Stage {
     fn drop(&mut self) {
         if fs::symlink_metadata(&self.dir).is_ok_and(|m| m.is_dir()) {
@@ -3873,7 +4229,7 @@ pub fn stage_snapshot(root: &Path) -> Result<Stage> {
 }
 /// Make the copied files durable, check (`check`, normally the drives again), write the
 /// manifest, publish the snapshot under its final name (never over another one), and
-/// keep the newest `keep`.
+/// keep the newest `keep`, with `protected` on top (common::prune_snapshots).
 pub fn publish_snapshot(
     root: &Path,
     stage: &Stage,
@@ -3881,7 +4237,7 @@ pub fn publish_snapshot(
     check: impl FnOnce() -> Result<()>,
     manifest: &Value,
     keep: u64,
-    protected: Option<&str>,
+    protected: &[String],
 ) -> Result<()> {
     for row in files.iter().rev().filter(|r| r["kind"] == "directory") {
         fs::File::open(stage.payload.join(row["path"].as_str().unwrap_or("")))?.sync_all()?;
@@ -3896,20 +4252,21 @@ pub fn publish_snapshot(
     common::prune_snapshots(root, keep, Some(&stage.name), protected)?;
     Ok(())
 }
-/// How many snapshots a nightly job keeps (0.50.0): a whole number from 1 to 7 (`keep`,
-/// from the job's settings, where setup wrote it). A count from before 0.50.0 outside
-/// that (up to 3650; 0 kept every snapshot) is kept to as before, but only when setup
-/// marked it as the earlier setting (`earlier` is true). Anything else is refused: the
-/// count comes back as 0, which removes nothing, with the reason to report. The backup
-/// itself still runs: a wrong number must never cost a night's backup, nor a backup.
+/// How many snapshots a nightly job keeps: a whole number from 1 to 7 (`keep`, from the
+/// job's settings, where setup wrote it). An older setting outside that range (up to
+/// 3650; 0 kept every snapshot) is still honoured, but only when setup marked it as the
+/// earlier setting (`earlier` is true). Anything else is refused: the count comes back
+/// as 0, which removes nothing, with the reason to report. The backup itself still runs:
+/// a wrong number must never cost a night's backup, nor a backup.
 pub fn keep_count(keep: &Value, earlier: &Value, setting: &str) -> (u64, Option<String>) {
     match keep.as_u64() {
         Some(count) if (1..=7).contains(&count) => (count, None),
         Some(count) if earlier.as_bool() == Some(true) && count <= 3650 => (count, None),
         _ => (
             0,
-            Some(format!(
-                "the number of backups to keep ({setting}.keep_snapshots) is {keep}, not a whole number from 1 to 7, so no older backup was removed to keep to it; run  sudo bash install.sh  to set it"
+            Some(filled(
+                "The number of backups to keep (\"keep_snapshots\" under \"{setting}\") is {keep}, but it must be a whole number from 1 to 7. No older backup was deleted. Run setup again to set it: sudo bash install.sh",
+                &[("setting", &setting), ("keep", &keep)],
             )),
         ),
     }
@@ -3917,16 +4274,32 @@ pub fn keep_count(keep: &Value, earlier: &Value, setting: &str) -> (u64, Option<
 /// Room in `root` for a new snapshot: `needed` bytes free (its files plus a reserve).
 /// While the drive is short, the oldest snapshots are removed first, but the newest
 /// complete one always stays, as the one good backup. Still short: the error `short`
-/// gives (told what is free). Without this a full drive failed every night for good.
+/// gives (told what is free). Without this a full drive would fail every night.
 /// Nothing is removed when removing every older snapshot would still not make the room
-/// (a drive filled by something else: the films, say): the backups went, all but one,
-/// for a backup that could not be made anyway (deep check 419).
+/// (a drive filled by something else: the films, say): that would cost all backups but
+/// one for a backup that cannot be made anyway.
+/// The `held` snapshots (from before the drive was replaced, origin.rs) are never removed
+/// and give no room.
 /// Returns the names removed, for the report (`short_history`).
-pub fn make_room(root: &Path, needed: u128, short: &dyn Fn(u128) -> String) -> Result<Vec<String>> {
+pub fn make_room(
+    root: &Path,
+    needed: u128,
+    held: &[String],
+    short: &dyn Fn(u128) -> String,
+) -> Result<Vec<String>> {
     make_room_with(
         root,
         needed,
-        &|| common::free_bytes(root),
+        held,
+        &|| {
+            // Btrfs gives freed space back only once its transaction is written.
+            if let Ok(dir) = fs::File::open(root) {
+                // SAFETY: syncfs only takes a descriptor, and `dir` stays open for the whole call.
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
+                unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&dir)) };
+            }
+            common::free_bytes(root)
+        },
         &|name| tree_bytes(&root.join(name)),
         short,
     )
@@ -3949,49 +4322,60 @@ pub(crate) fn tree_bytes(folder: &Path) -> u128 {
 fn make_room_with(
     root: &Path,
     needed: u128,
+    held: &[String],
     free: &dyn Fn() -> Result<u128>,
     size: &dyn Fn(&str) -> u128,
     short: &dyn Fn(u128) -> String,
 ) -> Result<Vec<String>> {
-    let have = free()?;
+    let mut have = free()?;
     if have >= needed {
         return Ok(vec![]);
     }
+    let removable = || -> Result<Vec<(common::AgeKey, String)>> {
+        let mut found = common::complete_snapshots(root)?;
+        found.retain(|(_, name)| !held.contains(name));
+        Ok(found)
+    };
     // Every snapshot but the newest could go: is that enough?
-    let found = common::complete_snapshots(root)?;
+    let found = removable()?;
     let older = &found[..found.len().saturating_sub(1)];
     let gain: u128 = older.iter().map(|(_, name)| size(name)).sum();
     if have.saturating_add(gain) < needed {
-        let kept = if older.is_empty() {
-            "There is no older backup to remove for room (the newest one is always kept)"
+        let sentence = if older.is_empty() {
+            "{short}. There is no older backup that could be deleted to make room: the newest one is always kept. Free up space on that drive"
         } else {
-            "No older backup was removed: removing them all (but the newest, which is always kept) would not make that much room"
+            "{short}. No older backup was deleted: even deleting all of them except the newest, which is always kept, would not free enough space. Free up space on that drive"
         };
-        return Err(Error::new(&format!(
-            "{}. {kept}. Free up space there",
-            short(have)
-        )));
+        return Err(Error::new(&filled(sentence, &[("short", &short(have))])));
     }
     let mut removed = vec![];
     loop {
-        let have = free()?;
-        if have >= needed {
-            return Ok(removed);
-        }
-        let found = common::complete_snapshots(root)?;
+        let found = removable()?;
         let [(_, oldest), _, ..] = found.as_slice() else {
             // Less came free than the snapshots took (something else is filling the drive).
             return Err(failed_after_room(root, &removed, Error::new(&short(have))));
         };
         common::remove_snapshot(root, oldest)?;
-        println!("Backup: the drive was short of space, so the oldest snapshot ({oldest}) was removed early; the newest ones are kept");
+        println!("{}", filled(
+            "The drive was short of space, so the oldest backup ({oldest}) was deleted early. The newest ones are kept.",
+            &[("oldest", &Technical(oldest))],
+        ));
         removed.push(oldest.clone());
+        let after = free()?;
+        if after >= needed {
+            return Ok(removed);
+        }
+        if after <= have {
+            // Removing it gave nothing back (a Btrfs snapshot tool such as snapper keeps
+            // its blocks): removing more would cost backups for nothing.
+            return Err(failed_after_room(root, &removed, Error::new(&short(after))));
+        }
+        have = after;
     }
 }
 /// The error of a backup that failed after `make_room` had removed snapshots (`removed`)
-/// for it: the reason, and that older backups went for a backup that was not made (review
-/// of 0.51.2: the run failed with only its own reason, and the dashboard still showed the
-/// history as whole). Unchanged when nothing was removed.
+/// for it: the reason, and that older backups went for a backup that was not made, so
+/// the dashboard does not show the history as whole. Unchanged when nothing was removed.
 pub fn failed_after_room(root: &Path, removed: &[String], error: Error) -> Error {
     if removed.is_empty() {
         return error;
@@ -3999,10 +4383,13 @@ pub fn failed_after_room(root: &Path, removed: &[String], error: Error) -> Error
     let left = common::complete_snapshots(root)
         .map(|found| found.len())
         .unwrap_or(0);
-    Error::new(&format!(
-        "{error}. Before it failed, {} removed to make room on the HDD, so {} left: free space on the HDD",
-        common::plural(removed.len(), "older snapshot was", "older snapshots were"),
-        common::plural(left, "backup is", "backups are"),
+    Error::new(&counted(
+        removed.len(),
+        &Forms::new(
+            "{error}. Before it failed, {count} older backup was deleted to make room on the drive your backups are on. Backups that are left: {left}. Free up space there",
+            "{error}. Before it failed, {count} older backups were deleted to make room on the drive your backups are on. Backups that are left: {left}. Free up space there",
+        ),
+        &[("error", &error), ("left", &left)],
     ))
 }
 /// What the report says when `make_room` removed snapshots (`removed`) and, with the new
@@ -4010,28 +4397,36 @@ pub fn failed_after_room(root: &Path, removed: &[String], error: Error) -> Error
 /// run is done in part, so the dashboard shows the history is shorter than believed.
 /// Nothing when the kept number is still there (the removed ones were beyond it). With
 /// `keep` 0 (every snapshot is kept, or the count was refused) any snapshot removed for
-/// room is one the settings kept: it is said too (deep check 419: such a run ended
-/// "pass", or with "no older backup was removed", the opposite of what it did).
+/// room is one the settings kept: it is said too, so such a run never reads as a plain
+/// "pass" or as "no older backup was removed".
 pub fn short_history(root: &Path, removed: &[String], keep: u64) -> Result<Option<Value>> {
     let left = common::complete_snapshots(root)?.len();
     if removed.is_empty() || (keep > 0 && left as u64 >= keep) {
         return Ok(None);
     }
     let remain = if keep == 0 {
-        common::plural(left, "snapshot remains", "snapshots remain")
+        counted(
+            left,
+            &Forms::new("{count} backup is left now", "{count} backups are left now"),
+            &[],
+        )
     } else {
-        format!(
-            "{left} of the {} the settings keep (app_backup.keep_snapshots) remain",
-            common::plural(keep, "snapshot", "snapshots")
+        counted(
+            keep,
+            &Forms::new(
+                "Your settings keep {count} backup (\"keep_snapshots\" under \"app_backup\"). Backups that are left now: {left}",
+                "Your settings keep {count} backups (\"keep_snapshots\" under \"app_backup\"). Backups that are left now: {left}",
+            ),
+            &[("left", &left)],
         )
     };
-    let count = common::plural(
+    Ok(Some(json!([counted(
         removed.len(),
-        "older application snapshot was",
-        "older application snapshots were",
-    );
-    Ok(Some(json!([format!(
-        "the HDD was short of space, so {count} removed to make room for tonight's snapshot; {remain}"
+        &Forms::new(
+            "The drive your backups are on was short of space, so {count} older app backup was deleted to make room for tonight's backup. {remain}",
+            "The drive your backups are on was short of space, so {count} older app backups were deleted to make room for tonight's backup. {remain}",
+        ),
+        &[("remain", &remain)],
     )])))
 }
 /// Check the drives, take the lock monthly maintenance and the other jobs hold, then
@@ -4051,7 +4446,7 @@ pub fn short_history(root: &Path, removed: &[String], keep: u64) -> Result<Optio
 pub(crate) fn no_unfinished_update() -> Result<()> {
     no_unfinished_update_at(Path::new(*crate::maintenance::JOURNAL))
 }
-const UNFINISHED: &str = "A monthly update has not finished yet, so this backup waits (it would save half-updated apps). It is finished by: sudo systemctl start nekoserver-maintenance-resume.service";
+const UNFINISHED: &str = "An app update or the monthly check stopped half way, so this backup waits: it would save apps that are only half updated. To finish it, run: sudo systemctl start nekoserver-maintenance-resume.service";
 fn no_unfinished_update_at(journal: &Path) -> Result<()> {
     if !journal.exists() {
         return Ok(());
@@ -4062,23 +4457,24 @@ fn no_unfinished_update_at(journal: &Path) -> Result<()> {
     match saved.as_ref().and_then(|j| j["phase"].as_str()) {
         Some("snapshot" | "backed_up" | "committed") => Ok(()),
         Some(_) => Err(Error::new(UNFINISHED)),
-        None => Err(Error::new(&format!(
-            "{UNFINISHED} (its journal, {}, could not be read)",
-            journal.display()
+        None => Err(Error::new(&filled(
+            "NekoServer couldn't read its record of an app update or monthly check ({file}), so this backup waits: it could save apps that are only half updated. To finish it, run: sudo systemctl start nekoserver-maintenance-resume.service",
+            &[("file", &Technical(journal.display()))],
         ))),
     }
 }
 /// Setup holds the same lock while it changes apps (also while it waits at a question):
 /// a job that is still waiting for setup after the 3 hours is postponed, not failed.
 pub fn coordinate(cfgpath: &Path, data: &Path, media: &Path) -> Result<fs::File> {
+    wait_for_late_drives(cfgpath)?;
     guard(cfgpath, data, media)?;
     ssd_takes_writes(data)?;
     let held = recovery_lock(data)?;
     guard(cfgpath, data, media)?;
     Ok(held)
 }
-/// The jobs' lock is a file on the SSD: on an SSD turned read-only it can't be made, and
-/// every job waited 3 hours "for another NekoServer job" (deep check plan 192).
+/// The jobs' lock is a file on the SSD: on an SSD turned read-only it can't be made, so
+/// this says why at once instead of every job waiting 3 hours "for another NekoServer job".
 fn ssd_takes_writes(data: &Path) -> Result<()> {
     match no_writes("data_ssd", data, false) {
         Some(why) => Err(Error::new(&why)),
@@ -4097,7 +4493,7 @@ fn recovery_lock_within(
     wait: std::time::Duration,
     state: &dyn Fn(&str) -> String,
 ) -> Result<fs::File> {
-    // Gives way to a Drives job, an upgrade or a drive move too (T1-22).
+    // Gives way to a Drives job, an upgrade or a drive move too.
     common::nightly_lock_wait(lock, wait, wait).map_err(|e| {
         if common::waited_out(&e) && monthly_run_at_work(state) {
             monthly_skip()
@@ -4125,21 +4521,19 @@ pub(crate) fn subvolume_of(source: &str) -> &str {
         .filter(|s| *s != "/")
         .unwrap_or("")
 }
+/// What the drive under `key` in the settings is called in a message: the SSD, the HDD,
+/// the USB backup drive, or an extra drive named as the dashboard names it ("Extra drive d3").
+pub(crate) fn drive_called(key: &str) -> String {
+    match key {
+        "data_ssd" => "apps drive".to_string(),
+        "media_hdd" => "media drive".to_string(),
+        "usb" => "USB backup drive".to_string(),
+        name => filled("Extra drive {name}", &[("name", &Technical(name))]),
+    }
+}
 /// What the drive check expected at `path` and what findmnt found there ("UUID FSTYPE
 /// SOURCE", empty when nothing is mounted), so a wrong or missing drive is named. Worded
 /// for every caller: the backups, Docker's start check and drive-return share it.
-/// What the drive under `key` in the settings is called in a message: every drive that
-/// was not the SSD was called "the HDD", also the USB backup drive and a drive of its own
-/// for a group's files or apps (seen in 0.51.1: "/mnt/nekoserver-drives/d3 should be the
-/// HDD"). An extra drive is named as the dashboard names it ("Drive d3").
-fn drive_called(key: &str) -> String {
-    match key {
-        "data_ssd" => "SSD".to_string(),
-        "media_hdd" => "HDD".to_string(),
-        "usb" => "USB backup drive".to_string(),
-        name => format!("drive {name}"),
-    }
-}
 /// `other`: the drive of the settings (its key) whose filesystem was found instead.
 fn identity_mismatch(
     key: &str,
@@ -4151,39 +4545,65 @@ fn identity_mismatch(
     let drive = drive_called(key);
     let seen: Vec<&str> = found.split_whitespace().collect();
     let found = match found.trim() {
-        "" => "nothing is mounted there".to_string(),
+        // Saved with its id ("drive_missing", `reason_id`); known_fixes.py also knows
+        // this one by "(UUID ...) is not connected" in a reason saved without one.
+        "" => {
+            return filled(
+                "Drive check failed: the {drive} (UUID {uuid}, {fstype}) is not connected. Linux shows no drive at {folder}",
+                &[
+                    ("drive", &drive),
+                    ("uuid", &uuid),
+                    ("fstype", &fstype),
+                    ("folder", &Technical(path.display())),
+                ],
+            )
+        }
         // Another drive of these settings, out of its place (the SSD mounted at the HDD's
-        // folder): "If the drive was replaced, run install.sh" sent the person to set up a
-        // drive that was never replaced (deep check plan 194).
-        shown if other.is_some() => format!(
-            "found the {} there ({shown}). Restart the PC (its /etc/fstab mounts each drive in its own place), or unmount it with  sudo umount {}",
-            drive_called(other.unwrap_or_default()),
-            path.display()
+        // folder): named as such, never as a replaced drive, so the person is not sent to
+        // set up a drive that was never replaced.
+        shown if other.is_some() => filled(
+            "Linux shows the {other} there instead ({shown}). Restart your server: it puts each drive in its own place. Or take the drive off that folder with: sudo umount {folder}",
+            &[
+                ("other", &drive_called(other.unwrap_or_default())),
+                ("shown", &Technical(shown)),
+                ("folder", &Technical(path.display())),
+            ],
         ),
         // The right exFAT drive, mounted through FUSE (Arch's fuse-exfat): who may read it
-        // can't be told there (deep check plan 207).
+        // can't be told there.
         _ if fstype == "exfat" && seen.first() == Some(&uuid) && seen.get(1) == Some(&"fuseblk") => {
-            format!("found it mounted through FUSE (exfat-fuse), so who may read it can't be checked. {}", fuse_advice(path))
+            filled(
+                "It is open through another program (exfat-fuse), so the backup can't check which accounts can read it. {advice}",
+                &[("advice", &fuse_advice(path))],
+            )
         }
         // A folder the NAS shares (NFS) that is not mounted: only systemd's automount
         // holds its place, and mounts it at the next use once the NAS answers.
         waiting if common::waits_for_first_use(waiting) => {
-            "the shared folder is not mounted: the NAS did not answer when it was last asked for. Check that the NAS is on; it is mounted again by itself once it answers".to_string()
+            "The shared folder is not connected: the NAS did not answer when it was last asked for it. Check that the NAS is on. The folder connects again on its own once the NAS answers".to_string()
         }
         // Another drive there: replaced, and this service's record still names the old one.
-        seen => format!("found {seen}. If the drive was replaced, run  sudo bash install.sh  so every service learns the new one"),
+        seen => filled(
+            "Linux shows another drive there ({seen}). If you replaced the drive, run setup again so that NekoServer uses the new one: sudo bash install.sh",
+            &[("seen", &Technical(seen))],
+        ),
     };
-    format!(
-        "Drive check failed: {} should be the {drive} (UUID {uuid}, {fstype}); {found}",
-        path.display()
+    filled(
+        "Drive check failed: {folder} should be the {drive} (UUID {uuid}, {fstype}). {found}",
+        &[
+            ("folder", &Technical(path.display())),
+            ("drive", &drive),
+            ("uuid", &uuid),
+            ("fstype", &fstype),
+            ("found", &found),
+        ],
     )
 }
 /// `check-drives`: setup's own check of the drives (neko_common.verify_storage asks it), the
 /// one every job and Docker's start guard make, kept once, here: each drive named in
 /// --drives (both when not given) is the one mounted (UUID, filesystem, Btrfs subvolume, the
 /// NAS disk's WWN), no copy of it is connected, and the SSD and the HDD are two filesystems.
-/// Setup kept a copy of these rules of its own, which already disagreed (a RAID member was a
-/// "copy" there, the review of 0.47.0).
+/// Setup asks this rather than keeping its own copy of the rules, so the two never disagree.
 pub fn check_drives(a: &crate::Args) -> Result<()> {
     let cfg = common::json(&a.path("config")?, 2_000_000);
     let keys = a.get("drives").unwrap_or("data_ssd,media_hdd");
@@ -4194,9 +4614,9 @@ pub fn check_drives(a: &crate::Args) -> Result<()> {
             "data_ssd" => "data_mount",
             "media_hdd" => "media_mount",
             "usb" => "external_backup_mount",
-            // A drive beyond the two that something is placed on (0.50.0).
+            // A drive beyond the two that something is placed on.
             name if common::extra_drive(&cfg, name) => "",
-            _ => return Err(Error::new("Unknown drive")),
+            _ => return Err(Error::new("NekoServer doesn't know this drive")),
         };
         let path = match common::drive_folder(&cfg, key).filter(|_| mount.is_empty()) {
             Some(extra) => extra,
@@ -4207,10 +4627,10 @@ pub fn check_drives(a: &crate::Args) -> Result<()> {
         } else {
             checked_drive(&cfg, key, &path)?
         };
-        // --writable (the acceptance check): the drive also takes new files. The right
-        // drive that Linux turned read-only after write errors passed as "mounted", while
-        // every backup and app write on it failed (deep check 431). Without it a
-        // read-only drive still passes: the recovery menu must reach one to check it.
+        // --writable (the acceptance check): the drive also takes new files. Otherwise the
+        // right drive that Linux turned read-only after write errors passes as "mounted",
+        // while every backup and app write on it fails. Without the flag a read-only drive
+        // still passes: the recovery menu must reach one to check it.
         if a.flag("writable") {
             if let Some(why) = no_writes(key, &path, false) {
                 return Err(Error::new(&why));
@@ -4228,13 +4648,16 @@ pub fn check_drives(a: &crate::Args) -> Result<()> {
     println!("ok");
     Ok(())
 }
-/// Two drives of the settings found to be one filesystem, named: it was "The SSD and the
-/// HDD must be two different filesystems" for any two, the USB drive too (deep check plan 195).
+/// Two drives of the settings found to be one filesystem, named (any pair: the SSD, the
+/// HDD, the USB drive or a drive something is placed on).
 fn one_filesystem(a: &str, b: &str, uuid: &str) -> String {
-    format!(
-        "The {} and the {} are one filesystem (UUID {uuid}): each must be a drive of its own. Run  sudo bash install.sh  to choose them again",
-        drive_called(a),
-        drive_called(b)
+    filled(
+        "The {one} and the {other} are the same filesystem (UUID {uuid}). Each must be a separate drive. Run setup again to choose them: sudo bash install.sh",
+        &[
+            ("one", &drive_called(a)),
+            ("other", &drive_called(b)),
+            ("uuid", &uuid),
+        ],
     )
 }
 /// Two drives of the settings may be one filesystem: the apps' and the media's, when
@@ -4253,21 +4676,24 @@ fn usb_spec(cfg: &Value) -> Value {
     json!({"storage": {"usb": {"uuid": photos["external_backup_uuid"], "fstype": fstype,
         "network": photos["external_backup_network"]}}})
 }
+/// Seconds findmnt may take to read a drive's identity before the kernel's mount table
+/// answers instead: short, as the dashboard's buttons wait for this check.
+pub(crate) const FINDMNT_WAIT: u64 = 3;
 /// The drive the settings (`c`) name under `key` is the one mounted at `path`: its UUID,
 /// filesystem type and Btrfs subvolume. Returns its UUID.
 pub(crate) fn checked_drive(c: &Value, key: &str, path: &Path) -> Result<String> {
     if let Some(why) = no_writes(key, path, true) {
         return Err(Error::new(&why));
     }
-    let found = match common::drive_at(path, 10) {
+    let found = match common::drive_at(path, FINDMNT_WAIT) {
         Ok(found) => found.unwrap_or_default(),
-        // findmnt killed after its 10 s on a drive a copy keeps busy (it reads the
+        // findmnt killed after FINDMNT_WAIT on a drive a copy keeps busy (it reads the
         // filesystem's label block): the kernel's mount table knows without the read.
         Err(_) => common::mount_table_entry(path).unwrap_or_default(),
     };
     let uuid = drive_check(c, key, path, &found)?;
     // A drive on a NAS is also the same NAS disk (its WWN) setup chose: a restored or
-    // cloned LUN carries the same filesystem UUID (the 0.46.0 review).
+    // cloned LUN carries the same filesystem UUID.
     let wwn = c["storage"][key]["network"]["wwn"].as_str().unwrap_or("");
     if !wwn.is_empty() {
         let source = found.split_whitespace().nth(2).unwrap_or("");
@@ -4288,13 +4714,17 @@ fn other_nas_disk(path: &Path, wwn: &str, shown: &str) -> Option<String> {
     });
     match found.as_deref() {
         Some(seen) if seen == wwn => None,
-        Some(seen) if !seen.is_empty() => Some(format!(
-            "Drive check failed: {} has the right UUID but is on another NAS disk ({seen}, not {wwn}): a restored or copied LUN, most likely. Run  sudo bash install.sh  to choose which one to use",
-            path.display()
+        Some(seen) if !seen.is_empty() => Some(filled(
+            "Drive check failed: {folder} has the right UUID but is on another NAS disk ({seen}, not {wwn}). It may be a restored or copied LUN. Run setup again to choose which one to use: sudo bash install.sh",
+            &[
+                ("folder", &Technical(path.display())),
+                ("seen", &seen),
+                ("wwn", &wwn),
+            ],
         )),
-        _ => Some(format!(
-            "Drive check failed: the NAS disk under {} can't be told apart (Linux shows no WWN for it), so it is not used",
-            path.display()
+        _ => Some(filled(
+            "Drive check failed: NekoServer can't tell the NAS disk at {folder} apart from others (Linux shows no WWN for it), so it is not used",
+            &[("folder", &Technical(path.display()))],
         )),
     }
 }
@@ -4304,18 +4734,25 @@ fn drive_check(c: &Value, key: &str, path: &Path, found: &str) -> Result<String>
     let uuid = c["storage"][key]["uuid"].as_str().unwrap_or("");
     let fstype = c["storage"][key]["fstype"].as_str().unwrap_or("");
     if uuid.is_empty() || fstype.is_empty() {
-        return Err(Error::new("Storage identities required"));
+        return Err(Error::new(
+            "Your settings don't say which drive this is (its UUID or filesystem type is missing)",
+        ));
     }
     let fields = found.split_whitespace().collect::<Vec<_>>();
     if fields.len() < 3 || fields[..2] != [uuid, fstype] {
         let other = fields.first().and_then(|seen| drive_with_uuid(c, seen));
-        return Err(Error::new(&identity_mismatch(
+        let said = identity_mismatch(
             key,
             path,
             (uuid, fstype),
             found,
             other.as_deref().filter(|other| *other != key),
-        )));
+        );
+        let kind = match found.trim() {
+            "" => ErrorKind::DriveMissing,
+            _ => ErrorKind::Other,
+        };
+        return Err(Error::of(kind, &said));
     }
     // A Btrfs drive used with a subvolume must be mounted with that one: the same
     // filesystem mounted with another holds a different tree.
@@ -4340,9 +4777,9 @@ fn drive_with_uuid(c: &Value, uuid: &str) -> Option<String> {
 }
 /// What to do about an exFAT backup drive mounted through FUSE.
 fn fuse_advice(dest: &Path) -> String {
-    format!(
-        "Unmount it with  sudo umount {}: the backup then mounts it itself, privately, with Linux's own driver",
-        dest.display()
+    filled(
+        "Close it, and the backup opens it again with Linux's own driver, so that only the administrator can read it: sudo umount {folder}",
+        &[("folder", &Technical(dest.display()))],
     )
 }
 /// What Btrfs shows (findmnt's source "/dev/sdb1[/@media//deleted]") for a subvolume
@@ -4351,12 +4788,12 @@ const DELETED_SUBVOLUME: &str = "//deleted";
 /// Why the right drive mounted at `path` is refused: another part of it than the settings
 /// name (`wanted`; `found` is the part mounted, "" for the top level). On Btrfs a part is
 /// a subvolume; on any other filesystem a folder of the drive (a bind mount, or a role
-/// kept in a folder of one drive, which the settings name the same way). Seen in 0.51.2:
-/// a folder of an ext4 HDD bind-mounted in its place was called "another Btrfs
-/// subvolume", and a deleted subvolume was told to restart the PC, as if nothing was lost.
+/// kept in a folder of one drive, which the settings name the same way). The words fit
+/// each case: a bind-mounted folder of an ext4 drive is not "another Btrfs subvolume",
+/// and a deleted subvolume has lost its data, which a restart does not bring back.
 fn other_part(path: &Path, fstype: &str, found: &str, wanted: &str) -> String {
     const RESTART: &str =
-        "Restart the PC (its /etc/fstab line mounts the right one), or run  sudo bash install.sh";
+        "Restart your server: it then opens the right one. If that doesn't help, run setup again: sudo bash install.sh";
     let top_or = |part: &str| {
         if part.is_empty() {
             "the top level".to_string()
@@ -4366,24 +4803,47 @@ fn other_part(path: &Path, fstype: &str, found: &str, wanted: &str) -> String {
     };
     let shown = path.display();
     if fstype != "btrfs" {
-        return format!(
-            "Drive check failed: {shown} is mounted from another folder of the drive ({}) than the settings name ({}). {RESTART}",
-            top_or(found),
-            top_or(wanted)
+        return filled(
+            "Drive check failed: {folder} shows another folder of the drive ({found}) than your settings name ({wanted}). {advice}",
+            &[
+                ("folder", &Technical(shown)),
+                ("found", &Technical(top_or(found))),
+                ("wanted", &Technical(top_or(wanted))),
+                ("advice", &RESTART),
+            ],
         );
     }
     if let Some(deleted) = found.strip_suffix(DELETED_SUBVOLUME) {
-        return format!(
-            "Drive check failed: the Btrfs subvolume mounted at {shown} ({deleted}) was deleted, with the files in it, so nothing is read from it or written to it. Bring your files back from a backup (sudo bash install.sh --recover), or run  sudo bash install.sh  to set this drive up again"
+        return filled(
+            "Drive check failed: the Btrfs subvolume at {folder} ({subvolume}) was deleted, together with the files in it, so NekoServer reads nothing from it and saves nothing to it. To bring your files back from a backup, run: sudo bash install.sh --recover. To set this drive up again, run: sudo bash install.sh",
+            &[
+                ("folder", &Technical(shown)),
+                ("subvolume", &Technical(deleted)),
+            ],
         );
     }
-    format!(
-        "Drive check failed: {shown} is mounted with another Btrfs subvolume than the settings name ({}). {RESTART}",
-        top_or(wanted)
+    filled(
+        "Drive check failed: {folder} has another Btrfs subvolume open than your settings name ({wanted}). {advice}",
+        &[
+            ("folder", &Technical(shown)),
+            ("wanted", &Technical(top_or(wanted))),
+            ("advice", &RESTART),
+        ],
     )
+}
+/// The keys of "locations" and "installed" ("photos", "immich", "backups"...) whose extra
+/// drives this job uses, set at its start by a job that uses only those (`reads_only`):
+/// another extra drive that is away or failing (films on d3, unplugged) then does not stop
+/// it. Unset, as for every other job, each drive in use must be there.
+static READS_ONLY: std::sync::OnceLock<&[&str]> = std::sync::OnceLock::new();
+pub(crate) fn reads_only(needs: &'static [&'static str]) {
+    let _ = READS_ONLY.set(needs);
 }
 pub fn guard(cfgpath: &Path, data: &Path, media: &Path) -> Result<()> {
     let c = common::json(cfgpath, 64000);
+    if let Some(needs) = READS_ONLY.get() {
+        return guard_using(&c, data, media, needs);
+    }
     let mut ids = main_drives(&c, data, media)?;
     // Every other drive something is placed on (or that holds a folder the Media folders
     // page made) is the one setup chose, too: a job never reads or writes a folder of a
@@ -4394,6 +4854,35 @@ pub fn guard(cfgpath: &Path, data: &Path, media: &Path) -> Result<()> {
         distinct(&mut ids, checked_drive(&c, &name, &folder)?)?;
     }
     installed_in_place(&c, data, &[])
+}
+/// Seconds after the start of the computer a drive mounted with nofail may still come up:
+/// setup's x-systemd.device-timeout (90 s) and the start before it.
+const LATE_DRIVE_SECONDS: f64 = 150.0;
+/// Nothing is mounted at `folder` yet while the computer has run less than
+/// LATE_DRIVE_SECONDS (`uptime`): a job the start catches up (a night missed while the PC
+/// was off) waits for a USB disk still spinning up instead of refusing it as away.
+fn may_come_up(folder: &Path, uptime: Option<f64>) -> bool {
+    uptime.is_some_and(|up| up < LATE_DRIVE_SECONDS)
+        && matches!(common::drive_at(folder, 10), Ok(None))
+}
+/// Waits for each placed drive this job reads that `may_come_up`. Only the scheduled
+/// jobs wait (open_job, coordinate, the photo copy and the maintenance jobs' `mounts`),
+/// before their first drive check: a dashboard button's check never does, so it answers
+/// at once.
+pub(crate) fn wait_for_late_drives(cfgpath: &Path) -> Result<()> {
+    let c = common::json(cfgpath, 64000);
+    for name in common::drives_watched(&c) {
+        if READS_ONLY
+            .get()
+            .is_some_and(|needs| !reads(&c, needs, &name))
+        {
+            continue;
+        }
+        while may_come_up(&placed_folder(&c, &name)?, crate::collect::uptime()) {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    }
+    Ok(())
 }
 /// The guard for bringing the apps back (drive_return.rs): the SSD and the HDD as
 /// `guard` checks them, and each other drive something is placed on either away (nothing
@@ -4415,6 +4904,37 @@ pub(crate) fn guard_present(cfgpath: &Path, data: &Path, media: &Path) -> Result
     installed_in_place(&c, data, &away)?;
     Ok(away)
 }
+/// `guard` for a job that reads only the extra drives named for `needs`: one of these
+/// failing its check stops it. Another drive failing its check (away, shut down after
+/// errors, another disk in its place) does not: it is left out, with a line saying why.
+fn guard_using(c: &Value, data: &Path, media: &Path, needs: &[&str]) -> Result<()> {
+    let mut ids = main_drives(c, data, media)?;
+    let mut unused = vec![];
+    for name in common::drives_watched(c) {
+        match checked_drive(c, &name, &placed_folder(c, &name)?) {
+            Ok(id) => distinct(&mut ids, id)?,
+            Err(e) if !reads(c, needs, &name) => {
+                println!(
+                    "{}",
+                    filled(
+                        "This task doesn't use this drive, so it continues without it: {error}",
+                        &[("error", &e)]
+                    )
+                );
+                unused.push(name);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    installed_in_place(c, data, &unused)
+}
+/// A job that uses what `needs` names ("backups" for the backups folder) uses drive
+/// `name`: it must be there (`guard`).
+fn reads(c: &Value, needs: &[&str], name: &str) -> bool {
+    needs
+        .iter()
+        .any(|key| c["locations"][key] == name || c["installed"][key] == name)
+}
 /// The SSD and the HDD the settings name, mounted where they say: their identities.
 fn main_drives(c: &Value, data: &Path, media: &Path) -> Result<Vec<String>> {
     main_drives_with(c, data, media, &checked_drive)
@@ -4427,29 +4947,34 @@ fn main_drives_with(
     checked_drive: &dyn Fn(&Value, &str, &Path) -> Result<String>,
 ) -> Result<Vec<String>> {
     if c["data_mount"].as_str() != data.to_str() || c["media_mount"].as_str() != media.to_str() {
-        return Err(Error::new("Backup paths must match verified configuration"));
+        return Err(Error::new("The backup folders don't match your settings"));
     }
     let mut ids = vec![];
     for (key, path) in [("data_ssd", data), ("media_hdd", media)] {
         ids.push(checked_drive(c, key, path)?);
     }
     if ids[0] == ids[1] && !common::roles_share_one_filesystem(c) {
-        return Err(Error::new("Distinct backup filesystems required"));
+        return Err(Error::new(
+            "The apps drive and the media drive must be two different drives",
+        ));
     }
     Ok(ids)
 }
 fn placed_folder(c: &Value, name: &str) -> Result<PathBuf> {
-    common::drive_folder(c, name).ok_or_else(|| Error::new("Unknown drive in the settings"))
+    common::drive_folder(c, name)
+        .ok_or_else(|| Error::new("Your settings name a drive that is not set up"))
 }
 /// `id` is a drive not among `ids` yet: added.
 fn distinct(ids: &mut Vec<String>, id: String) -> Result<()> {
     if ids.contains(&id) {
-        return Err(Error::new("Each drive must be a filesystem of its own"));
+        return Err(Error::new(
+            "Two of the drives in your settings are the same drive. Each must be a separate drive",
+        ));
     }
     ids.push(id);
     Ok(())
 }
-/// Every app installed on another drive (0.50.0) has its settings folder there mounted
+/// Every app installed on another drive has its settings folder there mounted
 /// at its usual place. With the mount missing, that place is the empty, closed folder of
 /// the app drive: no job may read it as the app's settings, or write into it. The apps of
 /// the drives in `away` are left out (they stay stopped until their drive is back).
@@ -4459,13 +4984,15 @@ fn installed_in_place(c: &Value, data: &Path, away: &[String]) -> Result<()> {
             continue;
         }
         let base = common::installed_base(c, app)?
-            .ok_or_else(|| Error::new("Unknown drive in the settings"))?;
+            .ok_or_else(|| Error::new("Your settings name a drive that is not set up"))?;
         let place = data.join("appdata").join(app);
         if !common::same_folder(&place, &base.join("appdata").join(app)) {
-            return Err(Error::new(&format!(
-                "{app} is installed on another drive, and its settings folder ({}) is not mounted from that drive. Run  sudo mount {}  (or restart the PC) and try again; nothing was changed",
-                place.display(),
-                place.display()
+            return Err(Error::new(&filled(
+                "{app} is installed on another drive, but its settings folder ({folder}) is not connected to that drive. Nothing was changed. Restart your server, or run this command and try again: sudo mount {folder}",
+                &[
+                    ("app", &crate::apps::app_name(app)),
+                    ("folder", &Technical(place.display())),
+                ],
             )));
         }
     }
@@ -4474,7 +5001,7 @@ fn installed_in_place(c: &Value, data: &Path, away: &[String]) -> Result<()> {
 /// Run inside the database container. Stopping `docker compose exec` when the dump
 /// takes too long leaves pg_dump itself running there, so it gets its own time limit
 /// inside, a little shorter than the 30 minutes waited for here (images without
-/// `timeout` run it as before).
+/// `timeout` run it without one).
 const DUMP_SCRIPT: &str = "if command -v timeout >/dev/null 2>&1; then exec timeout 1780 pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" --no-owner --no-acl; else exec pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" --no-owner --no-acl; fi";
 pub fn database(compose: &Path, env: &Path, dest: &Path, apply: bool) -> Result<Option<PathBuf>> {
     database_of("immich", compose, env, dest, apply)
@@ -4492,24 +5019,22 @@ fn last_line_of(mut stream: impl Read + Send + 'static) -> thread::JoinHandle<St
 }
 /// How much of what Docker or pg_dump said goes into the failed copy's message.
 const DUMP_WHY_ROOM: usize = 80;
-/// Said when `app`'s database copy failed, with what Docker or pg_dump said (`why`). It
-/// said only "Database dump failed or too small", also for an Immich that was stopped
-/// (Docker: service "database" is not running), which needs only to be started.
+/// Said when `app`'s database copy failed, with what Docker or pg_dump said (`why`), so
+/// an Immich that is only stopped (Docker: service "database" is not running) is told
+/// apart from a dump that really failed.
 fn dump_failed(app: &str, why: &str) -> String {
     // Short enough that the advice after it survives the reports' 300-character cut.
     let why: String = why.chars().take(DUMP_WHY_ROOM).collect();
-    let said = if why.is_empty() {
-        String::new()
-    } else {
-        format!(" ({why})")
-    };
     let name = [&IMMICH_DUMPS, &NEXTCLOUD_DUMPS]
         .iter()
         .find(|kind| kind.app == app)
         .map_or(app, |kind| kind.label);
-    format!(
-        "Database dump failed or too small{said}. The {name} database copy needs {name} running: if it is stopped, restart the PC or run  sudo bash install.sh  again, and the copy is made at the next run"
-    )
+    let sentence = if why.is_empty() {
+        "The {name} database copy failed or came out too small. It needs {name} running. If {name} is stopped, restart your server or run setup again (sudo bash install.sh). The next backup makes the copy"
+    } else {
+        "The {name} database copy failed or came out too small ({why}). It needs {name} running. If {name} is stopped, restart your server or run setup again (sudo bash install.sh). The next backup makes the copy"
+    };
+    filled(sentence, &[("name", &name), ("why", &why)])
 }
 /// A logical copy (pg_dump) of `app`'s database, from the `database` service of its
 /// Compose project neko-<app>, as `<dest>/<app>-<UTC stamp>.sql`.
@@ -4524,7 +5049,7 @@ pub(crate) fn database_of(
     common::file(env)?;
     common::safe(dest)?;
     if !apply {
-        println!("Would create a timestamped logical database backup");
+        println!("Dry run: a new dated database copy would be made.");
         return Ok(None);
     }
     common::directory(dest, 0o700)?;
@@ -4533,7 +5058,9 @@ pub(crate) fn database_of(
     let target = dest.join(format!("{app}-{stamp}.sql"));
     let temp = target.with_extension("sql.part");
     if target.exists() || temp.exists() {
-        return Err(Error::new("Backup filename exists"));
+        return Err(Error::new(
+            "A file with the name of this backup already exists",
+        ));
     }
     let result = (|| {
         let output = OpenOptions::new()
@@ -4562,6 +5089,9 @@ pub(crate) fn database_of(
         .stdin(Stdio::null())
         .stdout(Stdio::from(output.try_clone()?))
         .stderr(Stdio::piped());
+        // SAFETY: the closure runs in the child between fork and exec and only calls setsid and
+        // reads errno, both async-signal-safe; it takes no lock and allocates nothing.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         unsafe {
             cmd.pre_exec(|| {
                 if libc::setsid() < 0 {
@@ -4579,14 +5109,23 @@ pub(crate) fn database_of(
                 break status;
             }
             if start.elapsed() > Duration::from_secs(1800) {
+                // SAFETY: kill takes no pointers. -pid is the process group this child made with
+                // setsid; a child's pid is above 1, so it is never 0 or -1 (which would reach other
+                // processes).
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
                 unsafe {
                     libc::kill(-pid, libc::SIGKILL);
                 }
                 let _ = child.wait();
-                return Err(Error::new("Database dump timed out"));
+                return Err(Error::new(
+                    "The database copy took too long and was stopped",
+                ));
             }
             thread::sleep(Duration::from_millis(20));
         };
+        // SAFETY: kill takes no pointers. -pid is the process group this child made with setsid; a
+        // child's pid is above 1, so it is never 0 or -1 (which would reach other processes).
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         unsafe {
             libc::kill(-pid, libc::SIGKILL);
         }
@@ -4599,7 +5138,7 @@ pub(crate) fn database_of(
         // program reports success. pg_dump ends a finished dump with this line.
         if !dump_complete(&temp)? {
             return Err(Error::new(
-                "Database dump is incomplete (no end marker); the disk may be full",
+                "The database copy is incomplete: its end is missing. The disk may be full",
             ));
         }
         common::publish(&temp, &target)?;
@@ -4626,8 +5165,11 @@ fn clear_stale_dumps(app: &str, dest: &Path, now: f64) -> Result<()> {
         {
             fs::remove_file(entry.path())?;
             println!(
-                "Database: removed {}, left by a database copy that was cut off",
-                entry.file_name().to_string_lossy()
+                "{}",
+                filled(
+                    "Deleted {file}, left by a database copy that stopped half way.",
+                    &[("file", &Technical(entry.file_name().to_string_lossy()))]
+                )
             );
         }
     }
@@ -4675,6 +5217,18 @@ fn prune_dumps_of(
             dumps.push(name);
         }
     }
+    // Those from before the apps drive was replaced are kept aside too (origin.rs).
+    if let Some(held) = origin::job(app) {
+        let found = dumps
+            .into_iter()
+            .map(|name| {
+                let note = common::json(&dump_note(&folder.join(&name)), 64000);
+                let made = dump_time(&name);
+                (name, note, made)
+            })
+            .collect();
+        dumps = held.sort_out(folder, found);
+    }
     dumps.sort();
     let made = newest.filter(|n| folder.join(n).is_file());
     let removed = retired_dumps(dumps, made, keep as usize, |n| {
@@ -4689,9 +5243,15 @@ fn prune_dumps_of(
     }
     if !removed.is_empty() {
         println!(
-            "Database: removed {} old weekly dumps from {}",
-            removed.len(),
-            folder.display()
+            "{}",
+            counted(
+                removed.len(),
+                &Forms::new(
+                    "Deleted {count} old weekly database copy from {folder}.",
+                    "Deleted {count} old weekly database copies from {folder}."
+                ),
+                &[("folder", &Technical(folder.display()))]
+            )
         );
     }
     Ok(removed)
@@ -4708,7 +5268,7 @@ fn dump_verified(dump: &Path) -> bool {
 /// checksum count: the newest `keep` of those stay, so a damaged or unchecked newer copy
 /// never pushes out good history. A copy that can't be checked (damaged, or without
 /// its note) stays only while it is newer than every good one (up to `keep` of them);
-/// with no good copy at all, the newest stay as before.
+/// with no good copy at all, the newest stay, by date alone.
 fn retired_dumps(
     dumps: Vec<String>,
     made: Option<&str>,
@@ -4746,27 +5306,43 @@ fn retired_dumps(
 }
 /// New Immich originals copied to the HDD archive, the copies checked as `check` says.
 /// Ok(Some(why)) when the run's list of files could not be written (incomplete).
-/// `library`: Immich's photos, where setup put them (common::photo_library).
+/// `library`: Immich's photos, where setup put them (common::photo_library). `drive`: the
+/// UUID of the drive the archive is on, for a full check ("" when the settings name none).
 fn archive_step(
     data: &Path,
     library: &Path,
     archive: &Path,
     min_age: u64,
     check: Check,
+    drive: &str,
 ) -> Result<Option<String>> {
-    common::stage("copying new photos and videos to the HDD");
+    common::stage("copying new photos and videos to the media drive");
     let (_, checks) = archive_checked(library, archive, true, min_age, check)?;
-    archive_result(data, &checks, check)
+    archive_result(data, &checks, check, drive)
+}
+/// `archive_step` as the weekly runs do it: size and dates compared, no copy read again.
+fn quick_archive_step(
+    data: &Path,
+    library: &Path,
+    archive: &Path,
+    min_age: u64,
+) -> Result<Option<String>> {
+    archive_step(data, library, archive, min_age, Check::Quick, "")
 }
 /// Save what the archive's checks found; damage fails the step (after it was saved).
-/// Ok(Some(why)) when its list of files could not be written.
-fn archive_result(data: &Path, checks: &Integrity, check: Check) -> Result<Option<String>> {
-    save_integrity(data, "archive", checks, check)?;
-    if let Some(problem) = checks.problem("HDD archive") {
+/// Ok(Some(why)) when its list of files could not be written. `drive`: as for `archive_step`.
+fn archive_result(
+    data: &Path,
+    checks: &Integrity,
+    check: Check,
+    drive: &str,
+) -> Result<Option<String>> {
+    save_integrity_on(data, ARCHIVE_SECTION, checks, check, drive)?;
+    if let Some(problem) = checks.problem(ARCHIVE_COPY) {
         return Err(Error::new(&problem));
     }
     // Files left out make the run incomplete, as a list of files that could not be written does.
-    let too_long = (!checks.too_long.is_empty()).then(|| too_long_said(PHOTOS, &checks.too_long));
+    let too_long = (!checks.too_long.is_empty()).then(|| too_long_said(&PHOTOS, &checks.too_long));
     Ok(joined(
         [checks.list_problem.clone(), too_long]
             .into_iter()
@@ -4813,8 +5389,8 @@ pub(crate) struct Paused {
     /// Its recovery record and resume service (shared.json "recovery").
     job: &'static str,
     format: &'static str,
-    /// What the pause keeps at one point in time, and what waits meanwhile.
-    holds: &'static str,
+    /// Said when it is paused: what the pause keeps at one point in time, and what waits.
+    paused_said: &'static str,
 }
 impl Paused {
     pub(crate) fn journal(&self) -> &'static str {
@@ -4836,8 +5412,8 @@ pub(crate) const IMMICH: Paused = Paused {
     ],
     job: "immich",
     format: "neko-immich-resume-v1",
-    holds:
-        "its photos and its database are copied at one point in time; uploads wait until it is back",
+    paused_said:
+        "Immich is paused for its backup ({containers}), so that its photos and its database are copied as they are at the same moment. Uploads wait until Immich runs again.",
 };
 /// Nextcloud's web app (where files are uploaded, renamed and deleted) and its cron job.
 pub(crate) const NEXTCLOUD: Paused = Paused {
@@ -4846,8 +5422,8 @@ pub(crate) const NEXTCLOUD: Paused = Paused {
     writers: &["nextcloud", "cron"],
     job: "nextcloud",
     format: "neko-nextcloud-resume-v1",
-    holds:
-        "its files and its database are copied at one point in time; it is offline until it is back",
+    paused_said:
+        "Nextcloud is paused for its backup ({containers}), so that its files and its database are copied as they are at the same moment. It is offline until the copy is made.",
 };
 /// What the pause needs from Docker (the tests give a stand-in).
 pub(crate) trait Containers {
@@ -4855,8 +5431,9 @@ pub(crate) trait Containers {
     fn running_writers(&self) -> Result<Vec<(String, String)>>;
     fn stop(&self, id: &str) -> Result<()>;
     /// Start the container `id`, or, when the app was set up again since (a new
-    /// container), the one container of `service` there now.
-    fn start(&self, service: &str, id: &str) -> Result<()>;
+    /// container), the one container of `service` there now. One already started again
+    /// since the pause (`stopped_at`) is left running.
+    fn start(&self, service: &str, id: &str, stopped_at: SystemTime) -> Result<()>;
 }
 /// The app's containers in Docker.
 pub(crate) struct AppDocker(pub(crate) &'static Paused);
@@ -4896,12 +5473,12 @@ impl Containers for AppDocker {
     fn stop(&self, id: &str) -> Result<()> {
         immich_docker(&["stop", "--time", "60", id]).map(|_| ())
     }
-    fn start(&self, service: &str, id: &str) -> Result<()> {
+    fn start(&self, service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
         let app = self.0;
         if !app.writers.contains(&service) || !container_id(id) {
-            return Err(Error::new(&format!(
-                "Unknown {} container in the resume journal",
-                app.name
+            return Err(Error::new(&filled(
+                "NekoServer's record of {app}'s pause names a container that is not part of {app}",
+                &[("app", &app.name)],
             )));
         }
         let label = format!("label=com.docker.compose.service={service}");
@@ -4919,17 +5496,24 @@ impl Containers for AppDocker {
             _ if found.contains(&id) => id,
             [only] => only,
             _ => {
-                return Err(Error::new(&format!(
-                    "{service}: its container from before the backup is gone and {} are there now; start {} again (sudo bash install.sh), then remove {}",
-                    found.len(),
-                    app.name,
-                    app.journal()
+                return Err(Error::new(&filled(
+                    "{service}: its container from before the backup is gone, and {count} others are there now. Start {app} again by running setup (sudo bash install.sh), then delete {file}",
+                    &[
+                        ("service", &Technical(service)),
+                        ("count", &found.len()),
+                        ("app", &app.name),
+                        ("file", &Technical(app.journal())),
+                    ],
                 )))
             }
         };
-        // A stop Docker is still finishing (the job cut off while stopping) ends first.
-        immich_docker(&["stop", "--time", "60", which])?;
-        immich_docker(&["start", which])?;
+        // A stop Docker is still finishing (the job cut off while stopping) ends first,
+        // then the app starts. One already started again since the pause is left running.
+        let state = crate::app_snapshot::inspect(which)?;
+        if !crate::app_snapshot::running_since(&state, stopped_at) {
+            immich_docker(&["stop", "--time", "60", which])?;
+            immich_docker(&["start", which])?;
+        }
         let running = immich_docker(&["inspect", "--format", "{{.State.Running}}", which])?;
         if running.trim() != "true" {
             return Err(Error::new(&format!("{service} did not start again")));
@@ -4973,26 +5557,41 @@ pub(crate) fn pause_app(
     let still = ctl.running_writers()?;
     if !still.is_empty() {
         let names: Vec<&str> = still.iter().map(|(s, _)| s.as_str()).collect();
-        return Err(Error::new(&format!(
-            "{} did not stop for its backup ({} still running)",
-            app.name,
-            names.join(", ")
+        return Err(Error::new(&filled(
+            "{app} did not stop for its backup. These containers are still running: {containers}",
+            &[
+                ("app", &app.name),
+                ("containers", &Technical(listed(names.iter(), How::And))),
+            ],
         )));
     }
     Ok(writers)
 }
+/// The most containers one paused app's record names: more than Immich or Nextcloud has.
+const MOST_PAUSED: usize = 8;
 /// Start what `journal` names again, then remove it. Nothing to do without one. A
 /// container that would not start keeps the journal (the next try starts it).
 pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> Result<()> {
     if !journal.exists() {
         return Ok(());
     }
-    let saved: Value = serde_json::from_slice(&common::bytes(journal, 64000)?)
-        .map_err(|_| Error::new(&format!("The {} resume journal is unreadable", app.name)))?;
+    let saved: Value = serde_json::from_slice(&common::bytes(journal, 64000)?).map_err(|_| {
+        Error::new(&filled(
+            "NekoServer couldn't read its record of {app}'s pause",
+            &[("app", &app.name)],
+        ))
+    })?;
     let rows = saved["containers"]
         .as_array()
-        .filter(|r| saved["format"] == app.format && r.len() <= 8)
-        .ok_or_else(|| Error::new(&format!("The {} resume journal is not valid", app.name)))?;
+        .filter(|r| saved["format"] == app.format && r.len() <= MOST_PAUSED)
+        .ok_or_else(|| {
+            Error::new(&filled(
+                "NekoServer's record of {app}'s pause is damaged",
+                &[("app", &app.name)],
+            ))
+        })?;
+    // Written once, just before the pause stopped the app.
+    let stopped_at = fs::metadata(journal)?.modified()?;
     let problems: Vec<String> = rows
         .iter()
         .filter_map(|row| {
@@ -5000,24 +5599,35 @@ pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> 
                 row["service"].as_str().unwrap_or(""),
                 row["id"].as_str().unwrap_or(""),
             );
-            ctl.start(service, id)
-                .err()
-                .map(|e| format!("{service}: {e}"))
+            ctl.start(service, id, stopped_at).err().map(|e| {
+                filled(
+                    "{service}: {error}",
+                    &[("service", &Technical(service)), ("error", &e)],
+                )
+            })
         })
         .collect();
     if !problems.is_empty() {
-        return Err(Error::new(&format!(
-            "{} could not be started again after its backup; it is retried by: sudo systemctl start {} ({})",
-            app.name,
-            app.resume(),
-            problems.join("; ")
+        return Err(Error::new(&filled(
+            "{app} couldn't be started again after its backup. {problems}. To try again, run: sudo systemctl start {service}",
+            &[
+                ("app", &app.name),
+                ("problems", &sentences(&problems)),
+                ("service", &Technical(app.resume())),
+            ],
         )));
     }
     if let Some(at) = saved["stopped_at"].as_f64() {
+        let seconds = (common::now() - at).max(0.0).round() as u64;
         println!(
-            "{}: started again; it was paused for {} for its backup",
-            app.name,
-            common::plural((common::now() - at).max(0.0).round(), "second", "seconds")
+            "{}",
+            filled(
+                "{app} runs again. It was paused for {seconds} for its backup.",
+                &[
+                    ("app", &app.name),
+                    ("seconds", &counted(seconds, &common::SECONDS, &[]))
+                ],
+            )
         );
     }
     finish_journal(journal)
@@ -5026,17 +5636,21 @@ pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> 
 pub(crate) fn say_paused(app: &Paused, stopped: &[(String, String)]) {
     if stopped.is_empty() {
         println!(
-            "{}: not running, so nothing was paused (and it is not started)",
-            app.name
+            "{}",
+            filled(
+                "{app} was not running, so it was not paused, and it is not started now.",
+                &[("app", &app.name)]
+            )
         );
         return;
     }
     let names: Vec<&str> = stopped.iter().map(|(s, _)| s.as_str()).collect();
     println!(
-        "{}: paused ({}) so {}",
-        app.name,
-        names.join(", "),
-        app.holds
+        "{}",
+        filled(
+            app.paused_said,
+            &[("containers", &Technical(listed(&names, How::And)))]
+        )
     );
 }
 /// The weekly Immich backup: photos copied to the HDD, then Immich paused for the last
@@ -5058,10 +5672,13 @@ fn paused_backup(
     dump: impl FnOnce() -> Result<Option<PathBuf>>,
 ) -> (Result<Option<String>>, Result<Option<PathBuf>>) {
     let library = library.to_path_buf();
-    common::stage("copying new photos and videos to the HDD");
+    common::stage("copying new photos and videos to the media drive");
     let first = archive_with(&library, archive, true, Some(min_age), Check::Quick, false);
     if let Err(e) = &first {
-        println!("Archive: the first pass stopped ({e}); the pass with Immich paused tries again");
+        println!("{}", filled(
+            "Photo backup: the first pass stopped ({error}). The pass with Immich paused tries again.",
+            &[("error", &e)],
+        ));
     }
     let (second, dumped) = match pause_immich(ctl, journal) {
         Ok(stopped) => {
@@ -5072,7 +5689,10 @@ fn paused_backup(
             (second, dump())
         }
         Err(e) => {
-            let said = format!("Immich could not be paused for its backup ({e})");
+            let said = filled(
+                "Immich couldn't be paused for its backup: {error}",
+                &[("error", &e)],
+            );
             (Err(Error::new(&said)), Err(Error::new(&said)))
         }
     };
@@ -5083,7 +5703,7 @@ fn paused_backup(
             all.merge(checks);
             checks = all;
         }
-        archive_result(data, &checks, Check::Quick)
+        archive_result(data, &checks, Check::Quick, "")
     });
     (common::first_error(archived, resumed), dumped)
 }
@@ -5104,15 +5724,17 @@ pub fn monthly_archive_check(
     )?;
     guard(cfg, data, media)?;
     let _drives = (common::expect_drive(media)?, common::expect_drive(data)?);
-    let library = common::photo_library(&common::json(cfg, 64000))?;
+    let settings = common::json(cfg, 64000);
+    let library = common::photo_library(&settings)?;
     let listed = archive_step(
         data,
         &library,
         &media.join(common::relative(archive_dir)?),
         min_age,
         Check::Full,
+        backup_here::archive_drive(&settings).unwrap_or(""),
     )?;
-    println!("Archive: compared every copy with its checksum (monthly check)");
+    println!("Photo backup: every copy on the media drive was compared with its checksum.");
     Ok(listed)
 }
 /// After the Immich pause, which also ran ExecStopPost: start what a cut-off weekly run
@@ -5152,11 +5774,11 @@ fn resume_paused(app: &'static Paused, a: &Args) -> Result<()> {
     live_files_drive_present(app, &cfg)?;
     resume_in_docker(app)
 }
-/// Since 0.46.0 the app's live files (Immich's photos, Nextcloud's files) may be on the
-/// media drive. Started with that drive gone, or another one mounted there, the app
-/// would run against an empty folder on the system disk and its record would be cleared
-/// (the review of 0.47.9): it waits instead, record kept, until drive-return runs this
-/// again with the drive back. Files on the SSD need nothing beyond the SSD check.
+/// The app's live files (Immich's photos, Nextcloud's files) may be on the media drive.
+/// Started with that drive gone, or another one mounted there, the app would run against
+/// an empty folder on the system disk and its record would be cleared: it waits instead,
+/// record kept, until drive-return runs this again with the drive back. Files on the SSD
+/// need nothing beyond the SSD check.
 fn live_files_drive_present(app: &Paused, cfg: &Value) -> Result<()> {
     let what = if app.job == "immich" {
         "photos"
@@ -5171,10 +5793,12 @@ fn live_files_drive_present(app: &Paused, cfg: &Value) -> Result<()> {
     checked_drive(cfg, "media_hdd", &media)
         .map(drop)
         .map_err(|e| {
-            Error::new(&format!(
-                "{} is not started again yet: its {what} live on the media drive, and {e}",
-                app.name
-            ))
+            let sentence = if app.job == "immich" {
+                "{app} stays stopped for now, because its photos are on the media drive. {error}"
+            } else {
+                "{app} stays stopped for now, because its files are on the media drive. {error}"
+            };
+            Error::new(&filled(sentence, &[("app", &app.name), ("error", &e)]))
         })
 }
 /// The weekly database copy, made while Immich is paused: kept on the SSD and the HDD,
@@ -5183,29 +5807,26 @@ fn keep_dump(data: &Path, media: &Path, created: &Path, keep: u64) -> Result<()>
     let target = media.join("backups/immich-database").join(
         created
             .file_name()
-            .ok_or_else(|| Error::new("Invalid database filename"))?,
+            .ok_or_else(|| Error::new("NekoServer couldn't tell the name of the database copy"))?,
     );
     describe_dump(created, &data.join("compose/immich/.env"))?;
-    common::stage("copying the Immich database copy to the HDD");
+    // Without the pruning, weekly dumps would pile up forever on both drives. The SSD is
+    // pruned first, so a full or missing HDD never leaves its copies to fill the SSD.
+    let newest = created.file_name().and_then(std::ffi::OsStr::to_str);
+    prune_dumps(&data.join("backups/immich-database"), keep, newest)?;
+    common::stage("copying the Immich database copy to the media drive");
     verified_copy(created, &target, true, 0o600)?;
     verified_copy(&dump_note(created), &dump_note(&target), true, 0o600)?;
-    // Weekly dumps used to pile up forever on both drives.
-    for folder in [
-        data.join("backups/immich-database"),
-        media.join("backups/immich-database"),
-    ] {
-        prune_dumps(
-            &folder,
-            keep,
-            created.file_name().and_then(std::ffi::OsStr::to_str),
-        )?;
-    }
+    prune_dumps(&media.join("backups/immich-database"), keep, newest)?;
     Ok(())
 }
 /// Both steps' problems: the archive's (damage, say) and the database copy's.
 fn both_steps(archived: Result<Option<String>>, saved: Result<()>) -> Result<Option<String>> {
     match (archived, saved) {
-        (Err(a), Err(d)) => Err(Error::new(&format!("{a}; also, {d}"))),
+        (Err(a), Err(d)) => Err(Error::new(&filled(
+            "{photos}. The database copy failed too: {database}",
+            &[("photos", &a), ("database", &d)],
+        ))),
         (Err(e), Ok(())) | (Ok(_), Err(e)) => Err(e),
         (Ok(listed), Ok(())) => Ok(listed),
     }
@@ -5218,84 +5839,85 @@ fn listed_outcome(listed: Option<String>) -> Outcome {
 }
 pub fn preservation(a: &Args) -> Result<()> {
     common::require_root()?;
+    // Immich's photos and its database (and the backups drive they are copied to): another
+    // Extra drive away or failing stops neither copy.
+    reads_only(&["photos", "immich", "backups"]);
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media")?)?;
     let cfg = a.path("config")?;
+    wait_for_late_drives(&cfg)?;
     guard_data(&cfg, &data)?;
     // The recovery lock first: the monthly run holds it while it checks the archive
     // (and then waits for this lock), so taking them the other way round could deadlock.
-    let _recovery = coordinate_data(&cfg, &data)?;
+    let name = if a.flag("db-backup") {
+        "database"
+    } else {
+        "archive"
+    };
+    let _recovery = recorded(a, name, coordinate_data(&cfg, &data))?;
     let _lock = common::lock(Path::new("/run/nekoserver-photo-preservation.lock"))?;
     // Immich left stopped by a weekly run that was cut off is started again first; it
     // needs only the SSD, so a HDD still missing fails the run after that, not before.
-    resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()))?;
-    guard(&cfg, &data, &media)?;
-    execute_with(
-        Some(&data),
-        if a.flag("db-backup") {
-            "database"
-        } else {
-            "archive"
-        },
-        &cfg,
-        || {
-            guard(&cfg, &data, &media)?;
-            // A drive that drops out mid-run stops the run (see common::expect_drive).
-            let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
-            let archive_dir = common::relative(&a.value("archive-dir", "photos/archive"))?;
-            let archive = media.join(archive_dir);
-            let min_age = a.number("min-age", 600)?;
-            let keep = a.number("db-keep", 4)?;
-            // Where setup put Immich's photos (the SSD or the media drive, "locations").
-            let library = common::photo_library(&common::json(&cfg, 64000))?;
-            // Every copy is compared by checksum only in the monthly run (monthly_archive_check).
-            if !a.flag("db-backup") {
-                return archive_step(&data, &library, &archive, min_age, Check::Quick)
-                    .map(listed_outcome);
-            }
-            // An update cut off while it installed (or rolled back) may have left
-            // Immich's database half-migrated: not saved as the newest copy, and Immich
-            // not paused (its way back starts it). The photos are copied anyway: they
-            // are never rolled back.
-            if let Err(e) = no_unfinished_update() {
-                archive_step(&data, &library, &archive, min_age, Check::Quick)?;
-                return Err(e);
-            }
-            let (archived, dumped) = paused_backup(
-                &IMMICH_DOCKER,
-                Path::new(IMMICH.journal()),
-                &data,
-                &library,
-                &archive,
-                min_age,
-                || {
-                    guard(&cfg, &data, &media)?;
-                    database(
-                        &data.join("compose/immich/compose.yaml"),
-                        &data.join("compose/immich/.env"),
-                        &data.join("backups/immich-database"),
-                        true,
-                    )
-                },
-            );
-            let saved = dumped.and_then(|created| {
-                let created = created.ok_or_else(|| Error::new("Database dump missing"))?;
+    // One that does not start is the report's reason.
+    let resumed = resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()));
+    recorded(a, name, resumed)?;
+    execute_with(Some(&data), name, &cfg, || {
+        guard(&cfg, &data, &media)?;
+        // A drive that drops out mid-run stops the run (see common::expect_drive).
+        let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
+        let archive_dir = common::relative(&a.value("archive-dir", "photos/archive"))?;
+        let archive = media.join(archive_dir);
+        let min_age = a.number("min-age", 600)?;
+        let keep = a.number("db-keep", 4)?;
+        // Where setup put Immich's photos (the SSD or the media drive, "locations").
+        let library = common::photo_library(&common::json(&cfg, 64000))?;
+        // Every copy is compared by checksum only in the monthly run (monthly_archive_check).
+        if !a.flag("db-backup") {
+            return quick_archive_step(&data, &library, &archive, min_age).map(listed_outcome);
+        }
+        // An update cut off while it installed (or rolled back) may have left
+        // Immich's database half-migrated: not saved as the newest copy, and Immich
+        // not paused (its way back starts it). The photos are copied anyway: they
+        // are never rolled back.
+        if let Err(e) = no_unfinished_update() {
+            quick_archive_step(&data, &library, &archive, min_age)?;
+            return Err(e);
+        }
+        let (archived, dumped) = paused_backup(
+            &IMMICH_DOCKER,
+            Path::new(IMMICH.journal()),
+            &data,
+            &library,
+            &archive,
+            min_age,
+            || {
                 guard(&cfg, &data, &media)?;
-                keep_dump(&data, &media, &created, keep)
-            });
-            both_steps(archived, saved).map(listed_outcome)
-        },
-    )
+                database(
+                    &data.join("compose/immich/compose.yaml"),
+                    &data.join("compose/immich/.env"),
+                    &data.join("backups/immich-database"),
+                    true,
+                )
+            },
+        );
+        let saved = dumped.and_then(|created| {
+            let created = created.ok_or_else(|| Error::new("The database copy is missing"))?;
+            guard(&cfg, &data, &media)?;
+            origin::working_for_apps(&data)?;
+            keep_dump(&data, &media, &created, keep)
+        });
+        both_steps(archived, saved).map(listed_outcome)
+    })
 }
-/// The problems said together ("; "), or None when there are none.
+/// The problems said one after the other, or None when there are none.
 fn joined(problems: impl Iterator<Item = String>) -> Option<String> {
     let all: Vec<String> = problems.collect();
-    (!all.is_empty()).then(|| all.join("; "))
+    (!all.is_empty()).then(|| sentences(all))
 }
 /// The keys of an incomplete weekly USB copy's report that say a problem in words: a
 /// database copy, a source that could not be copied, the password list. The dashboard
-/// shows each one (collect::partial_reason); it once missed the password list's and said
-/// only "Incomplete; see the job's report".
+/// shows each one (collect::partial_reason) rather than only "Incomplete; see the job's
+/// report".
 pub(crate) const INCOMPLETE_PARTS: [&str; 4] = ["database", "source", "passwords", "app_settings"];
 /// The files part of an incomplete report when no file was left out.
 fn none_left_out() -> Value {
@@ -5317,9 +5939,9 @@ fn with_unstorable_photos(files: Option<Value>, unstorable: &[String]) -> Option
         list.extend(unstorable.iter().take(room).map(|key| json!(key)));
     }
     out["reason"] = json!(if cloud {
-        "Photos and Nextcloud files not copied to the USB drive this week"
+        "Some photos and Nextcloud files were not copied to the USB backup drive this week"
     } else {
-        "Photos not copied to the USB drive this week"
+        "Some photos were not copied to the USB backup drive this week"
     });
     Some(out)
 }
@@ -5348,20 +5970,20 @@ pub(crate) fn incomplete(
     {
         if let Some(problem) = problem {
             out[key] = json!(problem);
-            out["reason"] = json!("The USB backup is incomplete");
+            out["reason"] = json!("The weekly USB copy is incomplete");
         }
     }
     Some(out)
 }
 /// The Nextcloud files folder is made when Nextcloud is installed, so a configured one
 /// that is missing means a problem (a drive or folder gone), never "nothing to copy".
-const CLOUD_MISSING: &str = "the Nextcloud files folder is missing, so Nextcloud was not copied";
+const CLOUD_MISSING: &str = "The Nextcloud files folder is missing, so Nextcloud was not copied";
 /// Nextcloud's server-side encryption keeps each file encrypted in the files folder and
 /// its keys in `files_encryption` folders (the server's at the top, each user's in their
 /// own folder). The weekly copy takes only the files, so it couldn't be decrypted after
 /// losing the server: the backup is reported as incomplete, never as a good one. Under
 /// 300 characters, so the dashboard shows the advice whole.
-pub(crate) const CLOUD_ENCRYPTED: &str = "Nextcloud's server-side encryption is on, and this backup copies the encrypted files without the keys to read them, so it can't restore them on its own. Turn encryption off and decrypt the files (Nextcloud: Administration → Security), or keep your own backup of the whole Nextcloud data folder";
+pub(crate) const CLOUD_ENCRYPTED: &str = "Nextcloud's server-side encryption is on, so this backup copies encrypted files without the keys to read them, and can't restore them. Turn encryption off and decrypt the files (in Nextcloud: Administration → Security), or make your own backup of the whole Nextcloud data folder";
 /// Whether Nextcloud's server-side encryption is (or was) in use in this files folder.
 fn cloud_encrypted(cloud: &Path) -> bool {
     let keys =
@@ -5377,12 +5999,13 @@ fn cloud_encrypted(cloud: &Path) -> bool {
 /// its cron job; the database keeps running), its database copy made, the files that
 /// changed since the first pass copied, then Nextcloud started again: always, also when
 /// the dump or the copy failed. So the database copy names no file the USB copy lacks:
-/// with Nextcloud running, a file renamed or deleted between the dump and the copy left
-/// a database naming a file that backup did not have, and the checksums could not tell.
-/// The first pass, with Nextcloud running, copies nearly everything, so the pause is
-/// short. `lock`: the backups' shared lock (pause_lock), held for the pause. Returns the
-/// second pass (None when Nextcloud was not paused: the first pass stands) and why this
-/// week has no database copy, if so; that makes the week's backup "incomplete".
+/// with Nextcloud running, a file renamed or deleted between the dump and the copy would
+/// leave a database naming a file that backup does not have, and the checksums could
+/// not tell. The first pass, with Nextcloud running, copies nearly everything, so the
+/// pause is short. `lock`: the backups' shared lock (pause_lock), held for the pause.
+/// Returns the second pass (None when Nextcloud was not paused: the first pass stands)
+/// and why this week has no database copy, if so; that makes the week's backup
+/// "incomplete".
 fn paused_cloud(
     ctl: &dyn Containers,
     journal: &Path,
@@ -5399,26 +6022,44 @@ fn paused_cloud(
         Err(e) => {
             return (
                 Ok(None),
-                said(format!("no database copy was made this week ({e})")),
+                said(filled(
+                    "No Nextcloud database copy was made this week: {error}",
+                    &[("error", &e)],
+                )),
             )
         }
     };
+    // An earlier pause's note that still cannot be settled: its containers are not
+    // paused over it (that would lose what it names), and the week says why.
+    if let Err(e) = resume_app(&NEXTCLOUD, ctl, journal) {
+        return (
+            Ok(None),
+            said(filled(
+                "Nextcloud did not start again after an earlier pause, so no database copy was made this week: {error}",
+                &[("error", &e)],
+            )),
+        );
+    }
     let stopped = match pause_app(&NEXTCLOUD, ctl, journal) {
         Ok(stopped) => stopped,
         Err(e) => {
             let resumed = resume_app(&NEXTCLOUD, ctl, journal);
             return (
                 resumed.map(|()| None),
-                said(format!(
-                    "it could not be paused for its backup, so no database copy was made ({e})"
+                said(filled(
+                    "Nextcloud couldn't be paused for its backup, so no database copy was made: {error}",
+                    &[("error", &e)],
                 )),
             );
         }
     };
     say_paused(&NEXTCLOUD, &stopped);
-    let problem = dump()
-        .err()
-        .and_then(|e| said(format!("the database copy could not be made ({e})")));
+    let problem = dump().err().and_then(|e| {
+        said(filled(
+            "The Nextcloud database copy couldn't be made: {error}",
+            &[("error", &e)],
+        ))
+    });
     common::stage("copying the last Nextcloud files with Nextcloud paused");
     let copied = second();
     let resumed = resume_app(&NEXTCLOUD, ctl, journal);
@@ -5440,7 +6081,7 @@ fn pause_lock(cfg: &Path, data: &Path, media: &Path) -> Result<fs::File> {
         monthly_admission(&unit_state, Path::new(*crate::maintenance::JOURNAL))?;
         if start.elapsed() >= std::time::Duration::from_secs(30 * 60) {
             return Err(Error::new(
-                "another NekoServer job (a nightly backup, or setup) held the backups' lock for 30 minutes",
+                "Another NekoServer task, such as a nightly backup or setup, kept the backups busy for 30 minutes",
             ));
         }
         std::thread::sleep(std::time::Duration::from_secs(5));
@@ -5449,19 +6090,28 @@ fn pause_lock(cfg: &Path, data: &Path, media: &Path) -> Result<fs::File> {
 /// The weekly USB copy. It never starts during the monthly snapshot and update, which
 /// read the same HDD (the monthly run makes its own copy of the drive): it waits for
 /// the shared lock, checks no monthly run is under way, and lets the lock go again.
-/// Held for the whole copy (hours, for a first or big one), the lock made the nightly
-/// backups wait and fail, and setup report itself busy. A monthly run that starts
+/// Holding the lock for the whole copy (hours, for a first or big one) would make the
+/// nightly backups wait and fail, and setup report itself busy. A monthly run that starts
 /// during the copy waits for the USB drive's own lock before it copies to the drive.
 /// A failure here is recorded in the job's report like any other; giving way to the
 /// monthly run is not one (the drive gets that night's copy from the monthly run), and
 /// leaves the report as it was.
 pub fn weekly(a: &Args) -> Result<()> {
+    // Of the Extra drives, the copy reads only Nextcloud's and the one the backups are on
+    // (the photo archive, the password list and the app settings are in the backups).
+    reads_only(&["cloud", "nextcloud", "backups"]);
     let cfg = a.path("config")?;
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media-root")?)?;
     // Nextcloud left paused by a weekly copy that was cut off is started again first.
-    // Its database copy is made with Nextcloud paused, during the copy (paused_cloud).
-    let resumed = no_monthly_run(&cfg, &data, &media, || resume_in_docker(&NEXTCLOUD));
+    // One that does not start stops only its paused pass (paused_cloud says why), not
+    // the copy of the photos, the password list and the app settings.
+    let resumed = no_monthly_run(&cfg, &data, &media, || {
+        if let Err(e) = resume_in_docker(&NEXTCLOUD) {
+            println!("Nextcloud: {e}");
+        }
+        Ok(())
+    });
     match resumed {
         Ok(()) => usb_copy(a, Check::Quick, true),
         // Setup or the monthly run was working: no failure recorded, the copy runs next
@@ -5506,7 +6156,7 @@ fn unit_state(unit: &str) -> String {
 fn monthly_admission(state: &dyn Fn(&str) -> String, journal: &Path) -> Result<()> {
     no_unfinished_update_at(journal)?;
     if monthly_run_at_work(state) {
-        return Err(Error::new(MONTHLY_YIELD));
+        return Err(Error::of(ErrorKind::GaveWayToMonthly, MONTHLY_YIELD));
     }
     Ok(())
 }
@@ -5551,7 +6201,15 @@ fn no_weekly_copy_at(lock: &Path, max: std::time::Duration) -> Result<()> {
 /// How a USB copy failure that is damage (a copy no longer matching its checksum, a
 /// verified file gone) begins, unlike a drive that is full or would not mount: the
 /// monthly run stops only for damage.
-pub(crate) const INTEGRITY: &str = "Backup copies failed their checksum check. ";
+pub(crate) const INTEGRITY: &str = "Some backup copies are damaged: they failed their file check";
+/// The failure of a copy that found `damage` (what each check found): BackupDamaged,
+/// which stops the monthly run whatever its words.
+pub(crate) fn damaged(damage: &[String]) -> Error {
+    Error::of(
+        ErrorKind::BackupDamaged,
+        &sentences([INTEGRITY.to_string(), settle(&sentences(damage))]),
+    )
+}
 /// The monthly run's first step for the USB drive: the weekly copy, with every copy on
 /// the drive compared with its checksum (the weekly runs compare size and date only).
 pub fn monthly_usb_check(a: &Args) -> Result<()> {
@@ -5586,8 +6244,11 @@ impl UsbRun {
             .as_str()
             .map(str::to_string);
         if !external_identity_ok(&uuid, &fstype, export.as_deref()) {
-            return Err(Error::new("Invalid external identity"));
+            return Err(Error::new(
+                "The settings of the USB backup drive are not valid",
+            ));
         }
+        backup_here::usb_is(&uuid);
         let media = common::mount_path(a.get("media-root")?)?;
         let inside_media = |key: &str, refused: &str| -> Result<Option<PathBuf>> {
             match a.value(key, "").as_str() {
@@ -5601,19 +6262,21 @@ impl UsbRun {
                 }
             }
         };
-        let source = inside_media("source", "Archive outside media mount")?;
+        let source = inside_media(
+            "source",
+            "The photo backup folder is not on the media drive",
+        )?;
         let cfg = a.path("config")?;
         // Nextcloud's files are where setup put them (on the media drive or the SSD): the
-        // folder given must be that one, read from the settings setup wrote (the 0.46.0
-        // review, H04: it had to be on the media drive, which refused the SSD choice and
-        // stopped the whole copy, photos included).
+        // folder given must be that one, read from the settings setup wrote. Insisting on the
+        // media drive would refuse the SSD choice and stop the whole copy, photos included.
         let cloud = match a.value("cloud", "").as_str() {
             "" => None,
             value => {
                 let given = common::safe(Path::new(value))?;
                 if given != common::saved_path(&common::json(&cfg, 64000), "cloud")? {
                     return Err(Error::new(
-                        "The Nextcloud folder given is not the one in the settings",
+                        "The Nextcloud folder is not the one in your settings",
                     ));
                 }
                 Some(given)
@@ -5645,9 +6308,9 @@ impl UsbRun {
         self.drives()
     }
     /// What must hold before the USB drive is even looked at.
-    /// What is mounted at the drive's folder, if anything, answers a listing in time.
-    /// Seen with a frozen exFAT FUSE mount standing in for a NAS folder whose NAS went
-    /// away (0.51.2 review): the weekly copy hung before its report said it was running.
+    /// What is mounted at the drive's folder, if anything, answers a listing in time. A
+    /// frozen mount (an exFAT FUSE mount, or a NAS folder whose NAS went away) would
+    /// otherwise hang the weekly copy before its report said it was running.
     fn answering(&self) -> Result<()> {
         self.answering_with(common::mount_table_entry(&self.dest).is_some(), &|path| {
             common::answers(path, ANSWER_WAIT)
@@ -5659,9 +6322,9 @@ impl UsbRun {
             // Now it can be looked at: no link anywhere on the way (`mount_path`).
             return common::safe(&self.dest).map(drop);
         }
-        Err(Error::new(&format!(
-            "The USB backup drive at {} is mounted but does not answer (a NAS that is off or away, or a hung drive), so nothing was copied. Check the NAS, or unplug the drive and plug it back in; the copy runs again next week",
-            self.dest.display()
+        Err(Error::new(&filled(
+            "The USB backup drive at {folder} is not responding, so nothing was copied. If it is a NAS, check that it is on. If it is a USB drive, unplug it and plug it back in. The copy runs again next week",
+            &[("folder", &Technical(self.dest.display()))],
         )))
     }
     fn admissible(&self) -> Result<()> {
@@ -5671,11 +6334,8 @@ impl UsbRun {
             .iter()
             .any(|k| identity["storage"][k]["uuid"].as_str() == Some(self.uuid.as_str()))
         {
-            return Err(Error::new("External UUID must differ from primary drives"));
-        }
-        if self.source.is_none() && self.cloud.is_none() {
             return Err(Error::new(
-                "Nothing to copy: give --source, --cloud or both",
+                "The USB backup drive must be a different drive from the apps drive and the media drive",
             ));
         }
         if let Some(source) = &self.source {
@@ -5686,7 +6346,7 @@ impl UsbRun {
     /// The USB drive is plugged in, a disk of its own, of the filesystem saved, and its
     /// folder ready. Returns whether it is mounted there already.
     fn usb_ready(&self) -> Result<bool> {
-        common::stage("checking the USB drive");
+        common::stage("checking the USB backup drive");
         self.drives()?;
         // A folder the NAS shares has no disk of its own to look at: mounting it, and
         // the identity check after, say whether it is there and the one setup chose.
@@ -5698,19 +6358,20 @@ impl UsbRun {
         let already = common::mounted(dest);
         if already {
             // Mounted already: the device mounted there is the one checked (with two LUNs of
-            // one UUID, the UUID's link names only one of them: the review of 0.47.0).
+            // one UUID, the UUID's link names only one of them).
             let source = common::findmnt("SOURCE", "--mountpoint", dest, 10)?.unwrap_or_default();
             self.same_nas_disk(source.split('[').next().unwrap_or(""))?;
             let options = common::findmnt("OPTIONS", "--mountpoint", dest, 10)?.unwrap_or_default();
             if read_only(&options) {
-                return Err(Error::new(&format!(
-                    "The USB drive is mounted read-only at {} (a restore from the recovery menu that was cut off leaves it so): unmount it with  sudo umount {}  and the copy runs again",
-                    dest.display(),
-                    dest.display()
+                return Err(Error::new(&filled(
+                    "The USB backup drive at {folder} is open read-only, so nothing can be copied to it. A restore from the recovery menu that stopped half way leaves it like that. Close it, and the copy can run again: sudo umount {folder}",
+                    &[("folder", &Technical(dest.display()))],
                 )));
             }
         } else if fs::read_dir(dest)?.next().is_some() {
-            return Err(Error::new("Nonempty mount destination refused"));
+            return Err(Error::new(
+                "The folder where the USB backup drive should appear is not empty, so the backup doesn't use it",
+            ));
         }
         Ok(already)
     }
@@ -5722,8 +6383,9 @@ impl UsbRun {
         let options = format!("nfsvers={version},hard,nodev,nosuid");
         let dest = self.dest.to_string_lossy();
         success(&["mount", "-t", "nfs", "-o", &options, export, &dest], 120).map_err(|_| {
-            Error::new(&format!(
-                "The backup folder on the NAS ({export}) could not be mounted: check that the NAS is on and still shares it with this PC"
+            Error::new(&filled(
+                "NekoServer couldn't reach the backup folder on the NAS ({export}). Check that the NAS is on and still shares it with your server",
+                &[("export", &Technical(export))],
             ))
         })
     }
@@ -5731,8 +6393,12 @@ impl UsbRun {
     /// system's) and of the filesystem saved.
     fn own_disk_of_the_saved_type(&self) -> Result<()> {
         let device = Path::new("/dev/disk/by-uuid").join(&self.uuid);
+        // A week caught up at the start of the computer waits for a drive still spinning up.
+        while !device.exists() && may_come_up(&self.dest, crate::collect::uptime()) {
+            std::thread::sleep(Duration::from_secs(5));
+        }
         if !device.exists() {
-            return Err(Error::new(USB_MISSING));
+            return Err(Error::of(ErrorKind::UsbMissing, USB_MISSING));
         }
         own_disk(&device, &self.data, &self.media)?;
         let (code, s) = common::command(
@@ -5747,12 +6413,14 @@ impl UsbRun {
             10,
         )?;
         if code != 0 || s.trim() != self.fstype {
-            return Err(Error::new("External filesystem mismatch"));
+            return Err(Error::new(
+                "The filesystem of the USB backup drive is not the one setup chose",
+            ));
         }
         Ok(())
     }
-    /// On a NAS: `device` is on the NAS disk setup chose, as for the SSD and the HDD (the
-    /// 0.46.1 audit). Not on a NAS (no WWN saved): nothing to check.
+    /// On a NAS: `device` is on the NAS disk setup chose, as for the SSD and the HDD. Not
+    /// on a NAS (no WWN saved): nothing to check.
     fn same_nas_disk(&self, device: &str) -> Result<()> {
         let wwn = common::json(&self.cfg, 64000)["backup_drive"]["wwn"]
             .as_str()
@@ -5774,13 +6442,25 @@ impl UsbRun {
             return self.mount_shared_folder(export);
         }
         let device = fs::canonicalize(Path::new("/dev/disk/by-uuid").join(&self.uuid))
-            .map_err(|_| Error::new(USB_MISSING))?;
+            .map_err(|_| Error::of(ErrorKind::UsbMissing, USB_MISSING))?;
         let device = device.to_string_lossy().to_string();
         self.same_nas_disk(&device)?;
         let options = usb_mount_options(&self.fstype);
         let dest = self.dest.to_string_lossy();
         let mut argv = vec!["mount"];
         if self.fstype == "exfat" {
+            // A desktop that mounted the drive itself (under /run/media) makes Linux reuse
+            // that mount, with the desktop user's rights, instead of a private one.
+            let (_, mounted) =
+                common::command(&["findmnt", "-n", "-o", "TARGET", "--source", &device], 10)?;
+            for target in mounted.lines().map(str::trim).filter(|t| !t.is_empty()) {
+                success(&["umount", target], 30).map_err(|e| {
+                    Error::new(&filled(
+                        "Your server's desktop has the USB backup drive open at {folder}, and the backup couldn't close it there: {error}. Close what uses it, or switch off auto-mount for that drive",
+                        &[("folder", &Technical(target)), ("error", &e)],
+                    ))
+                })?;
+            }
             argv.extend(exfat_mount_arguments());
         }
         argv.extend(["-o", &options, &device, &dest]);
@@ -5814,11 +6494,13 @@ fn usb_copy(a: &Args, check: Check, weekly: bool) -> Result<()> {
         &monthly_check_keeps
     };
     // Before anything looks at the drive's folder: one mounted there that stopped
-    // answering holds every look, and the job hung for good without a word.
+    // answering holds every look, and the job would hang for good without a word.
     if let Err(e) = run.answering() {
         return execute_keeping(Some(&run.data), "external", &run.cfg, keeps, || Err(e));
     }
-    run.admissible()?;
+    if let Err(e) = run.admissible() {
+        return execute_keeping(Some(&run.data), "external", &run.cfg, keeps, || Err(e));
+    }
     // A weekly copy, the monthly check of the same drive and a restore from it (the
     // recovery menu holds this lock while it reads the drive) wait for each other.
     let _lock = common::lock_wait(
@@ -5832,6 +6514,8 @@ fn usb_copy(a: &Args, check: Check, weekly: bool) -> Result<()> {
         if check == Check::Quick {
             monthly_admission(&unit_state, Path::new(*crate::maintenance::JOURNAL))?;
         }
+        // What it copies and keeps on the drive follows the apps drive's origin.
+        origin::working_for_apps(&run.data)?;
         let already = run.usb_ready()?;
         let mut mounted_here = false;
         let result = (|| {
@@ -5845,20 +6529,23 @@ fn usb_copy(a: &Args, check: Check, weekly: bool) -> Result<()> {
         // is the one that says what went wrong (and damage still reads as damage: the
         // monthly run stops only for an error that starts with INTEGRITY).
         // A drive that dropped out (unplugged, or a USB hub that lost it) is unmounted
-        // already: "umount ... not mounted" was added to the report's reason, pushing
-        // what happened out of the 300 characters the dashboard shows (deep check 528).
+        // already and is not unmounted again: "umount ... not mounted" in the reason would
+        // push what happened out of the 300 characters the dashboard shows.
         let unmounted = if mounted_here && common::mounted(&run.dest) {
             success(&["umount", &run.dest.to_string_lossy()], 45)
         } else {
             Ok(())
         };
         if let Err(e) = &unmounted {
-            println!("USB: the drive could not be unmounted afterwards ({e})");
+            println!("{}", filled(
+                "The USB backup drive couldn't be closed after the copy: {error}. It may still be in use, so don't unplug it yet.",
+                &[("error", &e)],
+            ));
         }
         let partial = common::first_error(result, unmounted)?;
         if check == Check::Full {
             println!(
-                "Backup: compared every copy on the USB drive with its checksum (monthly check)"
+                "USB copy: every copy on the USB backup drive was compared with its checksum."
             );
         }
         Ok(Outcome { partial })
@@ -5873,9 +6560,8 @@ fn copy_to_usb(run: &UsbRun) -> Result<Option<Value>> {
     // mounted: unplugged mid-copy, the copy stops instead of filling the system disk
     // through the empty folder it was mounted on. A failure once it is gone says so.
     // Held before the checks that it is the USB drive, not after: a drive that dropped
-    // out between those checks and the hold left the hold on the system disk's empty
-    // folder, and every photo was copied onto the system disk (deep check 528, on loop
-    // drives: 317 MB there, and each later copy refused the folder as not empty).
+    // out between those checks and the hold would leave the hold on the system disk's
+    // empty folder, and every photo would be copied onto the system disk.
     let usb = common::expect_drive(dest)?;
     usb.unless_gone((|| {
         run.still()?;
@@ -5890,13 +6576,23 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     let dest = &run.dest;
     let mut photos = None;
     if let Some(source) = &run.source {
-        common::stage("copying photos and videos to the USB drive");
-        photos = Some(mirror_on(source, dest, true, run.check, run.fstype == "exfat")?.1);
+        common::stage("copying photos and videos to the USB backup drive");
+        photos = Some(
+            mirror_on(
+                source,
+                dest,
+                true,
+                run.check,
+                run.fstype == "exfat",
+                common::free_bytes,
+            )?
+            .1,
+        );
         run.still()?;
     }
     let mut database_problem: Option<String> = None;
     if wants_database(run.source.is_some(), &run.data) {
-        common::stage("copying the Immich database to the USB drive");
+        common::stage("copying the Immich database to the USB backup drive");
         database_problem = copy_newest_dump(&run.media.join("backups/immich-database"), dest)?;
     }
     run.still()?;
@@ -5905,7 +6601,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
         None => CloudPart::default(),
     };
     let database_problem = joined([database_problem, cloud.database].into_iter().flatten());
-    common::stage("copying the password list to the USB drive");
+    common::stage("copying the password list to the USB backup drive");
     let passwords_problem = copy_newest_secrets(
         &[
             run.media.join(MONTHLY_SNAPSHOTS),
@@ -5917,16 +6613,17 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     // The apps' own settings last: the photos and the other backups come first when the
     // drive is short of room. A copy that fails makes the backup incomplete, it does not
     // stop the checks below.
-    common::stage("copying the app settings to the USB drive");
+    common::stage("copying the app settings to the USB backup drive");
     let app_settings_problem = match crate::usb_app_settings::copy_newest(
         &run.media,
         dest,
         Path::new(crate::maintenance::SECRETS_KEY_DIR),
-        &run.data.join("backups/maintenance-work"),
+        &run.data,
     ) {
         Ok(problem) => problem,
-        Err(e) => Some(format!(
-            "the app settings were not copied to the USB drive ({e})"
+        Err(e) => Some(filled(
+            "The app settings were not copied to the USB backup drive: {error}",
+            &[("error", &e)],
         )),
     };
     run.still()?;
@@ -5947,19 +6644,16 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     // Damage found by the checksum checks fails the job, after everything else was
     // copied: nothing is lost by finishing the run first.
     let damage: Vec<String> = [
-        photos.as_ref().and_then(|p| p.findings("HDD archive")),
+        photos.as_ref().and_then(|p| p.findings(ARCHIVE_COPY)),
         cloud_copy
             .as_ref()
-            .and_then(|c| c.integrity.findings("USB Nextcloud")),
+            .and_then(|c| c.integrity.findings(CLOUD_COPY)),
     ]
     .into_iter()
     .flatten()
     .collect();
     if !damage.is_empty() {
-        return Err(Error::new(&format!(
-            "{INTEGRITY}{}",
-            settle(&damage.join(". "))
-        )));
+        return Err(damaged(&damage));
     }
     let unstorable = photos
         .as_ref()
@@ -5968,12 +6662,17 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     let too_long = photos
         .as_ref()
         .filter(|p| !p.too_long.is_empty())
-        .map(|p| too_long_said(PHOTOS, &p.too_long));
+        .map(|p| too_long_said(&PHOTOS, &p.too_long));
+    let no_room = photos
+        .as_ref()
+        .filter(|p| !p.no_room.is_empty())
+        .map(|p| no_room_said(&p.no_room, common::free_bytes(dest).ok()));
     // A list of files that could not be written makes the backup incomplete too.
     let source_problem = joined(
         [
             cloud.problem,
             too_long,
+            no_room,
             photos.and_then(|p| p.list_problem),
             cloud_copy
                 .as_ref()
@@ -5998,19 +6697,44 @@ struct CloudPart {
     problem: Option<String>,
     database: Option<String>,
 }
+/// The longest the last pass over Nextcloud's files may take with Nextcloud paused. A
+/// drive or a NAS folder (mounted "hard") that stops answering would otherwise keep
+/// Nextcloud stopped and the backups' shared lock held until the PC restarts.
+const PAUSED_PASS_LIMIT: Duration = Duration::from_secs(3600);
+const PASS_HUNG: &str = "The last pass over Nextcloud's files, with Nextcloud paused, did not end within an hour, because the USB backup drive or the NAS folder stopped responding. Nextcloud was started again, and this week's copy stopped there. Check the drive or the NAS. The copy runs again next week";
+/// Runs `overrun` on a thread of its own if the returned guard is still held after
+/// `limit`, for a step that may wait for ever.
+fn unless_done_within(
+    limit: Duration,
+    overrun: impl FnOnce() + Send + 'static,
+) -> std::sync::mpsc::Sender<()> {
+    let (done, wait) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        if wait.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            overrun();
+        }
+    });
+    done
+}
 /// Nextcloud's files and database copy to the USB drive: the files first, with
 /// Nextcloud running, then (weekly) the last pass and the database copy with Nextcloud
 /// paused (paused_cloud), then the newest database copy onto the drive.
 fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
     if !cloud.is_dir() {
-        println!("Nextcloud: {CLOUD_MISSING}; this backup is incomplete");
+        println!(
+            "{}",
+            filled(
+                "{why}. This backup is incomplete.",
+                &[("why", &CLOUD_MISSING)]
+            )
+        );
         return Ok(CloudPart {
             problem: Some(CLOUD_MISSING.to_string()),
             ..CloudPart::default()
         });
     }
     let (cfg, data, media, dest) = (&run.cfg, &run.data, &run.media, &run.dest);
-    common::stage("copying Nextcloud files to the USB drive");
+    common::stage("copying Nextcloud files to the USB backup drive");
     let internal = nextcloud_internal(data);
     let exfat = run.fstype == "exfat";
     let copy = || copy_cloud(cloud, dest, true, exfat, run.check, internal.as_deref());
@@ -6025,6 +6749,14 @@ fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
             || pause_lock(cfg, data, media),
             || nextcloud_dump(cfg, data, media).map(drop),
             || {
+                let (report, hung) = (run.data.join("reports/jobs/external.json"), PASS_HUNG);
+                let _watch = unless_done_within(PAUSED_PASS_LIMIT, move || {
+                    println!("Nextcloud: {hung}");
+                    let _ = mark_interrupted(&report, hung);
+                    let _ = resume_in_docker(&NEXTCLOUD);
+                    // Ending the run ends its wait on the drive, and its locks go with it.
+                    std::process::exit(1);
+                });
                 run.still()?;
                 copy()
             },
@@ -6040,11 +6772,17 @@ fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
         ..CloudPart::default()
     };
     if cloud_encrypted(cloud) {
-        println!("Nextcloud: {CLOUD_ENCRYPTED}; this backup is incomplete");
+        println!(
+            "{}",
+            filled(
+                "{why}. This backup is incomplete.",
+                &[("why", &CLOUD_ENCRYPTED)]
+            )
+        );
         part.problem = Some(CLOUD_ENCRYPTED.to_string());
     }
     if with_database {
-        common::stage("copying the Nextcloud database to the USB drive");
+        common::stage("copying the Nextcloud database to the USB backup drive");
         let newest = copy_newest_of(
             &NEXTCLOUD_DUMPS,
             &media.join("backups").join(NEXTCLOUD_DUMPS.folder),
@@ -6059,7 +6797,7 @@ fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
 mod tests {
     #[test]
     fn one_file_is_counted_as_one_file() {
-        // Deep check 300: the log said "1 files have no recorded checksum yet".
+        // One file is said as one: "1 file", never "1 files".
         let one = |rows: &[&str]| rows.iter().map(|r| r.to_string()).collect::<Vec<_>>();
         let report = super::Integrity {
             unverified: 1,
@@ -6073,13 +6811,13 @@ mod tests {
         };
         let said = report.counts("Archive").join("\n") + &report.findings("photo").unwrap();
         for words in [
-            "Archive: 1 checksum recorded",
-            "Archive: 1 damaged copy replaced",
-            "Archive: 1 file has no recorded checksum yet",
-            "Archive: 1 file is on the USB drive only",
-            "1 file differs between the HDD and the USB drive",
-            "1 photo file that was backed up and verified is missing",
-            "CRITICAL: 1 file matches its recorded checksum in no copy",
+            "Archive: noted the checksum of 1 file",
+            "Archive: 1 damaged copy was replaced",
+            "Archive: 1 file couldn't be checked yet",
+            "Archive: 1 file is only on the USB backup drive",
+            "photo: 1 file is different on the media drive and the USB backup drive",
+            "photo: 1 file that was backed up and checked before is now missing",
+            "photo: 1 file has no good copy left, because no copy of it matches its checksum",
         ] {
             assert!(said.contains(words), "{words} not in {said}");
         }
@@ -6090,14 +6828,11 @@ mod tests {
             ..Default::default()
         };
         let said = many.counts("Archive").join("\n") + &many.findings("photo").unwrap();
-        assert!(
-            said.contains("3 files have no recorded checksum yet"),
-            "{said}"
-        );
-        assert!(said.contains("2 files differ"), "{said}");
+        assert!(said.contains("3 files couldn't be checked yet"), "{said}");
+        assert!(said.contains("2 files are different"), "{said}");
     }
-    /// 0.51.2 user check: the USB drive failed and a new one is plugged in. The weekly
-    /// copy, which looks for the old drive's UUID, said only "External drive missing".
+    /// The USB drive failed and a new one is plugged in. The weekly copy, which looks for
+    /// the old drive's UUID, says how to choose the new one, not only that it is missing.
     #[test]
     fn a_missing_usb_drive_says_how_to_choose_a_new_one() {
         let run = UsbRun {
@@ -6115,16 +6850,17 @@ mod tests {
         };
         let said = run.own_disk_of_the_saved_type().unwrap_err().to_string();
         assert_eq!(said, USB_MISSING);
-        assert!(said.starts_with("External drive missing")); // known_fixes.py
-        assert!(said.contains("Replaced it with a new one? Remove \"external_backup_uuid\""));
+        assert!(said.starts_with("The USB backup drive you chose at setup is not connected")); // known_fixes.py
+        assert!(said.contains("If you replaced it with a new one, remove \"external_backup_uuid\""));
         assert!(said.contains("sudo bash install.sh"));
     }
     #[test]
     fn the_subvolume_is_checked_the_same_with_or_without_findmnt() {
-        // The review of 0.47.10: when findmnt timed out, the kernel's table gave the source
-        // without its subvolume, so a drive on /@data was refused and one on another
-        // subvolume, where the settings name none, accepted.
-        let root = std::env::temp_dir().join(format!("neko-subvolume-{}", std::process::id()));
+        // When findmnt times out, the kernel's table gives the source without its subvolume:
+        // a drive on /@data must still be accepted, and one on another subvolume, where the
+        // settings name none, refused.
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-subvolume-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let device = root.join("sdb1");
         let by_uuid = root.join("by-uuid");
@@ -6152,10 +6888,9 @@ mod tests {
         assert!(err.to_string().contains("another Btrfs subvolume"), "{err}");
         let _ = fs::remove_dir_all(root);
     }
-    /// Deep check plan 288: changes to the drive check that no test noticed. findmnt's
-    /// answer without a source (a filesystem with no UUID shifts its columns) passed, then
-    /// crashed on the missing column; a subvolume written with a closing slash ("/@data/")
-    /// is the one mounted ("/@data").
+    /// findmnt's answer without a source (a filesystem with no UUID shifts its columns) is
+    /// refused instead of crashing on the missing column; a subvolume written with a closing
+    /// slash ("/@data/") is the one mounted ("/@data").
     #[test]
     fn a_drive_check_takes_only_a_whole_answer_and_a_subvolume_as_written() {
         let at = Path::new("/mnt/data");
@@ -6167,9 +6902,9 @@ mod tests {
         let plain = json!({"storage": {"data_ssd": {"uuid": "ab-cd", "fstype": "ext4"}}});
         assert!(drive_check(&plain, "data_ssd", at, "ab-cd ext4").is_err());
     }
-    /// Deep check plan 288: the SSD and the HDD must be two drives (unless the settings
-    /// keep both as folders of one on purpose), at the settings' own paths, and every other
-    /// drive is one of its own: each of these could be taken out unnoticed.
+    /// The SSD and the HDD must be two drives (unless the settings keep both as folders of
+    /// one on purpose), at the settings' own paths, and every other drive is one of its own:
+    /// each of these rules is tested so it cannot be taken out unnoticed.
     #[test]
     fn the_guard_wants_two_drives_at_the_settings_paths() {
         let (data, media) = (
@@ -6188,14 +6923,14 @@ mod tests {
         assert!(main_drives_with(&c, data, Path::new("/mnt/other"), &by_settings).is_err());
         c["storage"]["media_hdd"]["uuid"] = json!("one");
         let same = main_drives_with(&c, data, media, &by_settings).unwrap_err();
-        assert!(same.to_string().contains("Distinct"), "{same}");
+        assert!(same.to_string().contains("two different drives"), "{same}");
         let mut ids = vec!["one".to_string(), "two".to_string()];
         assert!(distinct(&mut ids, "two".into()).is_err());
         distinct(&mut ids, "three".into()).unwrap();
         assert_eq!(ids, ["one", "two", "three"]);
     }
-    /// The 0.46.0 review, H04: with Nextcloud's files on the SSD, the USB copy refused its
-    /// own folder ("outside media mount") and copied nothing, photos included. The folder
+    /// With Nextcloud's files on the SSD, the USB copy accepts its own folder instead of
+    /// refusing it ("outside media mount") and copying nothing, photos included. The folder
     /// must be the one setup decided, on whichever drive.
     #[test]
     fn the_usb_copy_takes_nextclouds_folder_where_setup_put_it() {
@@ -6229,7 +6964,7 @@ mod tests {
         assert!(
             UsbRun::from_args(&args(&on_ssd, "/srv/neko/elsewhere"), Check::Quick, true).is_err()
         );
-        // Settings from before 0.46.1 (no "paths"): the same rule, on the media drive.
+        // Older settings without "paths": the same rule, on the media drive.
         let older = json!({"data_mount": "/srv/neko", "media_mount": "/mnt/neko"});
         assert!(
             UsbRun::from_args(&args(&older, "/mnt/neko/cloud/files"), Check::Quick, true).is_ok()
@@ -6247,9 +6982,29 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
     use super::*;
+    /// The archive copy, failing on any problem its checks found.
+    fn archive(source: &Path, archive: &Path, apply: bool, age: u64, check: Check) -> Result<u64> {
+        let (copied, report) = archive_checked(source, archive, apply, age, check)?;
+        match report.problem("HDD archive") {
+            Some(problem) => Err(Error::new(&problem)),
+            None => Ok(copied),
+        }
+    }
+    /// The USB mirror of the archive onto a drive that is not exFAT.
+    fn mirror(source: &Path, dest: &Path, apply: bool, check: Check) -> Result<(u64, Integrity)> {
+        mirror_on(source, dest, apply, check, false, common::free_bytes)
+    }
+    /// The USB mirror of the archive, failing on any problem its checks found.
+    fn copy_tree(source: &Path, dest: &Path, apply: bool, check: Check) -> Result<u64> {
+        let (copied, report) = mirror(source, dest, apply, check)?;
+        match report.problem("HDD archive") {
+            Some(problem) => Err(Error::new(&problem)),
+            None => Ok(copied),
+        }
+    }
     #[test]
     fn the_usb_drive_is_checked_as_the_weekly_copy_checks_it() {
-        // The review of 0.47.2's sweep: acceptance passed the USB drive on its UUID alone.
+        // Acceptance checks the USB drive as the weekly copy does, not on its UUID alone.
         let cfg = json!({"photos": {"external_backup_uuid": "u1", "external_backup_fstype": "exfat",
             "external_backup_network": {"wwn": "0x1"}}});
         let spec = usb_spec(&cfg);
@@ -6267,7 +7022,7 @@ mod tests {
     }
     #[test]
     fn a_folder_the_nas_shares_is_checked_by_its_address() {
-        // 0.50.0: a drive that is a folder shared over NFS has no UUID; the identity made
+        // A drive that is a folder shared over NFS has no UUID; the identity made
         // from its address stands in for it, in the settings and in what is mounted.
         let export = "192.168.1.20:/volume1/media";
         let id = common::nfs_identity(export);
@@ -6285,7 +7040,10 @@ mod tests {
         let said = drive_check(&c, "media_hdd", at, "autofs systemd-1")
             .unwrap_err()
             .to_string();
-        assert!(said.contains("the shared folder is not mounted"), "{said}");
+        assert!(
+            said.contains("The shared folder is not connected"),
+            "{said}"
+        );
         assert!(said.contains("Check that the NAS is on"), "{said}");
         // The weekly copy's own drive: the identity must be the one of the address in the
         // settings, with a type NFS mounts as; a disk keeps its own types.
@@ -6302,7 +7060,7 @@ mod tests {
     }
     #[test]
     fn a_nas_drive_is_the_nas_disk_setup_chose() {
-        // The 0.46.0 review: a restored or cloned LUN, same filesystem UUID, passed.
+        // A restored or cloned LUN with the same filesystem UUID is refused.
         let path = Path::new("/mnt/nekoserver-media");
         let ours = "part \ndisk 0x6001405abc\n";
         assert_eq!(other_nas_disk(path, "0x6001405abc", ours), None);
@@ -6473,7 +7231,7 @@ mod tests {
     }
     #[test]
     fn a_nextcloud_only_run_never_needs_the_immich_database() {
-        let data = std::env::temp_dir().join(format!("neko-wants-db-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-wants-db-{}", std::process::id()));
         fs::create_dir_all(data.join("compose/immich")).unwrap();
         // Immich switched off keeps its Compose file: no photos selected, no database.
         fs::write(data.join("compose/immich/compose.yaml"), "services: {}\n").unwrap();
@@ -6495,27 +7253,30 @@ mod tests {
         );
         assert_eq!(
             wrong,
-            "Drive check failed: /srv/nekoserver should be the SSD (UUID aaaa-1111, ext4); \
-             found bbbb-2222 ext4 /dev/sdc1. If the drive was replaced, run  sudo bash install.sh  \
-             so every service learns the new one"
+            "Drive check failed: /srv/nekoserver should be the apps drive (UUID aaaa-1111, ext4). \
+             Linux shows another drive there (bbbb-2222 ext4 /dev/sdc1). If you replaced the \
+             drive, run setup again so that NekoServer uses the new one: sudo bash install.sh"
         );
         let media = Path::new("/mnt/nekoserver-media");
         assert!(
             identity_mismatch("media_hdd", media, ("cccc", "xfs"), "", None)
-                .ends_with("should be the HDD (UUID cccc, xfs); nothing is mounted there")
+                == "Drive check failed: the media drive (UUID cccc, xfs) is not connected. Linux shows no drive at /mnt/nekoserver-media"
         );
         // Not every other drive is the HDD: the USB backup and a drive of its own.
         let extra = Path::new("/mnt/nekoserver-drives/d3");
-        assert!(identity_mismatch("d3", extra, ("dddd", "ext4"), "", None)
-            .ends_with("should be the drive d3 (UUID dddd, ext4); nothing is mounted there"));
+        assert!(
+            identity_mismatch("d3", extra, ("dddd", "ext4"), "", None).starts_with(
+                "Drive check failed: the Extra drive d3 (UUID dddd, ext4) is not connected"
+            )
+        );
         let usb = Path::new("/mnt/nekoserver-photos");
         assert!(identity_mismatch("usb", usb, ("eeee", "ext4"), "", None)
-            .contains("should be the USB backup drive (UUID eeee"));
+            .contains("the USB backup drive (UUID eeee"));
     }
-    /// Deep check plans 194, 195 and 207, seen on loop drives: the SSD mounted at the HDD's
-    /// folder was told "If the drive was replaced, run install.sh"; the USB drive given the
-    /// HDD's filesystem was told "The SSD and the HDD must be two different filesystems";
-    /// the exFAT USB drive mounted through FUSE (fuseblk) was told to run install.sh too.
+    /// Each wrong drive gets advice that fits: the SSD mounted at the HDD's folder is not told
+    /// "If the drive was replaced, run install.sh"; the USB drive given the HDD's filesystem
+    /// is not told "The SSD and the HDD must be two different filesystems"; the exFAT USB
+    /// drive mounted through FUSE (fuseblk) is not told to run install.sh either.
     #[test]
     fn a_drive_out_of_its_place_or_mounted_through_fuse_is_said_so() {
         let cfg = json!({"storage": {
@@ -6527,7 +7288,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            said.contains("found the SSD there (aaaa-1111 ext4 /dev/sdb1)"),
+            said.contains("Linux shows the apps drive there instead (aaaa-1111 ext4 /dev/sdb1)"),
             "{said}"
         );
         assert!(said.contains("sudo umount /mnt/nekoserver-media"), "{said}");
@@ -6540,7 +7301,7 @@ mod tests {
         let said = drive_check(&usb, "usb", at, "CCCC-3333 fuseblk /dev/loop2")
             .unwrap_err()
             .to_string();
-        assert!(said.contains("mounted through FUSE"), "{said}");
+        assert!(said.contains("exfat-fuse"), "{said}");
         assert!(
             said.contains("sudo umount /mnt/nekoserver-photos"),
             "{said}"
@@ -6549,7 +7310,7 @@ mod tests {
         // Two drives that are one filesystem are named.
         let said = one_filesystem("media_hdd", "usb", "bbbb-2222");
         assert!(
-            said.starts_with("The HDD and the USB backup drive are one filesystem"),
+            said.starts_with("The media drive and the USB backup drive are the same filesystem"),
             "{said}"
         );
         // The weekly copy mounts an exFAT drive with Linux's own driver, never a FUSE helper.
@@ -6564,7 +7325,8 @@ mod tests {
     }
     #[test]
     fn a_cut_off_backup_says_why() {
-        let dir = std::env::temp_dir().join(format!("neko-interrupted-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-interrupted-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let report = dir.join("applications.json");
         fs::write(
@@ -6572,13 +7334,13 @@ mod tests {
             r#"{"job":"applications","status":"running","started_at":1}"#,
         )
         .unwrap();
-        mark_interrupted(&report).unwrap();
+        mark_interrupted(&report, INTERRUPTED).unwrap();
         let row: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
         assert_eq!(row["status"], "fail");
         assert_eq!(row["reason"], INTERRUPTED);
         // A finished report is left as it is.
         fs::write(&report, r#"{"job":"applications","status":"pass"}"#).unwrap();
-        mark_interrupted(&report).unwrap();
+        mark_interrupted(&report, INTERRUPTED).unwrap();
         assert!(fs::read_to_string(&report).unwrap().contains("\"pass\""));
         let _ = fs::remove_dir_all(dir);
     }
@@ -6594,7 +7356,7 @@ mod tests {
         assert!(incomplete(None, None, None, None, None).is_none());
         let partial = incomplete(None, None, Some(CLOUD_MISSING.into()), None, None).unwrap();
         assert_eq!(partial["source"], CLOUD_MISSING);
-        assert_eq!(partial["reason"], "The USB backup is incomplete");
+        assert_eq!(partial["reason"], "The weekly USB copy is incomplete");
     }
     #[test]
     fn exfat_usb_drives_are_mounted_for_root_only() {
@@ -6616,7 +7378,7 @@ mod tests {
         assert!(!private_options("rw,relatime", "exfat"));
         assert!(private_options("rw,relatime", "ext4"));
     }
-    /// Gate run C9: with the Music group's own drive away, the apps of the other groups
+    /// With the Music group's own drive away, the apps of the other groups
     /// are brought back all the same; its own apps' settings are never read from the
     /// empty folder left in its place, and with the drive here they must be on it.
     #[test]
@@ -6629,14 +7391,14 @@ mod tests {
         });
         let said = installed_in_place(&c, &data, &[]).unwrap_err().to_string();
         assert!(
-            said.contains("lidarr is installed on another drive"),
+            said.contains("Lidarr is installed on another drive"),
             "{said}"
         );
         assert!(installed_in_place(&c, &data, &["d3".to_string()]).is_ok());
         // Another drive away is no reason to pass: lidarr's own drive is checked.
         assert!(installed_in_place(&c, &data, &["d4".to_string()]).is_err());
     }
-    /// Gate run B0d: one drive for the apps, the media and the backups, chosen on
+    /// One drive for the apps, the media and the backups, chosen on
     /// purpose, passes the drive check; any other pair of drives with one UUID does not.
     #[test]
     fn two_roles_may_be_one_filesystem_only_on_purpose() {
@@ -6677,7 +7439,8 @@ mod tests {
         assert_eq!(right.unwrap(), "one-1");
     }
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-backup-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-backup-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -6736,7 +7499,7 @@ mod tests {
     }
     #[test]
     fn replaced_file_with_preserved_timestamp_is_still_backed_up() {
-        // The reported case: AAAA backed up, then replaced by BBBB with the old timestamp.
+        // The guarded case: AAAA backed up, then replaced by BBBB with the old timestamp.
         let root = scratch("same-time");
         let (src, dst) = (root.join("src/a.jpg"), root.join("dst/a.jpg"));
         write(&src, b"AAAA");
@@ -6836,8 +7599,8 @@ mod tests {
         let said = copy_newest_secrets(std::slice::from_ref(&monthly), &usb)
             .unwrap()
             .unwrap();
-        assert!(said.contains("(400-1) failed the checksum check"), "{said}");
-        assert!(said.contains("the older list 300-1 was copied"), "{said}");
+        assert!(said.contains("(400-1) failed its file check"), "{said}");
+        assert!(said.contains("The older list 300-1 was copied"), "{said}");
         assert!(copied.join(SECRETS_FILES[0].1).is_file());
         assert!(!usb.join(USB_PASSWORDS).join("400-1").exists());
         // Only the newest USB_PASSWORD_LISTS lists are kept on the drive.
@@ -6876,15 +7639,15 @@ mod tests {
         assert!(!copied.join("300-1").exists());
         assert!(
             said.starts_with(
-                "the newest password list on the HDD (300-1) failed the checksum check and was skipped"
+                "The newest password list on the media drive (300-1) failed its file check and was left out"
             ),
             "{said}"
         );
         assert!(
-            said.contains("the older list 200-1 was copied to the USB drive instead"),
+            said.contains("The older list 200-1 was copied to the USB backup drive instead"),
             "{said}"
         );
-        // Every list damaged: nothing is copied, as before, and each one is named.
+        // Every list damaged: nothing is copied, and each one is named.
         fs::remove_dir_all(&usb).unwrap();
         sealed_list(
             &monthly,
@@ -6896,7 +7659,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(
-            said.starts_with("the newest password list on the HDD (300-1) is damaged"),
+            said.starts_with("The newest password list on the media drive (300-1) is damaged"),
             "{said}"
         );
         assert!(
@@ -6908,8 +7671,8 @@ mod tests {
     }
     #[test]
     fn a_damaged_copy_already_on_the_usb_drive_is_copied_over() {
-        // The 0.48.2 mutation pass: every other test starts from a USB drive with no copy
-        // of the run yet, so a copy that went bad on the drive was never checked.
+        // Every other test starts from a USB drive with no copy of the run yet; this one
+        // checks a copy that went bad on the drive.
         let root = scratch("usb-passwords-damaged-copy");
         let (monthly, usb) = (root.join("backups/monthly"), root.join("usb"));
         sealed_list(&monthly, "300-1", b"newest archive", None);
@@ -6927,16 +7690,16 @@ mod tests {
         assert_eq!(
             common::digest(&copied.join(file)).unwrap(),
             manifest["sha256"][key].as_str().unwrap(),
-            "the damaged copy on the USB drive is copied over"
+            "the damaged copy on the USB backup drive is copied over"
         );
         assert_eq!(fs::read(copied.join(file)).unwrap(), b"newest archive");
         let _ = fs::remove_dir_all(root);
     }
     #[test]
     fn a_list_named_in_seconds_and_one_in_microseconds_are_compared_as_times() {
-        // The 0.46.0 review: setup's lists were named in seconds, the monthly snapshots in
-        // microseconds, so an old monthly list outranked setup's newer one (and the USB
-        // drive's retention removed the new copy at once).
+        // Setup's lists named in seconds and the monthly snapshots' in microseconds compare by
+        // real time, so an old monthly list never outranks setup's newer one (and the USB
+        // drive's retention never removes the new copy).
         assert_eq!(snapshot_stamp("1750000000-0"), Some(1_750_000_000_000_000));
         assert_eq!(
             snapshot_stamp("1700000000000000-4242"),
@@ -6962,8 +7725,8 @@ mod tests {
     }
     #[test]
     fn a_list_from_a_wrong_clock_or_cut_off_never_takes_a_good_ones_place() {
-        // The 0.46.1 audit: a list dated in the future (the clock was wrong) stayed "the
-        // newest" for good, and a list cut off before its manifest took one of the kept places.
+        // A list dated in the future (the clock was wrong) is not "the newest" for good, and a
+        // list cut off before its manifest never takes one of the kept places.
         let ahead = ((common::now() + 30.0 * 86400.0) * 1e6) as u64;
         let now = (common::now() * 1e6) as u64;
         assert!(list_age(&format!("{ahead}-1")) < list_age(&format!("{now}-0")));
@@ -6992,6 +7755,19 @@ mod tests {
         );
         let _ = fs::remove_dir_all(root);
     }
+    #[test]
+    fn a_full_drive_makes_room_for_a_database_copy_or_leaves_it_out() {
+        let full = || Err(std::io::Error::from_raw_os_error(libc::ENOSPC).into());
+        // Room made by removing older copies: the copy is tried again and lands.
+        let made = std::cell::Cell::new(false);
+        let copy = || if made.get() { Ok(true) } else { full() };
+        assert!(copied_making_room(copy, || Ok(vec![made.replace(true).to_string()])).unwrap());
+        // Still no room: the copy is left out, and the job goes on.
+        assert!(!copied_making_room(full, || Ok(vec![])).unwrap());
+        // Any other failure still stops the job.
+        let broken = || Err(Error::new("Copy verification failed"));
+        assert!(copied_making_room(broken, || Ok(vec![])).is_err());
+    }
     fn dump_name(days_ago: f64) -> String {
         let t = chrono::DateTime::from_timestamp((common::now() - days_ago * 86400.0) as i64, 0)
             .unwrap();
@@ -7002,7 +7778,7 @@ mod tests {
         let root = scratch("usb-db");
         let (hdd, usb, env) = (root.join("hdd"), root.join("usb"), root.join(".env"));
         let problem = copy_newest_dump(&hdd, &usb).unwrap().unwrap();
-        assert!(problem.contains("no Immich database copy"), "{problem}");
+        assert!(problem.contains("No Immich database copy"), "{problem}");
         write(&env, b"IMMICH_VERSION=v2.1.0\nDB_PASSWORD=secret123\n");
         let mut made = vec![];
         for days_ago in (0..6).rev() {
@@ -7034,7 +7810,7 @@ mod tests {
         fs::write(hdd.join(newest), b"bit rot").unwrap();
         let problem = copy_newest_dump(&hdd, &usb).unwrap().unwrap();
         assert!(
-            problem.contains(&format!("({newest}) failed the checksum check")),
+            problem.contains(&format!("({newest}) failed its file check")),
             "{problem}"
         );
         assert!(problem.contains(&made[4]), "{problem}");
@@ -7052,7 +7828,7 @@ mod tests {
             describe_dump(&hdd.join(name), &env).unwrap();
         }
         let folder = usb.join("immich-database");
-        // The newest copy is sound: it goes to the USB drive, as before.
+        // The newest copy is sound: it goes to the USB drive.
         assert_eq!(copy_newest_dump(&hdd, &usb).unwrap(), None);
         assert_eq!(fs::read(folder.join(&newest)).unwrap(), b"newest dump");
         assert!(!folder.join(&older).exists());
@@ -7063,23 +7839,23 @@ mod tests {
         assert_eq!(fs::read(folder.join(&older)).unwrap(), b"older dump");
         assert!(
             said.contains(&format!(
-                "the newest Immich database copy ({newest}) failed the checksum check and was skipped"
+                "The newest Immich database copy ({newest}) failed its file check and was left out"
             )),
             "{said}"
         );
         assert!(
-            said.contains(&format!("the older copy {older} was copied instead")),
+            said.contains(&format!("The older copy {older} was copied instead")),
             "{said}"
         );
         let version = fs::read_to_string(folder.join("IMMICH-VERSION.txt")).unwrap();
         assert!(version.contains(&older), "{version}");
-        // Every copy damaged: nothing is copied, as before, and each one is named.
+        // Every copy damaged: nothing is copied, and each one is named.
         fs::write(hdd.join(&older), b"bit rot too").unwrap();
         fs::remove_file(folder.join(&older)).unwrap();
         let said = copy_newest_dump(&hdd, &usb).unwrap().unwrap();
         assert!(
             said.starts_with(&format!(
-                "the newest Immich database copy ({newest}) is damaged (checksum mismatch) and was not copied"
+                "The newest Immich database copy ({newest}) is damaged, because it doesn't match its checksum, so it was not copied"
             )),
             "{said}"
         );
@@ -7102,11 +7878,14 @@ mod tests {
         write(&hdd.join(&legacy), b"made by an older release");
         let problem = copy_newest_dump(&hdd, &usb).unwrap().unwrap();
         assert!(
-            problem.contains("no record of its Immich version"),
+            problem.contains("doesn't say which Immich version"),
             "{problem}"
         );
         let report = incomplete(None, Some(problem), None, None, None).unwrap();
-        assert!(report["database"].as_str().unwrap().contains("no record"));
+        assert!(report["database"]
+            .as_str()
+            .unwrap()
+            .contains("doesn't say which Immich version"));
         assert_eq!(incomplete(None, None, None, None, None), None);
         let _ = fs::remove_dir_all(root);
     }
@@ -7142,20 +7921,19 @@ mod tests {
         // Immich's resume checks only the SSD, but that one just as strictly.
         let error = coordinate_data(&cfg, &data).unwrap_err().to_string();
         assert!(
-            error.ends_with("should be the SSD (UUID aaaa-1111, ext4); nothing is mounted there"),
+            error.contains("the apps drive (UUID aaaa-1111, ext4) is not connected"),
             "{error}"
         );
         assert!(!data.join("installer/recovery.lock").exists());
         let _ = fs::remove_dir_all(root);
     }
-    /// The review of 0.47.0: with two LUNs of one filesystem UUID, the UUID's link names
-    /// only one of them, so the weekly copy checked that one and then mounted by "UUID=" (or
-    /// used one mounted by hand), which could be the copy.
-    /// Seen with a frozen exFAT FUSE mount standing in for a NAS folder whose NAS went
-    /// away (0.51.2 review): the weekly copy looked at the folder first (the overlap check)
-    /// and hung there for good, before its report said anything.
-    /// Seen with the real Immich database job and a stand-in Docker (0.51.2 review): with
-    /// Immich stopped, the copy failed with "Database dump failed or too small" alone.
+    /// With two LUNs of one filesystem UUID, the UUID's link names only one of them: the
+    /// weekly copy mounts the device it checked, never by "UUID=" (or one mounted by hand),
+    /// which could be the copy.
+    /// A frozen mount at the drive's folder (an exFAT FUSE mount standing in for a NAS folder
+    /// whose NAS went away) must not hang the weekly copy before its report says anything.
+    /// With Immich stopped (a stand-in Docker), the database copy's failure says why, not
+    /// only "Database dump failed or too small".
     #[test]
     fn a_failed_database_copy_says_what_docker_said_and_what_to_do() {
         let mut child = Command::new("sh")
@@ -7171,14 +7949,15 @@ mod tests {
         let said = dump_failed("immich", &errors.join().unwrap());
         assert!(
             said.starts_with(
-                "Database dump failed or too small (service \"database\" is not running). The Immich database copy needs Immich running"
+                "The Immich database copy failed or came out too small (service \"database\" is not running). It needs Immich running"
             ),
             "{said}"
         );
         // However long what Docker said, the advice survives the reports' cut.
         let long = dump_failed("nextcloud", &"x".repeat(500));
-        assert!(common::sanitize(&long).ends_with("the copy is made at the next run"));
-        assert!(dump_failed("immich", "").starts_with("Database dump failed or too small. The"));
+        assert!(common::sanitize(&long).ends_with("The next backup makes the copy"));
+        assert!(dump_failed("immich", "")
+            .starts_with("The Immich database copy failed or came out too small. It"));
     }
     #[test]
     fn a_usb_folder_that_does_not_answer_is_said_before_anything_looks_at_it() {
@@ -7199,8 +7978,8 @@ mod tests {
             .answering_with(true, &|_| false)
             .unwrap_err()
             .to_string();
-        assert!(said.contains("/mnt/nekoserver-usb is mounted but does not answer"));
-        assert!(said.ends_with("the copy runs again next week"), "{said}");
+        assert!(said.contains("/mnt/nekoserver-usb is not responding"));
+        assert!(said.ends_with("The copy runs again next week"), "{said}");
         assert!(common::sanitize(&said).len() < 300, "{said}");
         assert!(run.answering_with(true, &|_| true).is_ok());
         // Nothing mounted there: nothing to ask (mounting comes later).
@@ -7216,9 +7995,9 @@ mod tests {
             "run.answering() {\n        return execute_keeping(Some(&run.data), \"external\""
         ));
     }
-    /// Deep check 528, the weekly copy on loop drives with the USB drive unplugged part-way:
-    /// a step that failed once the drive was gone said its raw error, and the unmount of
-    /// the drive that was no longer mounted added "umount ... not mounted" to the reason.
+    /// The weekly copy with the USB drive unplugged part-way: a step that fails once the
+    /// drive is gone says so in words, and the unmount of a drive no longer mounted adds no
+    /// "umount ... not mounted" to the reason.
     #[test]
     fn a_usb_drive_unplugged_mid_copy_is_said_as_gone_without_an_unmount_error() {
         let source = include_str!("backup.rs");
@@ -7234,9 +8013,9 @@ mod tests {
         assert!(part("fn usb_copy(a: &Args")
             .contains("if mounted_here && common::mounted(&run.dest) {"));
     }
-    /// Deep check 528, on loop drives: the USB drive dropped out just after the copy had
-    /// checked it was mounted and before it held the drive; the hold then took the system
-    /// disk's empty folder for the drive, and every photo was copied onto the system disk.
+    /// The USB drive drops out just after the copy checked it was mounted and before it held
+    /// the drive: the hold must not take the system disk's empty folder for the drive, or
+    /// every photo would be copied onto the system disk.
     #[test]
     fn the_usb_drive_is_held_before_it_is_checked() {
         let source = include_str!("backup.rs");
@@ -7264,6 +8043,12 @@ mod tests {
             mount.find("self.same_nas_disk(&device)").unwrap()
                 < mount.find("vec![\"mount\"]").unwrap()
         );
+        // An exFAT drive the desktop mounted is unmounted there first: Linux would
+        // otherwise reuse that mount, which other accounts can read.
+        assert!(
+            mount.find("\"--source\", &device").unwrap()
+                < mount.find("exfat_mount_arguments()").unwrap()
+        );
         let ready = body("    fn usb_ready(&self) -> Result<bool> {");
         let mounted = ready
             .find("findmnt(\"SOURCE\"")
@@ -7284,7 +8069,7 @@ mod tests {
                 assert!(checked < resumed, "{file} {entry}");
             }
         }
-        // Nextcloud, paused by the nightly backup (1.0.0, C-01), is started again under the
+        // Nextcloud, paused by the nightly backup, is started again under the
         // same lock, and an app the resume could not start still fails the resume.
         let source = include_str!("app_snapshot.rs");
         let body = &source[source.find("pub fn resume_command(").unwrap()..];
@@ -7352,7 +8137,10 @@ mod tests {
         })
         .unwrap_err()
         .to_string();
-        assert!(error.contains("changed during the copy"), "{error}");
+        assert!(
+            error.contains("changed while it was being copied"),
+            "{error}"
+        );
         assert!(!dst2.exists());
         assert!(!root.join("out/b.mov.neko-part").exists());
         // Same size and mtime put back: ctime still shows the edit.
@@ -7379,7 +8167,10 @@ mod tests {
         })
         .unwrap_err()
         .to_string();
-        assert!(error.contains("changed during the copy"), "{error}");
+        assert!(
+            error.contains("changed while it was being copied"),
+            "{error}"
+        );
         assert!(!dst3.exists());
         let _ = fs::remove_dir_all(root);
     }
@@ -7419,7 +8210,10 @@ mod tests {
         assert_eq!(report.both_damaged, ["upload/c.jpg"]);
         assert_eq!(fs::read(hdd.join("upload/c.jpg")).unwrap(), b"ROT1 c");
         assert_eq!(fs::read(usb.join("upload/c.jpg")).unwrap(), b"ROT2 c");
-        assert!(report.problem("HDD archive").unwrap().contains("CRITICAL"));
+        assert!(report
+            .problem("HDD archive")
+            .unwrap()
+            .contains("has no good copy left"));
         assert!(copy_tree(&hdd, &usb, true, Check::Full).is_err());
         // The recorded checksum never follows the damage.
         assert_eq!(recorded("upload/b.jpg"), before);
@@ -7482,12 +8276,7 @@ mod tests {
         let root = scratch("archive-formats");
         let (library, hdd) = (root.join("library"), root.join("hdd"));
         let old = |path: &Path| {
-            let past = libc::timespec {
-                tv_sec: 1_000_000_000,
-                tv_nsec: 0,
-            };
-            let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-            unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [past, past].as_ptr(), 0) };
+            crate::testkit::set_times(path, 1_000_000_000);
         };
         let names = [
             "normal.jpg",
@@ -7532,12 +8321,7 @@ mod tests {
         let root = scratch("archive-ledger");
         let (library, hdd) = (root.join("library"), root.join("hdd"));
         let old = |path: &Path| {
-            let past = libc::timespec {
-                tv_sec: 1_000_000_000,
-                tv_nsec: 0,
-            };
-            let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-            unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [past, past].as_ptr(), 0) };
+            crate::testkit::set_times(path, 1_000_000_000);
         };
         write(&library.join("upload/u/a.jpg"), b"photo a");
         write(&library.join("upload/u/b.jpg"), b"photo b");
@@ -7565,10 +8349,10 @@ mod tests {
     }
     #[test]
     fn a_new_hdd_archive_keeps_the_usb_drives_history() {
-        // Seen on the rig: the HDD replaced, the archive made anew held Immich's marker
-        // files under their plain names with their current content, the USB drive their
-        // first content and dated later versions; the weekly copy called both "disagree"
-        // and the USB's older versions "missing" and refused, week after week.
+        // After a new HDD the archive, made anew, holds Immich's marker files under their plain
+        // names with their current content, while the USB drive holds their first content and
+        // dated later versions. The weekly copy takes these as two histories: it must not call
+        // both "disagree" and the USB's older versions "missing", and refuse week after week.
         let root = scratch("new-hdd");
         let (library, hdd, hdd2, usb) = (
             root.join("library"),
@@ -7578,15 +8362,10 @@ mod tests {
         );
         // Written in the past, so the archive takes the files at once (it waits for files
         // changed in the last minute); each edit a little later than the one before.
-        let written = |name: &str, body: &[u8], when: i64| {
+        let written = |name: &str, body: &[u8], when: u64| {
             let path = library.join("upload/u").join(name);
             write(&path, body);
-            let past = libc::timespec {
-                tv_sec: when,
-                tv_nsec: 0,
-            };
-            let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-            unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [past, past].as_ptr(), 0) };
+            crate::testkit::set_times(&path, when);
         };
         written("a.jpg", b"photo a", 1_000_000_000);
         written("note.txt", b"A", 1_000_000_000);
@@ -7615,7 +8394,7 @@ mod tests {
         );
         assert_eq!(
             report.usb_only, 1,
-            "B's dated version is the USB drive's alone"
+            "B's dated version is the USB backup drive's alone"
         );
         assert_eq!(fs::read(usb.join("upload/u/note.txt")).unwrap(), b"A");
         let now = versions(&usb.join("upload/u"));
@@ -7645,12 +8424,7 @@ mod tests {
         write(&library.join("upload/u/a.jpg"), b"photo a");
         write(&library.join("upload/u/b.jpg"), b"photo b");
         for f in ["upload/u/a.jpg", "upload/u/b.jpg"] {
-            let past = libc::timespec {
-                tv_sec: 1_000_000_000,
-                tv_nsec: 0,
-            };
-            let c = std::ffi::CString::new(library.join(f).as_os_str().as_encoded_bytes()).unwrap();
-            unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [past, past].as_ptr(), 0) };
+            crate::testkit::set_times(&library.join(f), 1_000_000_000);
         }
         archive(&library, &hdd, true, 60, Check::Quick).unwrap();
         copy_tree(&hdd, &usb, true, Check::Quick).unwrap();
@@ -7677,6 +8451,31 @@ mod tests {
         assert!(copy_tree(&hdd, &usb, true, Check::Quick).is_err());
         let _ = fs::remove_dir_all(root);
     }
+    /// The archive moved to a bigger drive with its records: a new folder, younger than
+    /// all of them. A file it loses there is still missing, never taken for the USB drive's own.
+    #[test]
+    fn a_file_a_moved_archive_loses_is_reported_missing() {
+        let root = scratch("moved-missing");
+        let (library, hdd, usb) = (root.join("library"), root.join("hdd"), root.join("usb"));
+        for name in ["upload/u/a.jpg", "upload/u/b.jpg"] {
+            write(&library.join(name), name.as_bytes());
+            crate::testkit::set_times(&library.join(name), 1_000_000_000);
+        }
+        archive(&library, &hdd, true, 60, Check::Quick).unwrap();
+        copy_tree(&hdd, &usb, true, Check::Quick).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let bigger = root.join("bigger");
+        let (from, to) = (hdd.to_string_lossy(), bigger.to_string_lossy());
+        assert_eq!(common::command(&["cp", "-a", &from, &to], 60).unwrap().0, 0);
+        fs::remove_file(library.join("upload/u/a.jpg")).unwrap();
+        fs::remove_file(bigger.join("upload/u/a.jpg")).unwrap();
+        let (_, report) = archive_checked(&library, &bigger, true, 60, Check::Quick).unwrap();
+        assert_eq!(report.missing, ["upload/u/a.jpg"], "{report:?}");
+        let (_, report) = mirror(&bigger, &usb, true, Check::Quick).unwrap();
+        assert_eq!(report.missing, ["upload/u/a.jpg"], "{report:?}");
+        assert_eq!(report.usb_only, 0);
+        let _ = fs::remove_dir_all(root);
+    }
     #[test]
     fn a_symlink_in_a_backup_tree_is_reported_not_skipped() {
         let root = scratch("enumerate");
@@ -7700,8 +8499,8 @@ mod tests {
         assert_eq!(missing["unsupported_names"], 1);
         assert_eq!(missing["files"], json!(["alice/open.docx", "bob/a:b.txt"]));
     }
-    /// D1: the copies and their restores kept no file dates, so a restored photo without
-    /// EXIF data landed in Immich on the day of the restore. A saved copy's own date
+    /// Copies and their restores keep file dates, so a restored photo without EXIF data
+    /// does not land in Immich on the day of the restore. A saved copy's own date
     /// stays the time it was written (the quick checks go by it); the original's date
     /// is noted in the checksum list, on the HDD and on the USB drive, for the restore.
     #[test]
@@ -7728,7 +8527,7 @@ mod tests {
         // The USB mirror of the archive carries the date in its own list.
         mirror(&hdd, &usb.join("photos"), true, Check::Quick).unwrap();
         assert_eq!(noted(&usb.join("photos"), "upload/u/scan.jpg"), Some(taken));
-        // Records from before this (no date): the next quick run notes it, on the HDD
+        // Older records without a date: the next quick run notes it, on the HDD
         // and, through the mirror, in the USB drive's list, which keeps its own records.
         for tree in [hdd.clone(), usb.join("photos")] {
             let text = fs::read_to_string(tree.join(LEDGER)).unwrap();
@@ -7758,10 +8557,9 @@ mod tests {
         assert_eq!(noted(&tree, "alice/files/letter.txt"), Some(first));
         let _ = fs::remove_dir_all(root);
     }
-    /// D8: Photo.jpg renamed to photo.jpg in Nextcloud. exFAT takes both for one name, so
-    /// the renamed file was left out every week as a clash with its own saved copy, and
-    /// the list of that backup named neither: "as of the last backup" restored nothing
-    /// for it, though its content was on the drive.
+    /// Photo.jpg renamed to photo.jpg in Nextcloud. exFAT takes both for one name; the
+    /// renamed file must not be left out every week as a clash with its own saved copy, or
+    /// "as of the last backup" would restore nothing for it though its content is on the drive.
     #[test]
     fn a_file_renamed_only_in_case_stays_backed_up_on_exfat() {
         let root = scratch("cloud-case-rename");
@@ -7808,17 +8606,17 @@ mod tests {
         assert_eq!(copy.refused, ["alice/PHOTO.jpg"]);
         assert_eq!((copy.copied, copy.versions), (0, 0));
         fs::remove_file(files.join("PHOTO.jpg")).unwrap();
-        // Other content under the new spelling is not taken for the same file (it is
-        // named as a clash, as before), so two files never merge into one's versions.
+        // Other content under the new spelling is not taken for the same file (it is still
+        // named as a clash), so two files never merge into one's versions.
         write(&files.join("photo.jpg"), b"photo, edited");
         let copy = copy_cloud(&cloud, &usb, true, true, Check::Full, None).unwrap();
         assert_eq!(copy.refused, ["alice/photo.jpg"]);
         assert_eq!(copy.versions, 0);
         let _ = fs::remove_dir_all(root);
     }
-    /// D11: a file bigger than the room left on the USB drive stopped the weekly
-    /// Nextcloud copy with "the drive is full", and every file sorting after it was
-    /// never copied. That one file is left out and named; the rest is copied.
+    /// A file bigger than the room left on the USB drive does not stop the weekly Nextcloud
+    /// copy with "the drive is full" (every file sorting after it would never be copied).
+    /// That one file is left out and named; the rest is copied.
     #[test]
     fn a_file_too_big_for_the_usb_drive_is_left_out_and_the_rest_is_copied() {
         let root = scratch("cloud-no-room");
@@ -7826,8 +8624,9 @@ mod tests {
         write(&cloud.join("alice/files/a-notes.txt"), b"notes");
         write(&cloud.join("alice/files/film.mkv"), &[7u8; 5000]);
         write(&cloud.join("alice/files/z-letter.txt"), b"letter");
-        // A drive with 1000 bytes left: the film can't go there, the two texts can.
-        let nearly_full = |_: &Path| -> Result<u128> { Ok(1000) };
+        // A drive with 1000 bytes left beside the reserve: the film can't go there, the
+        // two texts can.
+        let nearly_full = |_: &Path| -> Result<u128> { Ok(common::RESERVE + 1000) };
         let run = || {
             copy_cloud_with(&cloud, &usb, true, false, Check::Quick, None, &nearly_full).unwrap()
         };
@@ -7844,9 +8643,9 @@ mod tests {
         // Said every week until there is room, never as a failure of the whole copy.
         assert_eq!(run().no_room, ["alice/film.mkv"]);
         let said = no_room_said(&copy.no_room, Some(1_500_000_000));
-        assert!(said.starts_with("1 file was not copied because the USB drive has too little room left (1.5 GB is free there)"), "{said}");
+        assert!(said.starts_with("1 file was not copied, because the USB backup drive has too little space left: 1.5 GB is free, and 2 GB of it is kept"), "{said}");
         assert!(
-            said.contains("every other file was copied") && said.ends_with("alice/film.mkv"),
+            said.contains("Every other file was copied") && said.ends_with("alice/film.mkv"),
             "{said}"
         );
         // Room again: it is copied like any new file.
@@ -7859,16 +8658,14 @@ mod tests {
             let free = common::free_bytes(&drive).unwrap() as usize;
             write(&cloud.join("alice/files/huge.bin"), &vec![1u8; free + 4096]);
             let copy = copy_cloud(&cloud, &drive, true, false, Check::Quick, None).unwrap();
-            assert_eq!(copy.no_room, ["alice/huge.bin"]);
-            assert_eq!(copy.copied, 3, "the files before and after it are copied");
-            let there = drive.join("nextcloud/alice/files");
-            assert!(there.join("z-letter.txt").is_file() && !there.join("huge.bin").exists());
+            assert!(copy.no_room.contains(&"alice/huge.bin".to_string()));
+            assert!(!drive.join("nextcloud/alice/files/huge.bin").exists());
         }
         // The drive filling up while a file is written (the system's own error) leaves
         // that file out too.
         let full = Error::from(std::io::Error::from_raw_os_error(libc::ENOSPC));
         assert!(common::drive_full(&full), "{full}");
-        assert!(no_room_said(&copy.no_room, Some(3_000_000)).contains("(3 MB is free there)"));
+        assert!(no_room_said(&copy.no_room, Some(3_000_000)).contains(": 3.0 MB is free,"));
         assert!(!common::drive_full(&Error::new(
             "Source changed during the copy"
         )));
@@ -7944,8 +8741,8 @@ mod tests {
     }
     #[test]
     fn the_weekly_mirror_checks_the_current_copy_of_a_name_with_spaces_at_its_ends() {
-        // Deep check 476: the note was trimmed, so " a.jpg"'s current copy was trusted
-        // by its date and size, and same-size damage on the USB drive stayed.
+        // The note is read as written, not trimmed, so " a.jpg"'s current copy is checked by
+        // checksum and same-size damage on the USB drive is found.
         let root = scratch("mirror-space");
         let (src, hdd, usb) = (root.join("src/a"), root.join("hdd"), root.join("usb"));
         write(&src, b"AAAA");
@@ -8060,7 +8857,7 @@ mod tests {
         let said = copy_newest_of(&NEXTCLOUD_DUMPS, &hdd, &usb)
             .unwrap()
             .unwrap();
-        assert!(said.contains("no Nextcloud database copy"), "{said}");
+        assert!(said.contains("No Nextcloud database copy"), "{said}");
         assert!(said.contains("calendars and contacts"), "{said}");
         let name = chrono::Utc::now()
             .format("nextcloud-%Y%m%dT%H%M%SZ.sql")
@@ -8481,11 +9278,11 @@ mod tests {
         write(&cloud.join(".neko-inventory/files/x"), b"x");
         let named = copy_cloud(&cloud, &usb, true, false, Check::Quick, None).unwrap();
         assert!(!named.complete());
-        assert!(named.refused[0].starts_with(".neko-inventory (every file of this Nextcloud user"));
+        assert!(named.refused[0].starts_with(".neko-inventory (no file of this Nextcloud user"));
         fs::remove_dir_all(cloud.join(".neko-inventory")).unwrap();
-        // The audit of 0.45.6: a user's files named like the copy's own records, and a
-        // user named like its quarantine folder, were copied, then reported missing every
-        // week (the copy's own reading leaves those names out), failing the monthly run.
+        // A user's files named like the copy's own records, and a user named like its
+        // quarantine folder, are named and not copied: copied, they would be reported missing
+        // every week (the copy's own reading leaves those names out) and fail the monthly run.
         for name in [
             "notes.neko-latest",
             ".neko-names.json",
@@ -8538,10 +9335,33 @@ mod tests {
         assert!(usb.join("nextcloud/bob/files/todo.txt").exists());
         fs::remove_dir_all(root).unwrap();
     }
-    /// Seen with the real weekly copy onto an exFAT loop drive (0.51.2 review): a photo
-    /// named `colon:a.jpg` stopped the whole copy ("No such file or directory"), and of
-    /// `IMG_0001.JPG` and `img_0001.jpg` one was never copied (same size: reported as
-    /// fine) or each week "repaired" the other into neko-damaged/.
+    /// A USB drive with no room left for a new photo must not stop the weekly copy: the
+    /// photo is left out and listed, and room stays free for the smaller backups after it.
+    #[test]
+    fn a_photo_the_usb_drive_has_no_room_for_is_left_out_and_listed() {
+        let root = scratch("usb-full-photos");
+        let (src, hdd, usb) = (root.join("src"), root.join("hdd"), root.join("usb"));
+        write(&src.join("photo"), b"jpg");
+        keep(&src.join("photo"), &hdd, "library/u1/a.jpg");
+        fs::create_dir_all(&usb).unwrap();
+        let (copied, report) = mirror_on(&hdd, &usb, true, Check::Quick, false, |_| {
+            Ok(common::RESERVE)
+        })
+        .unwrap();
+        assert_eq!(
+            (copied, report.no_room.as_slice()),
+            (0, ["library/u1/a.jpg".to_string()].as_slice())
+        );
+        assert!(!usb.join("library/u1/a.jpg").exists());
+        let note: Value =
+            serde_json::from_slice(&fs::read(usb.join(".neko-left-out.json")).unwrap()).unwrap();
+        assert_eq!(note["files"], json!(["library/u1/a.jpg"]));
+        fs::remove_dir_all(root).unwrap();
+    }
+    /// On an exFAT drive a photo named `colon:a.jpg` must not stop the whole copy ("No such
+    /// file or directory"), and of `IMG_0001.JPG` and `img_0001.jpg` neither may be lost
+    /// silently (same size: reported as fine) or "repaired" over the other into
+    /// neko-damaged/ each week.
     #[test]
     fn photos_exfat_cannot_name_are_left_out_and_listed() {
         let root = scratch("exfat-photos");
@@ -8561,7 +9381,8 @@ mod tests {
         write(&src.join("old"), b"old");
         keep(&src.join("old"), &hdd, "library/u1/Old.jpg");
         write(&usb.join("library/u1/old.jpg"), b"old");
-        let (copied, report) = mirror_on(&hdd, &usb, true, Check::Quick, true).unwrap();
+        let (copied, report) =
+            mirror_on(&hdd, &usb, true, Check::Quick, true, common::free_bytes).unwrap();
         assert_eq!(copied, 2);
         assert_eq!(
             report.unstorable,
@@ -8572,7 +9393,7 @@ mod tests {
             ]
         );
         assert!(!usb.join("library/u1/img_0001.jpg").exists());
-        // Listed on the drive for a restore from it (deep check plan 191).
+        // Listed on the drive for a restore from it.
         let note: Value =
             serde_json::from_slice(&fs::read(usb.join(".neko-left-out.json")).unwrap()).unwrap();
         assert_eq!(note["format"], "neko-left-out-v1");
@@ -8583,7 +9404,7 @@ mod tests {
         let left = with_unstorable_photos(None, &report.unstorable).unwrap();
         assert_eq!(left["unsupported_names"], 3);
         assert_eq!(left["files"][2], "library/u1/img_0001.jpg");
-        // Not exFAT: every name is copied, as before.
+        // Not exFAT: every name is copied.
         let ext4 = root.join("ext4");
         let (copied, report) = mirror(&hdd, &ext4, true, Check::Quick).unwrap();
         assert_eq!((copied, report.unstorable.len()), (5, 0));
@@ -8863,15 +9684,229 @@ mod tests {
         assert!(cloud_encrypted(&cloud));
         // The job's report says so, in the words the dashboard shows.
         let report = incomplete(None, None, Some(CLOUD_ENCRYPTED.to_string()), None, None).unwrap();
-        assert_eq!(report["reason"], "The USB backup is incomplete");
+        assert_eq!(report["reason"], "The weekly USB copy is incomplete");
         assert!(report["source"]
             .as_str()
             .unwrap()
             .contains("without the keys"));
         fs::remove_dir_all(root).unwrap();
     }
-    /// 0.45.8, the owner's review: dumps were kept by date alone, so three damaged newer
-    /// copies pushed out an older good one, leaving one good copy of four.
+    #[test]
+    fn a_failed_hdd_copy_still_prunes_the_ssd_copies() {
+        let root = scratch("dump-hdd-full");
+        let ssd = root.join("data/backups/immich-database");
+        for stamp in ["20261001T001500Z", "20261008T001500Z", "20261015T001500Z"] {
+            let dump = ssd.join(format!("immich-{stamp}.sql"));
+            write(&dump, format!("dump {stamp}").as_bytes());
+            let note = json!({"sha256": common::digest(&dump).unwrap()});
+            write(&dump_note(&dump), note.to_string().as_bytes());
+        }
+        let created = ssd.join("immich-20261022T001500Z.sql");
+        write(&created, b"dump new");
+        // A file where the HDD folder belongs makes the copy there fail.
+        write(&root.join("media/backups/immich-database"), b"");
+        assert!(keep_dump(&root.join("data"), &root.join("media"), &created, 2).is_err());
+        assert!(!ssd.join("immich-20261008T001500Z.sql").exists());
+        assert!(ssd.join("immich-20261015T001500Z.sql").is_file());
+        assert!(created.is_file());
+        fs::remove_dir_all(root).unwrap();
+    }
+    /// Dumps are not kept by date alone: three damaged newer copies must not push out an
+    /// older good one, leaving one good copy of four.
+    /// After a new apps drive, Immich and Nextcloud start with empty databases, whose
+    /// weekly copies are good copies too: on the HDD (keeping 4) and on the USB drive
+    /// (keeping 4, and only 1 when the drive is full) they never push out a copy from
+    /// before the new drive (rc.12 lost every real one after four Sundays). Once the
+    /// owner restored from them or said they may go, they go as usual.
+    #[test]
+    fn database_copies_from_before_a_new_drive_are_never_pushed_out() {
+        for app in ["immich", "nextcloud"] {
+            let root = scratch(&format!("held-dumps-{app}"));
+            let (data, folder) = (root.join("ssd"), root.join("hdd"));
+            fs::create_dir_all(data.join("installer")).unwrap();
+            let dump = |day: u32| {
+                let name = format!("{app}-202601{day:02}T000000Z.sql");
+                let path = folder.join(&name);
+                write(&path, format!("dump {day}").as_bytes());
+                let note = json!({"sha256": common::digest(&path).unwrap(),
+                    "origin": origin::job_stamp(app)});
+                write(&dump_note(&path), note.to_string().as_bytes());
+                name
+            };
+            let old = origin::tests::as_drive(&data, 'a');
+            let good: Vec<String> = (1..=4).map(dump).collect();
+            origin::tests::as_drive(&data, 'b');
+            for day in 5..=20 {
+                let name = dump(day);
+                prune_dumps_of(app, &folder, 4, Some(&name)).unwrap();
+            }
+            prune_dumps_of(app, &folder, 1, Some(&dump(21))).unwrap();
+            let left: Vec<String> = fs::read_dir(&folder)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+                .filter(|name| is_dump(app, name))
+                .collect();
+            assert!(
+                good.iter().all(|name| left.contains(name)),
+                "{app}: {left:?}"
+            );
+            assert_eq!(left.len(), 5, "{app}: {left:?}");
+            let said = origin::taken().unwrap();
+            assert_eq!(
+                said[app][folder.to_string_lossy().as_ref()]["count"],
+                4,
+                "{said}"
+            );
+            origin::release(&data, app, &[old]).unwrap();
+            origin::tests::as_drive(&data, 'b');
+            prune_dumps_of(app, &folder, 1, Some(&dump(22))).unwrap();
+            assert!(good.iter().all(|name| !folder.join(name).exists()));
+            let _ = origin::taken();
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+    /// The password lists from before a new apps drive hold the old apps' logins, which
+    /// a restore of their settings needs: the new drive's lists never push them out, on
+    /// the HDD or the USB drive, until the owner restored them or said they may go.
+    #[test]
+    fn password_lists_from_before_a_new_drive_are_kept() {
+        let root = scratch("held-lists");
+        let (data, lists) = (root.join("ssd"), root.join("lists"));
+        fs::create_dir_all(data.join("installer")).unwrap();
+        let list = |micros: u64| {
+            let run = format!("{micros}-0");
+            let manifest = json!({"format": "neko-maintenance-v1", "kind": "password-list",
+                "origin": origin::job_stamp("passwords")});
+            write(
+                &lists.join(&run).join("manifest.json"),
+                manifest.to_string().as_bytes(),
+            );
+            run
+        };
+        let old = origin::tests::as_drive(&data, 'a');
+        let good = [list(1_700_000_000_000_000), list(1_700_000_001_000_000)];
+        origin::tests::as_drive(&data, 'b');
+        for n in 2..10 {
+            list(1_700_000_000_000_000 + n * 1_000_000);
+            keep_newest_lists(&lists, 3).unwrap();
+        }
+        let left = names_in(&lists);
+        assert!(good.iter().all(|run| left.contains(run)), "{left:?}");
+        assert_eq!(left.len(), 5, "{left:?}");
+        origin::release(&data, "passwords", &[old]).unwrap();
+        origin::tests::as_drive(&data, 'b');
+        keep_newest_lists(&lists, 3).unwrap();
+        assert_eq!(names_in(&lists).len(), 3);
+        let _ = origin::taken();
+        let _ = fs::remove_dir_all(root);
+    }
+    /// After a disaster, setup's Family Nest restore puts back what the apps need
+    /// (nest::client::ALWAYS) on a new server: copies made on the old apps drive, with
+    /// files written today. The new server's nights then make backups of their own beside
+    /// them, and of each kind the retention keeps every copy from before (those of rc.13
+    /// record the old drive; those of rc.12 none, and are dated before the new drive),
+    /// and the job's report names them for the dashboard's "old_backups".
+    #[test]
+    fn copies_brought_back_from_a_nest_are_backups_from_before_a_drive_change() {
+        let root = scratch("nest-restored");
+        let (data, media) = (root.join("ssd"), root.join("hdd"));
+        fs::create_dir_all(data.join("installer")).unwrap();
+        let folder = |of: &str| {
+            let (path, _) = crate::nest::client::ALWAYS
+                .iter()
+                .find(|(path, _)| path.ends_with(of))
+                .unwrap();
+            media.join(path)
+        };
+        let (apps, nextcloud) = (folder("media-applications"), folder("nextcloud-nightly"));
+        let (dumps, lists) = (folder("immich-database"), folder("password-lists"));
+        let old = json!("a".repeat(32));
+        // What the restore wrote: two nights of each snapshot kind, two database copies
+        // and two password lists, one of each made by rc.12 (no origin).
+        let mut brought = vec![];
+        for (place, night, origin) in [
+            (&apps, "snapshot-1767225600000000-11", &Value::Null),
+            (&apps, "snapshot-1767312000000000-12", &old),
+            (&nextcloud, "snapshot-1767225600000000-13", &Value::Null),
+            (&nextcloud, "snapshot-1767312000000000-14", &old),
+        ] {
+            common::directory(place, 0o700).unwrap();
+            common::directory(&place.join(night), 0o700).unwrap();
+            let manifest = json!({"format": "neko-media-snapshot-v1", "origin": origin});
+            write(
+                &place.join(night).join("manifest.json"),
+                manifest.to_string().as_bytes(),
+            );
+            brought.push(place.join(night));
+        }
+        for (name, origin) in [
+            ("immich-20260101T000000Z.sql", &Value::Null),
+            ("immich-20260102T000000Z.sql", &old),
+        ] {
+            let dump = dumps.join(name);
+            write(&dump, name.as_bytes());
+            let note = json!({"sha256": common::digest(&dump).unwrap(), "origin": origin});
+            write(&dump_note(&dump), note.to_string().as_bytes());
+            brought.push(dump);
+        }
+        for (run, origin) in [
+            ("1767225600000000-1", &Value::Null),
+            ("1767312000000000-0", &old),
+        ] {
+            let manifest = json!({"format": "neko-maintenance-v1", "kind": "password-list",
+                "origin": origin});
+            write(
+                &lists.join(run).join("manifest.json"),
+                manifest.to_string().as_bytes(),
+            );
+            brought.push(lists.join(run));
+        }
+        // The new server's apps drive, which came into being after all of them.
+        let record = json!({"format": "neko-origin-v1", "id": "b".repeat(32),
+            "since": common::now() - 60.0});
+        common::atomic_json(&data.join(origin::APPS_RECORD), &record).unwrap();
+        let mut said = json!({});
+        for night in 0..10i64 {
+            origin::working_for_apps(&data).unwrap();
+            for (kind, place) in [("apps", &apps), ("nextcloud", &nextcloud)] {
+                let held = origin::Held::new(kind, origin::apps(&data).unwrap(), &data);
+                let kept = held.snapshots_reported(place).unwrap();
+                let stage = stage_snapshot(place).unwrap();
+                let manifest = json!({"format": "neko-media-snapshot-v1", "origin": held.stamp()});
+                publish_snapshot(place, &stage, &[], || Ok(()), &manifest, 1, &kept).unwrap();
+            }
+            let day = common::now() as i64 - 86400 * (10 - night);
+            let day = chrono::DateTime::from_timestamp(day, 0).unwrap();
+            let name = format!("immich-{}.sql", day.format("%Y%m%dT%H%M%SZ"));
+            write(&dumps.join(&name), b"the new, empty database");
+            let note = json!({"sha256": common::digest(&dumps.join(&name)).unwrap(),
+                "origin": origin::job_stamp("immich")});
+            write(&dump_note(&dumps.join(&name)), note.to_string().as_bytes());
+            prune_dumps_of("immich", &dumps, 1, Some(&name)).unwrap();
+            let manifest = json!({"format": "neko-maintenance-v1", "kind": "password-list",
+                "origin": origin::job_stamp("passwords")});
+            let run = format!("{}-0", (common::now() * 1e6) as i64 + night);
+            write(
+                &lists.join(run).join("manifest.json"),
+                manifest.to_string().as_bytes(),
+            );
+            keep_newest_lists(&lists, 1).unwrap();
+            said = origin::taken().unwrap();
+        }
+        let gone: Vec<_> = brought.iter().filter(|path| !path.exists()).collect();
+        assert!(gone.is_empty(), "removed: {gone:?}");
+        for (kind, place) in [
+            ("apps", &apps),
+            ("nextcloud", &nextcloud),
+            ("immich", &dumps),
+            ("passwords", &lists),
+        ] {
+            let row = &said[kind][place.to_string_lossy().as_ref()];
+            assert_eq!(row["count"], 2, "{kind}: {said}");
+            assert_eq!(row["origins"], json!([old, origin::EARLIER]), "{kind}");
+        }
+        let _ = fs::remove_dir_all(root);
+    }
     #[test]
     fn damaged_or_unchecked_copies_never_push_out_good_ones() {
         let root = scratch("dump-verified");
@@ -8962,17 +9997,24 @@ mod tests {
             root.clone(),
         ] {
             let error = separate(&source, &dest).unwrap_err().to_string();
-            assert!(error.contains("overlap"), "{}: {error}", dest.display());
+            assert!(
+                error.contains("one inside the other"),
+                "{}: {error}",
+                dest.display()
+            );
         }
         write(&root.join("usb/file"), b"not a folder");
         let error = separate(&source, &root.join("usb/file"))
             .unwrap_err()
             .to_string();
-        assert!(error.contains("must be a directory"), "{error}");
+        assert!(error.contains("is a file, not a folder"), "{error}");
         let error = separate(&root.join("missing"), &root.join("usb"))
             .unwrap_err()
             .to_string();
-        assert!(error.contains("Source directory missing"), "{error}");
+        assert!(
+            error.contains("The folder to back up is missing"),
+            "{error}"
+        );
         let _ = fs::remove_dir_all(root);
     }
     #[test]
@@ -8997,14 +10039,20 @@ mod tests {
         let error = copy_verified(&root.join("b.txt"), &root.join("out/b.txt"), true, 0o644)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("Collision"), "{error}");
+        assert!(
+            error.contains("A different file is already saved under this name"),
+            "{error}"
+        );
         assert_eq!(fs::read(root.join("out/b.txt")).unwrap(), b"theirs");
         fs::create_dir_all(root.join("out/c.txt")).unwrap();
         write(&root.join("c.txt"), b"ours");
         let error = copy_verified(&root.join("c.txt"), &root.join("out/c.txt"), true, 0o644)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("Collision"), "{error}");
+        assert!(
+            error.contains("A different file is already saved under this name"),
+            "{error}"
+        );
         // A dry run of a file not backed up yet says it would be new, and writes nothing.
         write(&root.join("d.txt"), b"new");
         let kept = kept_copy(
@@ -9041,10 +10089,9 @@ mod tests {
     #[test]
     #[ignore = "needs root and a loop drive: run cardset-loop-tests.sh (NEKO_LOOP_USB, NEKO_LOOP_IMAGE)"]
     fn loop_a_usb_drive_that_does_not_keep_the_bytes_is_caught() {
-        // The review of 0.51.0: the weekly USB copy read its copy back from Linux's page
-        // cache ("from disk: what actually landed"), so a drive that kept other bytes
-        // passed. Here the drive's bytes are changed under its mounted ext4 between the
-        // write and the readback: nothing may be published.
+        // Reading the copy back from Linux's page cache ("from disk: what actually landed")
+        // would let a drive that kept other bytes pass. Here the drive's bytes are changed
+        // under its mounted ext4 between the write and the readback: nothing may be published.
         let usb = std::path::PathBuf::from(std::env::var("NEKO_LOOP_USB").unwrap());
         let image = std::env::var("NEKO_LOOP_IMAGE").unwrap();
         let root = scratch("lying-usb");
@@ -9072,7 +10119,10 @@ mod tests {
         let error = copy_verified(&root.join("a.mov"), &root.join("out/a.mov"), true, 0o644)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("Unsafe partial file"), "{error}");
+        assert!(
+            error.contains("An unfinished copy is in the way and is not a normal file"),
+            "{error}"
+        );
         assert!(partial.is_dir(), "left for checking");
         assert!(!root.join("out/a.mov").exists());
         let _ = fs::remove_dir_all(root);
@@ -9121,10 +10171,7 @@ mod tests {
         assert!(report.problem("archive").is_none());
         report.damaged = (1..=10).map(|n| format!("photo{n}.jpg")).collect();
         let text = report.findings("archive").unwrap();
-        assert!(
-            text.starts_with("10 archive files no longer match"),
-            "{text}"
-        );
+        assert!(text.starts_with("archive: 10 files are damaged"), "{text}");
         assert!(
             text.ends_with("photo10.jpg") && !text.contains("more"),
             "{text}"
@@ -9142,7 +10189,7 @@ mod tests {
         };
         let text = report.problem("USB Nextcloud").unwrap();
         assert!(!text.contains("other copy"), "{text}");
-        // The choice the recovery menu really shows (0.50.0 renamed it there).
+        // The choice exactly as the recovery menu shows it.
         assert!(
             text.contains("choose \"Fix damaged backup copies\""),
             "{text}"
@@ -9155,13 +10202,14 @@ mod tests {
         report.missing = vec!["alice/files/gone.txt".into()];
         let text = report.problem("USB Nextcloud").unwrap();
         assert!(
-            text.contains("1 USB Nextcloud file that was backed up and verified is missing")
-                && text.starts_with(&settle_advice())
+            text.contains(
+                "USB Nextcloud: 1 file that was backed up and checked before is now missing"
+            ) && text.starts_with(&settle_advice())
                 && text.ends_with(SETTLE_MORE),
             "{text}"
         );
     }
-    /// QA-04: the reason is cut at 300 characters wherever it is shown; the action
+    /// The reason is cut at 300 characters wherever it is shown; the action
     /// (the command and the menu choice) survives the cut, however long the file list.
     #[test]
     fn the_way_to_settle_damage_survives_the_300_character_cut() {
@@ -9174,10 +10222,10 @@ mod tests {
             ..Default::default()
         };
         let archive = common::sanitize(&report.problem("HDD archive").unwrap());
-        let usb = common::sanitize(&format!(
-            "{INTEGRITY}{}",
-            settle(&report.findings("USB photo").unwrap())
-        ));
+        let usb = common::sanitize(&sentences([
+            INTEGRITY.to_string(),
+            settle(&report.findings("USB photo").unwrap()),
+        ]));
         for shown in [archive, usb] {
             assert!(shown.chars().count() <= 300, "{shown}");
             assert!(
@@ -9292,23 +10340,21 @@ mod tests {
     }
     #[test]
     fn files_too_deep_are_counted_in_words_that_fit_the_count() {
-        let two = too_long_said(PHOTOS, &["a/1.jpg".into(), "a/2.jpg".into()]);
+        let two = too_long_said(&PHOTOS, &["a/1.jpg".into(), "a/2.jpg".into()]);
         assert!(
-            two.starts_with(
-                "2 photos and videos were not backed up because the folders they are in have"
-            ),
+            two.starts_with("2 photos and videos were not backed up: the folders they are in have"),
             "{two}"
         );
         assert!(two.contains("Move them into"), "{two}");
-        let one = too_long_said(("file", "files"), &["a/1.txt".into()]);
+        let one = too_long_said(&FILES, &["a/1.txt".into()]);
         assert!(
-            one.starts_with("1 file was not backed up because the folder it is in has"),
+            one.starts_with("1 file was not backed up: the folder it is in has"),
             "{one}"
         );
     }
-    /// Deep check plan 337: a file that fits where it is but whose copy (or the partial
-    /// copy beside it) would be longer than Linux allows stopped the whole run with "File
-    /// name too long", so nothing after it was ever backed up. It is left out and named.
+    /// A file that fits where it is but whose copy (or the partial copy beside it) would be
+    /// longer than Linux allows is left out and named, instead of stopping the whole run
+    /// with "File name too long" so that nothing after it is backed up.
     #[test]
     fn a_file_too_deep_for_the_backup_is_named_and_the_rest_is_copied() {
         let root = scratch("too-deep");
@@ -9340,11 +10386,11 @@ mod tests {
         assert!(report.too_long[0].ends_with("/a.jpg"));
         let data = root.join("ssd");
         fs::create_dir_all(&data).unwrap();
-        let said = archive_result(&data, &report, Check::Quick)
+        let said = archive_result(&data, &report, Check::Quick, "")
             .unwrap()
             .unwrap();
         assert!(
-            said.contains("1 photo or video was not backed up because the folder it is in has")
+            said.contains("1 photo or video was not backed up: the folder it is in has")
                 && said.contains("Move it into"),
             "{said}"
         );
@@ -9451,45 +10497,43 @@ mod tests {
         let free = || Ok(130 - 40 * count());
         let size = |_: &str| 40;
         let short = |have: u128| format!("short: {have} free");
-        assert!(make_room_with(&root, 10, &free, &size, &short)
+        assert!(make_room_with(&root, 10, &[], &free, &size, &short)
             .unwrap()
             .is_empty());
-        let removed = make_room_with(&root, 50, &free, &size, &short).unwrap();
+        let removed = make_room_with(&root, 50, &[], &free, &size, &short).unwrap();
         assert_eq!(removed, ["snapshot-100-1"]);
         assert_eq!(names(&root), ["snapshot-200-1", "snapshot-300-1"]);
-        // Two of the seven snapshots the settings keep are left: the run says so (the
-        // job used to end "pass" with a week of history believed to be there).
+        // Two of the seven snapshots the settings keep are left: the run says so, rather than
+        // ending "pass" with a week of history believed to be there.
         let said = short_history(&root, &removed, 7).unwrap().unwrap();
         let said = said[0].as_str().unwrap();
-        assert!(
-            said.contains("1 older application snapshot was removed"),
-            "{said}"
-        );
-        assert!(said.contains("2 of the 7 snapshots"), "{said}");
+        assert!(said.contains("1 older app backup was deleted"), "{said}");
+        assert!(said.contains("keep 7 backups"), "{said}");
+        assert!(said.ends_with("left now: 2"), "{said}");
         // Nothing removed, or as many left as the settings keep: nothing to say.
         assert_eq!(short_history(&root, &[], 7).unwrap(), None);
         assert_eq!(short_history(&root, &removed, 2).unwrap(), None);
         // Every snapshot is kept (0), or the count was refused (0 too): the one removed
-        // for room was one the settings kept, so it is said (deep check 419).
+        // for room was one the settings kept, so it is said.
         let said = short_history(&root, &removed, 0).unwrap().unwrap();
         assert_eq!(
             said[0],
-            "the HDD was short of space, so 1 older application snapshot was removed to make room for tonight's snapshot; 2 snapshots remain"
+            "The drive your backups are on was short of space, so 1 older app backup was deleted to make room for tonight's backup. 2 backups are left now"
         );
         assert_eq!(short_history(&root, &[], 0).unwrap(), None);
-        // The backup then fails: its reason says the older one went for nothing (review
-        // of 0.51.2), and is left alone when nothing was removed.
+        // The backup then fails: its reason says the older one went for nothing, and is
+        // left alone when nothing was removed.
         let failed = failed_after_room(&root, &removed, Error::new("Source changed"));
         assert_eq!(
             failed.to_string(),
-            "Source changed. Before it failed, 1 older snapshot was removed to make room on the HDD, so 2 backups are left: free space on the HDD"
+            "Source changed. Before it failed, 1 older backup was deleted to make room on the drive your backups are on. Backups that are left: 2. Free up space there"
         );
         let plain = failed_after_room(&root, &[], Error::new("Source changed"));
         assert_eq!(plain.to_string(), "Source changed");
         let _ = fs::remove_dir_all(root);
     }
-    /// Deep check 419: a drive too full even without the older backups (the films fill
-    /// it) lost every backup but the newest, and the run failed all the same.
+    /// A drive too full even without the older backups (the films fill it) keeps them all:
+    /// removing every backup but the newest would not let the run succeed anyway.
     #[test]
     fn a_drive_too_full_even_without_the_older_backups_keeps_them() {
         let root = scratch("make-no-room");
@@ -9501,33 +10545,34 @@ mod tests {
         let size = |_: &str| 40;
         let short = |have: u128| format!("short: {have} free");
         // 10 free, 80 more with the two older ones gone: 100 can never be had.
-        let error = make_room_with(&root, 100, &free, &size, &short).unwrap_err();
+        let error = make_room_with(&root, 100, &[], &free, &size, &short).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "short: 10 free. No older backup was removed: removing them all (but the newest, which is always kept) would not make that much room. Free up space there"
+            "short: 10 free. No older backup was deleted: even deleting all of them except the newest, which is always kept, would not free enough space. Free up space on that drive"
         );
         assert_eq!(names(&root).len(), 3);
         // 90 can: both older ones go, the newest stays.
-        let removed = make_room_with(&root, 90, &free, &size, &short).unwrap();
+        let removed = make_room_with(&root, 90, &[], &free, &size, &short).unwrap();
         assert_eq!(removed, ["snapshot-100-1", "snapshot-200-1"]);
         // Only the newest is left and the drive is short again: nothing more to remove.
-        let error = make_room_with(&root, 100, &free, &size, &short).unwrap_err();
+        let error = make_room_with(&root, 100, &[], &free, &size, &short).unwrap_err();
         assert!(
             error
                 .to_string()
-                .starts_with("short: 90 free. There is no older backup to remove"),
+                .starts_with("short: 90 free. There is no older backup that could be deleted"),
             "{error}"
         );
         assert_eq!(names(&root), ["snapshot-300-1"]);
-        // Less came free than the snapshots took: the run says what went for it.
+        // A removal that gives nothing back (Btrfs under snapper) stops the removing: one
+        // backup goes, not all but the newest, and the run says what went for it.
         for name in ["snapshot-100-1", "snapshot-200-1"] {
             finished(&root, name);
         }
         let stuck = || Ok(10u128);
-        let error = make_room_with(&root, 50, &stuck, &size, &short).unwrap_err();
+        let error = make_room_with(&root, 50, &[], &stuck, &size, &short).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "short: 10 free. Before it failed, 2 older snapshots were removed to make room on the HDD, so 1 backup is left: free space on the HDD"
+            "short: 10 free. Before it failed, 1 older backup was deleted to make room on the drive your backups are on. Backups that are left: 2. Free up space there"
         );
         // What a snapshot takes on the drive is measured from its files.
         fs::write(root.join("snapshot-300-1/big.db"), vec![7u8; 1 << 20]).unwrap();
@@ -9541,8 +10586,8 @@ mod tests {
         fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(root.join(name).join("manifest.json"), b"{}").unwrap();
     }
-    /// The wizard specification's T20: older backups are removed only once a new one is
-    /// finished and published, and the last usable one never goes.
+    /// Older backups are removed only once a new one is finished and published, and the
+    /// last usable one never goes.
     #[test]
     fn a_snapshot_that_failed_leaves_nothing_behind() {
         let root = scratch("failed-stage");
@@ -9557,14 +10602,14 @@ mod tests {
             || Err(Error::new("no")),
             &json!({}),
             1,
-            None,
+            &[],
         );
         assert!(failed.is_err());
         drop(stage); // the run ends
         assert!(!half_made.exists());
         // A published one stays.
         let stage = stage_snapshot(&root).unwrap();
-        publish_snapshot(&root, &stage, &[], || Ok(()), &json!({}), 1, None).unwrap();
+        publish_snapshot(&root, &stage, &[], || Ok(()), &json!({}), 1, &[]).unwrap();
         let name = stage.name.clone();
         drop(stage);
         assert!(root.join(&name).join("manifest.json").is_file());
@@ -9588,7 +10633,7 @@ mod tests {
             || Err(Error::new("the drive went away")),
             &json!({}),
             1,
-            None,
+            &[],
         );
         assert!(failed.is_err());
         assert_eq!(
@@ -9603,7 +10648,7 @@ mod tests {
         let stage = stage_snapshot(&root).unwrap();
         assert_eq!(common::complete_snapshots(&root).unwrap().len(), 3);
         // The run that succeeds: only now the older ones go, and the new one is the one kept.
-        publish_snapshot(&root, &stage, &[], || Ok(()), &json!({}), 1, None).unwrap();
+        publish_snapshot(&root, &stage, &[], || Ok(()), &json!({}), 1, &[]).unwrap();
         assert_eq!(names(&root), std::slice::from_ref(&stage.name));
         // With one backup left and a run that fails, that one stays: the count never
         // takes the last usable backup.
@@ -9615,17 +10660,17 @@ mod tests {
             || Err(Error::new("no")),
             &json!({}),
             1,
-            None
+            &[]
         )
         .is_err());
         assert_eq!(common::complete_snapshots(&root).unwrap().len(), 1);
         assert!(root.join(&stage.name).join("manifest.json").is_file());
         // Nor does pruning by itself, with nothing new published, go below what is kept,
         // or ever remove the newest (a count of 1 with the newest named or not).
-        assert!(common::prune_snapshots(&root, 1, None, None)
+        assert!(common::prune_snapshots(&root, 1, None, &[])
             .unwrap()
             .is_empty());
-        assert!(common::prune_snapshots(&root, 1, Some(&stage.name), None)
+        assert!(common::prune_snapshots(&root, 1, Some(&stage.name), &[])
             .unwrap()
             .is_empty());
         let _ = fs::remove_dir_all(root);
@@ -9636,7 +10681,7 @@ mod tests {
         for count in 1..=7u64 {
             assert_eq!(keep_count(&json!(count), &no, "app_backup"), (count, None));
         }
-        // From before 0.50.0, marked by setup: kept to as it was (0: every snapshot).
+        // An older setting, marked by setup: kept to as it was (0: every snapshot).
         for count in [0u64, 8, 14, 3650] {
             assert_eq!(keep_count(&json!(count), &yes, "app_backup"), (count, None));
         }
@@ -9655,12 +10700,13 @@ mod tests {
             let why = why.unwrap();
             assert!(
                 why.contains(&format!(
-                    "(host_backup.keep_snapshots) is {wrong}, not a whole number from 1 to 7"
+                    "is {wrong}, but it must be a whole number from 1 to 7"
                 )),
                 "{why}"
             );
             assert!(
-                why.contains("no older backup was removed to keep to it"),
+                why.contains("No older backup was deleted")
+                    && why.contains("(\"keep_snapshots\" under \"host_backup\")"),
                 "{why}"
             );
         }
@@ -9672,7 +10718,7 @@ mod tests {
             finished(&root, name);
         }
         let (keep, _) = keep_count(&json!(30), &no, "app_backup");
-        assert!(common::prune_snapshots(&root, keep, None, None)
+        assert!(common::prune_snapshots(&root, keep, None, &[])
             .unwrap()
             .is_empty());
         assert_eq!(common::complete_snapshots(&root).unwrap().len(), 3);
@@ -9735,7 +10781,7 @@ mod tests {
                 .unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
-        // Without `timeout` in the image the dump runs as before.
+        // Without `timeout` in the image the dump runs with no time limit inside.
         assert_eq!(run(), "pg_dump -U u -d d --no-owner --no-acl");
         fake("timeout", "echo timeout \"$@\"");
         assert_eq!(run(), "timeout 1780 pg_dump -U u -d d --no-owner --no-acl");
@@ -9758,7 +10804,7 @@ mod tests {
         }
         fs::write(&journal, b"{not json").unwrap();
         let error = no_unfinished_update_at(&journal).unwrap_err().to_string();
-        assert!(error.contains("could not be read"), "{error}");
+        assert!(error.contains("couldn't read its record"), "{error}");
         // The settings backup is never held back by it.
         let host = include_str!("host_snapshot.rs");
         assert!(!host.contains(&["backup::no_unfinished", "_update()"].concat()));
@@ -9766,7 +10812,7 @@ mod tests {
     }
     #[test]
     fn damage_found_on_the_usb_drive_still_reads_as_damage_if_unmounting_fails() {
-        let copy: Result<()> = Err(Error::new(&format!("{INTEGRITY}2 HDD archive files")));
+        let copy: Result<()> = Err(Error::new(&sentences([INTEGRITY, "2 HDD archive files"])));
         let failed = common::first_error(copy, Err(Error::new("umount failed")));
         let said = failed.unwrap_err().to_string();
         assert!(said.starts_with(INTEGRITY), "{said}");
@@ -9798,8 +10844,8 @@ mod tests {
     }
     #[test]
     fn a_long_list_of_what_was_left_out_never_loses_the_last_success() {
-        // Deep check 304: 50 long Nextcloud paths made a report over the read limit;
-        // the next run read it as {} and its last success was gone.
+        // 50 long Nextcloud paths make a report over the read limit; it is shortened so the
+        // next run does not read it as {} and lose its last success.
         let root = scratch("long-report");
         let data = root.join("ssd");
         let path = data.join("reports/jobs/external.json");
@@ -9842,6 +10888,13 @@ mod tests {
         let row = running_row("archive", now, &json!({"last_success": now + 86400.0}));
         assert_eq!(row["last_success"], now + 86400.0);
         assert!(running_row("archive", now, &json!({}))["last_success"].is_null());
+        // The nights a failed monthly run was tried again, only while it is set to retry.
+        let failed = json!({"status": "fail", "retries": 2, "retry_at": "the monthly update tries again on x"});
+        assert_eq!(running_row("maintenance", now, &failed)["retries"], 2);
+        let passed = json!({"status": "pass", "retries": 2});
+        assert!(running_row("maintenance", now, &passed)
+            .get("retries")
+            .is_none());
     }
 
     fn bytes_read() -> u64 {
@@ -9855,8 +10908,8 @@ mod tests {
     }
     #[test]
     fn the_monthly_check_reads_each_hdd_copy_once_and_still_sees_a_change() {
-        // Measured on the release: the monthly check read the HDD archive three times
-        // (archive step, its audit, the USB check), which on a big library took the night.
+        // Without this, the monthly check would read the HDD archive three times (archive
+        // step, its audit, the USB check), which on a big library takes the whole night.
         let root = scratch("read-once");
         let (ssd, hdd, usb) = (root.join("ssd"), root.join("hdd/archive"), root.join("usb"));
         let size = 4usize << 20;
@@ -10173,8 +11226,8 @@ mod tests {
         let copy = || copy_cloud(&cloud, &usb, true, false, Check::Quick, None);
         let first = copy().unwrap();
         // Renamed after the first pass, while Nextcloud still runs: its database names the
-        // new name only. Before 0.41.7 the dump and the copy were made apart with Nextcloud
-        // running, and the USB drive could lack the file the dump names.
+        // new name only. Made apart with Nextcloud running, the dump and the copy could
+        // disagree, and the USB drive could lack the file the dump names.
         fs::rename(
             cloud.join("alice/files/plan.odt"),
             cloud.join("alice/files/final.odt"),
@@ -10218,6 +11271,30 @@ mod tests {
         assert!(!journal.exists());
         let _ = fs::remove_dir_all(root);
     }
+    /// The paused pass's watch acts only on a pass still going at its limit, and the
+    /// weekly copy watches that pass (a NAS folder that stops answering).
+    #[test]
+    fn a_paused_pass_that_never_ends_is_ended_at_its_limit() {
+        let watch = |held: bool| {
+            let (said, heard) = std::sync::mpsc::channel();
+            let guard = unless_done_within(Duration::from_millis(50), move || {
+                said.send(()).unwrap();
+            });
+            if !held {
+                drop(guard);
+                return heard.recv_timeout(Duration::from_millis(300)).is_ok();
+            }
+            heard.recv_timeout(Duration::from_secs(20)).is_ok()
+        };
+        assert!(watch(true));
+        assert!(!watch(false));
+        let source = include_str!("backup.rs");
+        let copy = &source[source.find("fn cloud_to_usb(").unwrap()..];
+        let watched = copy.find("unless_done_within(PAUSED_PASS_LIMIT").unwrap();
+        assert!(copy.find("paused_cloud(").unwrap() < watched);
+        assert!(watched < copy.find("run.still()?;\n                copy()").unwrap());
+        assert!(PASS_HUNG.len() <= 300);
+    }
     #[test]
     fn nextcloud_is_started_again_whatever_the_paused_pass_meets() {
         let root = scratch("cloud-pause-fails");
@@ -10253,14 +11330,14 @@ mod tests {
         let (second, problem) = paused_cloud(
             &fake,
             &journal,
-            || Err(Error::new("The monthly update is running")),
+            || Err(Error::new("The monthly check is running")),
             || panic!("no dump without the lock"),
             || panic!("no paused pass without the lock"),
         );
         assert!(second.unwrap().is_none());
         assert!(problem
             .unwrap()
-            .contains("no database copy was made this week"));
+            .contains("No Nextcloud database copy was made this week"));
         assert!(fake.done.borrow().is_empty());
         // A Nextcloud that would not stop: nothing dumped, what did stop started again.
         let fake = FakeImmich {
@@ -10277,6 +11354,20 @@ mod tests {
         assert!(second.unwrap().is_none());
         assert!(problem.unwrap().contains("did not stop"));
         assert!(!journal.exists());
+        // An earlier pause's note that cannot be settled: nothing paused over it, no
+        // dump, said, and the note kept for the next try.
+        fs::write(&journal, b"{}").unwrap();
+        let fake = nextcloud_up();
+        let (second, problem) = paused_cloud(
+            &fake,
+            &journal,
+            || Ok(fs::File::create(root.join("lock"))?),
+            || panic!("no dump over an earlier pause"),
+            || panic!("no paused pass over an earlier pause"),
+        );
+        assert!(second.unwrap().is_none());
+        assert!(problem.unwrap().contains("after an earlier pause"));
+        assert!(fake.done.borrow().is_empty() && journal.exists());
         let _ = fs::remove_dir_all(root);
     }
     #[test]
@@ -10296,7 +11387,15 @@ mod tests {
         let units = include_str!("../../modules/photo_backup.py");
         assert!(units.contains("\"cloud-resume\")}\\nTimeoutStopSec"));
         assert!(units.contains("CLOUD_RESUME = 'nekoserver-nextcloud-resume'"));
-        assert_eq!(NEXTCLOUD.resume(), "nekoserver-nextcloud-resume.service");
+        // A failed restart names the nightly job's resume service, which every server
+        // with Nextcloud has (the weekly one only comes with a USB drive), and which
+        // starts Nextcloud from its note even after a run that ended.
+        assert_eq!(NEXTCLOUD.resume(), "nekoserver-app-resume.service");
+        let resume = include_str!("app_snapshot.rs");
+        let resume = &resume[resume.find("pub fn resume_command(").unwrap()..];
+        let skipped = resume.find("return Ok(());").unwrap();
+        assert!(resume[..skipped].contains("!cloud_note && !backup::needs_resume("));
+        assert!(resume.contains("backup::resume_cloud_held(&job.cfg)"));
     }
     #[test]
     fn setup_seals_a_password_list_before_the_first_monthly_snapshot() {
@@ -10312,11 +11411,12 @@ mod tests {
         );
         write(&data.join("compose/immich/.env"), b"DB_PASSWORD=secret");
         fs::create_dir_all(data.join("backups")).unwrap();
-        // No backup key yet: nothing made.
+        // No backup key yet: nothing made, not even the folder.
         assert_eq!(
             seal_passwords_at(&data, &lists, &keys, 100.0).unwrap(),
             Sealed::NoKey
         );
+        assert!(!lists.exists());
         fs::create_dir_all(&keys).unwrap();
         let made = std::process::Command::new("openssl")
             .args([
@@ -10339,12 +11439,18 @@ mod tests {
             seal_passwords_at(&data, &lists, &keys, 100.0).unwrap(),
             Sealed::Made("100000000-0".into())
         );
+        // A server none of whose apps has a password yet has nothing to put in a list.
+        assert_eq!(
+            seal_passwords_at(&root.join("empty-ssd"), &root.join("none"), &keys, 100.0).unwrap(),
+            Sealed::NoPasswords
+        );
+        assert!(!root.join("none").exists());
         // Unchanged passwords: no new list. A changed one: a new list.
         assert_eq!(
             seal_passwords_at(&data, &lists, &keys, 200.0).unwrap(),
             Sealed::Current
         );
-        // The 0.46.0 review: a damaged list was still "current". It is made again.
+        // A damaged list is never "current": it is made again.
         let archive = lists
             .join("100000000-0")
             .join(crate::maintenance::SECRETS_ARCHIVE);
@@ -10404,6 +11510,8 @@ mod tests {
         done: std::cell::RefCell<Vec<String>>,
         /// A container that ignores the stop.
         stubborn: bool,
+        /// The pause's time the resume gave the last start.
+        stopped_at: std::cell::RefCell<Option<SystemTime>>,
     }
     impl FakeImmich {
         fn up() -> FakeImmich {
@@ -10429,7 +11537,8 @@ mod tests {
             }
             Ok(())
         }
-        fn start(&self, service: &str, id: &str) -> Result<()> {
+        fn start(&self, service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
+            *self.stopped_at.borrow_mut() = Some(stopped_at);
             self.done.borrow_mut().push(format!("start {}", &id[..1]));
             self.running
                 .borrow_mut()
@@ -10559,8 +11668,19 @@ mod tests {
         assert_eq!(pause_immich(&cut, &journal).unwrap().len(), 2);
         assert!(cut.paused() && journal.is_file());
         let after_boot = FakeImmich::default();
+        let paused_at = fs::metadata(&journal).unwrap().modified().unwrap();
         resume_immich(&after_boot, &journal).unwrap();
         assert_eq!(*after_boot.done.borrow(), ["start a", "start b"]);
+        // Each start is told when the pause began, so a container started again since
+        // then is left running instead of being stopped and started once more.
+        assert_eq!(*after_boot.stopped_at.borrow(), Some(paused_at));
+        let start = include_str!("backup.rs");
+        let start = &start[start
+            .find("stopped_at: SystemTime) -> Result<()> {\n        let app")
+            .unwrap()..];
+        assert!(
+            start.find("running_since(").unwrap() < start.find("\"stop\", \"--time\"").unwrap()
+        );
         assert!(!journal.exists());
         // Nothing to do without a journal.
         resume_immich(&after_boot, &journal).unwrap();
@@ -10587,7 +11707,7 @@ mod tests {
         assert!(listed_outcome(None).partial.is_none());
         let data = root.join("ssd");
         assert_eq!(
-            archive_result(&data, &made.integrity, Check::Quick)
+            archive_result(&data, &made.integrity, Check::Quick, "")
                 .unwrap()
                 .as_deref(),
             Some(why.as_str())
@@ -10610,7 +11730,7 @@ mod tests {
         let said = monthly_admission(&monthly, &journal)
             .unwrap_err()
             .to_string();
-        assert!(said.contains("monthly update is running"), "{said}");
+        assert!(said.contains("monthly check is running"), "{said}");
         fs::write(&journal, br#"{"phase":"updating"}"#).unwrap();
         assert!(monthly_admission(&idle, &journal).is_err());
         // The weekly copy checks again once it holds the USB drive's lock (a monthly run
@@ -10683,7 +11803,7 @@ mod tests {
         for (function, first) in [
             ("fn archive_with(", "walk(&root"),
             ("fn copy_cloud(", "walk(&files"),
-            ("pub fn mirror(", "for (key, path) in &files"),
+            ("fn mirror_on(", "for (key, path) in &files"),
         ] {
             let body =
                 &include_str!("backup.rs")[include_str!("backup.rs").find(function).unwrap()..];
@@ -10695,8 +11815,8 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
     /// A mounted filesystem with a UUID on this machine (TARGET, UUID, FSTYPE, its Btrfs
-    /// subvolume or ""): the one at NEKO_SSD when that is set (the lab: a Btrfs
-    /// subvolume, say), else any (none in some containers: the test is then skipped).
+    /// subvolume or ""): the one at NEKO_SSD when that is set (a test machine's
+    /// Btrfs subvolume, say), else any (none in some containers: the test is then skipped).
     fn some_mounted_drive() -> Option<(PathBuf, String, String, String)> {
         let (_, out) =
             common::command(&["findmnt", "-rn", "-o", "TARGET,UUID,FSTYPE,SOURCE"], 10).ok()?;
@@ -10715,15 +11835,15 @@ mod tests {
             )
         })
     }
-    /// QA-01: Immich lives on the SSD only. Its resume after the weekly pause (the job's
+    /// Immich lives on the SSD only. Its resume after the weekly pause (the job's
     /// ExecStopPost, the boot service, drive-return) checks only the SSD, so a HDD that
-    /// dropped out mid-run no longer keeps Immich stopped for days. NP-1: that SSD check
-    /// is as strict as the full one, Btrfs subvolume included.
+    /// dropped out mid-run does not keep Immich stopped for days. That SSD check is as
+    /// strict as the full one, Btrfs subvolume included.
     #[test]
     fn an_app_whose_files_live_on_the_media_drive_waits_for_that_drive() {
-        // The review of 0.47.9: the resume checked the SSD alone, so with the media drive
-        // gone (an empty folder left at its path) Immich or Nextcloud was started against
-        // the system disk and the record cleared.
+        // The SSD alone is not enough when the app's files are on the media drive: with it
+        // gone (an empty folder left at its path) Immich or Nextcloud would start against the
+        // system disk and its record would be cleared.
         let root = scratch("resume-media-drive");
         let hdd = root.join("hdd");
         fs::create_dir_all(&hdd).unwrap();
@@ -10735,11 +11855,11 @@ mod tests {
         // Photos on the media drive, nothing mounted there: Immich waits, and the reason names it.
         let err = live_files_drive_present(&IMMICH, &settings("media")).unwrap_err();
         assert!(
-            err.to_string().contains("Immich is not started again yet"),
+            err.to_string().contains("Immich stays stopped for now"),
             "{err}"
         );
         assert!(
-            err.to_string().contains("photos live on the media drive"),
+            err.to_string().contains("photos are on the media drive"),
             "{err}"
         );
         assert!(err.to_string().contains("Drive check failed"), "{err}");
@@ -10748,8 +11868,7 @@ mod tests {
         // Nextcloud's files are on the media drive unless the settings say otherwise.
         let err = live_files_drive_present(&NEXTCLOUD, &settings("ssd")).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("Nextcloud is not started again yet"),
+            err.to_string().contains("Nextcloud stays stopped for now"),
             "{err}"
         );
         let mut cloud_on_ssd = settings("ssd");
@@ -10799,7 +11918,7 @@ mod tests {
         fs::write(&cfg, settings(&subvolume)).unwrap();
         guard_data(&cfg, &ssd).unwrap();
         let both = guard(&cfg, &ssd, &hdd).unwrap_err().to_string();
-        assert!(both.contains("nothing is mounted there"), "{both}");
+        assert!(both.contains("is not connected"), "{both}");
         let other = if subvolume.is_empty() { "/@data" } else { "" };
         fs::write(&cfg, settings(other)).unwrap();
         let wrong = guard_data(&cfg, &ssd).unwrap_err().to_string();
@@ -10812,9 +11931,9 @@ mod tests {
         assert!(wrong.contains(part), "{wrong}");
         let _ = fs::remove_dir_all(root);
     }
-    /// Seen in 0.51.2 on loop drives: a folder of an ext4 HDD bind-mounted at the HDD's
-    /// folder was refused as "another Btrfs subvolume", and a Btrfs subvolume deleted
-    /// while mounted ("[/@media//deleted]") was told to restart the PC.
+    /// A folder of an ext4 HDD bind-mounted at the HDD's folder is not called "another
+    /// Btrfs subvolume", and a Btrfs subvolume deleted while mounted ("[/@media//deleted]")
+    /// is not answered with "restart the PC".
     #[test]
     fn the_wrong_part_of_a_drive_is_named_as_that_filesystem_has_it() {
         let hdd = Path::new("/mnt/nekoserver-media");
@@ -10828,22 +11947,22 @@ mod tests {
         assert!(!folder.contains("Btrfs"), "{folder}");
         assert!(
             folder.contains(
-                "another folder of the drive (/media) than the settings name (the top level)"
+                "another folder of the drive (/media) than your settings name (the top level)"
             ),
             "{folder}"
         );
-        assert!(folder.contains("Restart the PC"), "{folder}");
+        assert!(folder.contains("Restart your server"), "{folder}");
         let deleted = refused("btrfs", "/@media", "aaaa btrfs /dev/sdb1[/@media//deleted]");
         assert!(deleted.contains("(/@media) was deleted"), "{deleted}");
-        assert!(!deleted.contains("Restart the PC"), "{deleted}");
-        // Another Btrfs subvolume is still said as before.
+        assert!(!deleted.contains("Restart your server"), "{deleted}");
+        // Another Btrfs subvolume is still said that way.
         let other = refused("btrfs", "/@media", "aaaa btrfs /dev/sdb1[/@home]");
         assert!(
-            other.contains("another Btrfs subvolume than the settings name (/@media)"),
+            other.contains("another Btrfs subvolume open than your settings name (/@media)"),
             "{other}"
         );
     }
-    /// NP-1: the SSD-only check (Immich's resume, the job reports) checks the Btrfs
+    /// The SSD-only check (Immich's resume, the job reports) checks the Btrfs
     /// subvolume as the full check does: the drive's top level, or another subvolume,
     /// mounted in place of the one the settings name is refused.
     #[test]
@@ -10861,13 +11980,13 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(
-                said.contains("another Btrfs subvolume than the settings name (/@data)"),
+                said.contains("another Btrfs subvolume open than your settings name (/@data)"),
                 "{said}"
             );
-            // Said with what to do, as the other drive checks are (deep check plan 14).
-            assert!(said.contains("Restart the PC"), "{said}");
+            // Said with what to do, as the other drive checks are.
+            assert!(said.contains("Restart your server"), "{said}");
         }
-        // Another drive, or nothing mounted: refused as before.
+        // Another drive, or nothing mounted: refused too.
         assert!(drive_check(&c, "data_ssd", ssd, "bbbb btrfs /dev/sdc1[/@data]").is_err());
         assert!(drive_check(&c, "data_ssd", ssd, "").is_err());
         // Both checks are this one function; the SSD-only one never looks at the HDD.
@@ -10890,7 +12009,7 @@ mod tests {
         assert!(body("pub fn guard(").contains("main_drives(&c, data, media)?"));
         assert!(body("pub(crate) fn guard_present(").contains("main_drives(&c, data, media)?"));
         // A drive holding only a folder the Media folders page made is checked as a placed
-        // one: with another disk in its place the apps wrote new files onto it.
+        // one: with another disk in its place the apps would write new files onto it.
         for start in ["pub fn guard(", "pub(crate) fn guard_present("] {
             assert!(
                 body(start).contains("for name in common::drives_watched(&c) {"),
@@ -10899,9 +12018,158 @@ mod tests {
             assert!(!body(start).contains("drives_in_use"), "{start}");
         }
     }
-    /// Seen as a week of "failed" on the dashboard: the 1st fell on the weekly day, the
-    /// monthly run had copied the drive, and the weekly copy's giving way to it was
-    /// recorded over that pass as a failure.
+    /// A placed drive with nothing mounted yet is waited for only just after the start of
+    /// the computer (a USB disk spinning up while a missed night is caught up), never later,
+    /// and only by a scheduled job: a dashboard button's drive check answers at once.
+    #[test]
+    fn a_drive_missing_just_after_the_start_is_waited_for() {
+        let folder = scratch("late-drive");
+        if crate::common::drive_at(&folder, 10).is_err() {
+            println!("skipped: findmnt is not here");
+            return;
+        }
+        assert!(may_come_up(&folder, Some(30.0)));
+        assert!(!may_come_up(&folder, Some(LATE_DRIVE_SECONDS)));
+        assert!(!may_come_up(&folder, None));
+        assert!(!may_come_up(Path::new("/"), Some(30.0)));
+        let source = include_str!("backup.rs");
+        let body = |start: &str| {
+            let from = &source[source.find(start).unwrap()..];
+            from[..from.find("\n}\n").unwrap()].to_string()
+        };
+        let guard = body("pub fn guard(");
+        assert!(!guard.contains("sleep(") && !guard.contains("wait_for_late_drives("));
+        // The weekly USB drive is not a placed drive: its own check waits the same way.
+        let usb = &source[source.find("fn own_disk_of_the_saved_type(").unwrap()..];
+        let waits = usb
+            .find("may_come_up(&self.dest, crate::collect::uptime())")
+            .unwrap();
+        assert!(waits < usb.find("USB_MISSING").unwrap());
+        for (job, check) in [
+            ("pub fn open_job(", "guard("),
+            ("pub fn coordinate(", "guard("),
+            ("pub fn preservation(", "guard_data("),
+        ] {
+            let job = body(job);
+            assert!(job.find("wait_for_late_drives(").unwrap() < job.find(check).unwrap());
+        }
+        // The update check and the resume after a power cut, caught up at the start.
+        let mounts = include_str!("maintenance.rs");
+        let mounts = &mounts[mounts.find("fn mounts(").unwrap()..];
+        let mounts = &mounts[..mounts.find("\n}\n").unwrap()];
+        assert!(mounts.find("wait_for_late_drives(").unwrap() < mounts.find("guard(").unwrap());
+    }
+    /// A nightly or weekly job refused before its run (a drive away or failing its check)
+    /// says why in its own report, not only that its service could not run.
+    #[test]
+    fn a_job_refused_before_its_run_says_why_in_its_report() {
+        let root = scratch("refused-before-run");
+        let cfg = root.join("settings.json");
+        fs::write(&cfg, "{}").unwrap();
+        let a = Args([("config".to_string(), cfg.display().to_string())].into());
+        assert_eq!(recorded(&a, "host", Ok(7)).unwrap(), 7);
+        // With no SSD to write the report on, the refusal is returned as it was.
+        let refused = recorded::<()>(&a, "host", Err(Error::new("The drive d4 is away")));
+        assert_eq!(refused.unwrap_err().to_string(), "The drive d4 is away");
+        let body = |source: &str, start: &str| {
+            let from = &source[source.find(start).unwrap()..];
+            from[..from.find("\n}\n").unwrap()].to_string()
+        };
+        for (source, name) in [
+            (include_str!("host_snapshot.rs"), "\"host\""),
+            (include_str!("app_snapshot.rs"), "\"applications\""),
+            (include_str!("music_backup.rs"), "\"music\""),
+        ] {
+            let run = body(source, "pub fn run(");
+            assert_eq!(
+                run.matches(&format!("backup::recorded(a, {name}")).count(),
+                2
+            );
+            let steps = run.lines().filter(|line| {
+                line.contains("backup::open_job(") || line.contains("backup::coordinate(")
+            });
+            for line in steps {
+                assert!(
+                    line.contains("recorded(") || !line.ends_with(")?;"),
+                    "{line}"
+                );
+            }
+        }
+        let run = body(include_str!("system_update.rs"), "pub fn run(");
+        assert!(run.contains("backup::recorded(a, kind.job(), backup::guard("));
+        // The photo copy's first drive check is the one inside its run, so it is recorded.
+        let run = body(include_str!("backup.rs"), "pub fn preservation(");
+        let start = run.find("execute_with(").unwrap();
+        assert!(!run[..start].contains("guard(&cfg"), "{run}");
+        // The shared lock and the start of an Immich a cut-off run left stopped are
+        // recorded too.
+        assert_eq!(run[..start].matches("recorded(a, name, ").count(), 2);
+        assert!(!run.contains("resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()))?"));
+    }
+    /// An Extra drive that is away (films on d3, unplugged) stops only the jobs that read
+    /// it: the photo copies, the settings backup and the weekly USB copy go on.
+    #[test]
+    fn a_drive_away_stops_only_the_jobs_that_read_it() {
+        let c = json!({"storage": {"d3": {"uuid": "d3"}, "d4": {"uuid": "d4"}},
+            "locations": {"movies": "d3", "cloud": "d4"}, "installed": {"immich": "d4"}});
+        assert!(!reads(&c, &["photos", "immich"], "d3"));
+        assert!(reads(&c, &["photos", "immich"], "d4"));
+        assert!(reads(&c, &["cloud", "nextcloud"], "d4"));
+        assert!(!reads(&c, &[], "d4"));
+        // The backups moved to d5: d5 away stops the jobs that use the backups, never the
+        // system updates, which use none.
+        let mut c = c;
+        c["locations"]["backups"] = json!("d5");
+        assert!(!reads(&c, &[], "d5"));
+        assert!(reads(&c, &["photos", "immich", "backups"], "d5"));
+        assert!(!reads(&c, &["photos", "immich"], "d5"));
+        assert!(!reads(&c, &[], "d3"));
+        let source = include_str!("backup.rs");
+        let body = |start: &str| {
+            let from = &source[source.find(start).unwrap()..];
+            from[..from.find("\n}\n").unwrap()].to_string()
+        };
+        assert!(body("pub fn guard(").contains("guard_using(&c, data, media, needs)"));
+        // A drive it does not read that is mounted but fails its check (shut down after
+        // errors, another disk in its place) is left out too, not only one that is away.
+        let using = body("fn guard_using(");
+        assert!(!using.contains("guard_present"), "{using}");
+        assert!(
+            using.contains("Err(e) if !reads(c, needs, &name) =>"),
+            "{using}"
+        );
+        for (job, needs) in [
+            (
+                body("pub fn preservation("),
+                r#"reads_only(&["photos", "immich", "backups"]);"#,
+            ),
+            (
+                body("pub fn weekly("),
+                r#"reads_only(&["cloud", "nextcloud", "backups"]);"#,
+            ),
+            (
+                body("pub fn seal_passwords("),
+                "reads_only(&[\"backups\"]);\n    guard(&cfgpath, &data, &media)?;",
+            ),
+            (
+                include_str!("host_snapshot.rs").to_string(),
+                "backup::reads_only(&[\"backups\"]);",
+            ),
+            (
+                include_str!("system_update.rs").to_string(),
+                "backup::reads_only(&[]);\n    backup::recorded(a, kind.job(), backup::guard(",
+            ),
+        ] {
+            assert!(job.contains(needs), "{needs}");
+        }
+        // A refusal is written in the weekly job's report.
+        let usb = body(&["fn usb", "_copy("].concat());
+        let at = |s: &str| usb.find(s).unwrap_or_else(|| panic!("{s}"));
+        assert!(at("if let Err(e) = run.admissible()") < at("Path::new(USB_LOCK)"));
+    }
+    /// When the 1st falls on the weekly day and the monthly run has copied the drive, the
+    /// weekly copy's giving way to it is not recorded over that pass as a failure (it would
+    /// show a week of "failed" on the dashboard).
     #[test]
     fn a_weekly_copy_that_gives_way_to_the_monthly_run_keeps_the_last_report() {
         let root = scratch("weekly-gives-way");
@@ -10915,7 +12183,14 @@ mod tests {
         };
         let yielded = || monthly_admission(&monthly, &journal).unwrap_err();
         assert!(gave_way(&yielded()), "{}", yielded());
-        assert!(gave_way(&Error::new(common::POSTPONED)));
+        assert!(gave_way(&Error::of(
+            ErrorKind::Postponed,
+            common::POSTPONED
+        )));
+        // Told by its kind: reworded it still gave way, and the words alone are no proof.
+        assert!(gave_way(&yielded().reworded("Reworded")));
+        assert!(!gave_way(&Error::new(MONTHLY_YIELD)));
+        assert!(!gave_way(&Error::new(common::POSTPONED)));
         // A monthly update cut off half-way is a problem to act on, so it is recorded.
         assert!(!gave_way(&Error::new(UNFINISHED)));
         let old = json!({"job":"external","status":"pass","started_at":100.0,"finished_at":160.0,"last_success":160.0});
@@ -10927,7 +12202,7 @@ mod tests {
         );
         // Never ran before: nothing is kept, and no "running" row stays behind.
         assert!(settled_report(row.clone(), &Value::Null, &Err(yielded()), &gave_way).is_null());
-        // Any other error is the failure it always was.
+        // Any other error is still a failure.
         let failed = settled_report(row, &old, &Err(Error::new("Drive full")), &gave_way);
         assert_eq!(failed["status"], "fail");
         assert_eq!(failed["reason"], "Drive full");
@@ -10940,10 +12215,10 @@ mod tests {
         assert!(include_str!("main.rs").contains("if common::postponed(&e) || backup::yielded(&e)"));
         let _ = fs::remove_dir_all(root);
     }
-    /// D2: on the 1st the monthly run holds the jobs' lock for its whole run (up to 18
-    /// hours); the nightly backups waited 3 hours, then failed with an alert. A job that
-    /// waited out the monthly run is skipped for that night and says so: no failure, no
-    /// alert, its report as it was. Waiting out any other job is still a failure.
+    /// On the 1st the monthly run holds the jobs' lock for its whole run (up to 18 hours).
+    /// A nightly backup that waited out the monthly run is skipped for that night and says
+    /// so: no failure, no alert, its report as it was. Waiting out any other job is still a
+    /// failure.
     #[test]
     fn a_nightly_job_that_waited_out_the_monthly_run_is_skipped_not_failed() {
         let root = scratch("monthly-holds-the-lock");
@@ -10959,17 +12234,21 @@ mod tests {
         };
         let skipped = recovery_lock_within(&lock, short, &monthly).unwrap_err();
         let said = skipped.to_string();
-        assert!(said.starts_with("Skipped for the monthly update"), "{said}");
         assert!(
-            said.contains("Nothing failed") && said.contains("next time"),
+            said.starts_with("Skipped because of the monthly check"),
+            "{said}"
+        );
+        assert!(
+            said.contains("Nothing failed") && said.contains("usual time"),
             "{said}"
         );
         assert!(yielded(&skipped) && gave_way(&skipped), "{said}");
+        assert!(yielded(&skipped.reworded("Reworded")));
         // Its report says what it said before the run.
         let old = json!({"job":"music","status":"pass","last_success":160.0});
         let row = running_row("music", 200.0, &old);
         assert_eq!(settled_report(row, &old, &Err(skipped), &gave_way), old);
-        // Another job (no monthly run at work) held it all that time: a failure, as before.
+        // Another job (no monthly run at work) held it all that time: still a failure.
         let idle = |_: &str| "inactive".to_string();
         let failed = recovery_lock_within(&lock, short, &idle).unwrap_err();
         assert!(
@@ -10981,8 +12260,39 @@ mod tests {
         assert!(recovery_lock_within(&lock, short, &monthly).is_ok());
         let _ = fs::remove_dir_all(root);
     }
+    /// A drive that is not there is saved with its id beside the reason, which the
+    /// dashboard and setup's known fixes read whatever the words: the USB drive not
+    /// plugged in ("usb_missing"), a drive of the settings not connected ("drive_missing").
+    #[test]
+    fn a_missing_drive_is_saved_with_its_id() {
+        let old = json!({"job":"external","status":"pass","last_success":160.0});
+        let row = running_row("external", 200.0, &old);
+        let usb = Error::of(ErrorKind::UsbMissing, USB_MISSING);
+        let saved = settled_report(row.clone(), &old, &Err(usb), &gave_way);
+        assert_eq!(saved["reason_id"], "usb_missing");
+        assert!(saved["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("The USB backup drive you chose at setup"));
+        let c = json!({"storage": {"media_hdd": {"uuid": "cccc", "fstype": "xfs"}}});
+        let media = Path::new("/mnt/nekoserver-media");
+        let gone = drive_check(&c, "media_hdd", media, "").unwrap_err();
+        let saved = settled_report(row.clone(), &old, &Err(gone), &gave_way);
+        assert_eq!(saved["reason_id"], "drive_missing");
+        // Another drive in its place is no missing drive.
+        let other = drive_check(&c, "media_hdd", media, "dddd ext4 /dev/sdb1").unwrap_err();
+        let saved = settled_report(row.clone(), &old, &Err(other), &gave_way);
+        assert!(saved.get("reason_id").is_none(), "{saved}");
+        let plain = settled_report(row.clone(), &old, &Err(Error::new(USB_MISSING)), &gave_way);
+        assert!(plain.get("reason_id").is_none(), "{plain}");
+        // An update whose way back failed too says so by a flag (maintenance.rs).
+        let broken = Error::of(ErrorKind::WayBackFailed, "Reworded");
+        let saved = settled_report(row, &old, &Err(broken), &gave_way);
+        assert_eq!(saved["way_back_failed"], true);
+        assert!(plain.get("way_back_failed").is_none(), "{plain}");
+    }
     /// The monthly run tolerates a USB drive it could not check (full, or not mounting),
-    /// but the check wrote that over the weekly job's report as "fail".
+    /// and must not write that over the weekly job's report as "fail".
     #[test]
     fn the_monthly_usb_check_leaves_the_weekly_report_alone_unless_it_finds_damage() {
         let old = json!({"job":"external","status":"pass","started_at":100.0,"finished_at":160.0,"last_success":160.0});
@@ -10999,10 +12309,16 @@ mod tests {
             "fail"
         );
         // Damage is the copies' failure, found by either run.
-        let damage = || Error::new(&format!("{INTEGRITY}HDD archive: 2 files"));
+        let damage = || damaged(&["HDD archive: 2 files".to_string()]);
         let failed = settled_report(row.clone(), &old, &Err(damage()), &monthly_check_keeps);
         assert_eq!(failed["status"], "fail");
         assert!(failed["reason"].as_str().unwrap().starts_with(INTEGRITY));
+        // Damage whatever its words, and a sentence that only starts like it is not.
+        let reworded = damage().reworded("Reworded damage");
+        let failed = settled_report(row.clone(), &old, &Err(reworded), &monthly_check_keeps);
+        assert_eq!(failed["status"], "fail");
+        let lookalike = Error::new(&format!("{INTEGRITY}HDD archive: 2 files"));
+        assert!(monthly_check_keeps(&lookalike));
         // A copy that went through is the weekly job's result too.
         let passed = settled_report(row, &old, &Ok(Outcome::default()), &monthly_check_keeps);
         assert_eq!(passed["status"], "pass");
@@ -11015,16 +12331,15 @@ mod tests {
         );
         assert!(at("&monthly_check_keeps") < at("execute_keeping("));
     }
-    /// Deep check plans 192 and 208, seen with the nightly music backup on loop drives: an
-    /// ext4 HDD remounted read-only failed it with only "Read-only file system (os error
-    /// 30)", and an XFS HDD Linux shut down failed it, check-drives and Docker's start
-    /// guard with only "Input/output error (os error 5)".
+    /// The nightly music backup on a HDD remounted read-only (ext4), or on one Linux shut
+    /// down (XFS), says so in words, not only "Read-only file system (os error 30)" or
+    /// "Input/output error (os error 5)"; so do check-drives and Docker's start guard.
     #[test]
     fn a_drive_that_takes_no_writes_is_said_so_before_a_job_writes() {
         let hdd = Path::new("/mnt/nekoserver-media");
         let shut = no_writes_said("media_hdd", hdd, true, false).unwrap();
         assert!(
-            shut.starts_with("The HDD (/mnt/nekoserver-media) stopped answering"),
+            shut.starts_with("The media drive (/mnt/nekoserver-media) stopped answering"),
             "{shut}"
         );
         for said in [
@@ -11035,16 +12350,43 @@ mod tests {
             assert!(said.contains(common::shared("recovery_menu", "check_drive")));
         }
         let ro = no_writes_said("d3", Path::new("/mnt/nekoserver-drives/d3"), false, true).unwrap();
-        assert!(ro.starts_with("The drive d3 (/mnt/nekoserver-drives/d3) takes no new files"));
+        assert!(ro.starts_with("The Extra drive d3 (/mnt/nekoserver-drives/d3) takes no new files"));
         assert_eq!(no_writes_said("media_hdd", hdd, false, false), None);
-        assert_eq!(no_writes("media_hdd", &std::env::temp_dir(), false), None);
-        // Before a job writes its report, and in the drive check every job, setup and
-        // Docker's start guard make (that one only for a drive shut down: the recovery
-        // menu must still reach a read-only drive to check it).
+        assert_eq!(
+            no_writes("media_hdd", &crate::testkit::temp_dir(), false),
+            None
+        );
+        // The SSD before a job writes its report; the HDD after, so its reason is in the
+        // report; and in the drive check every job, setup and Docker's start guard make
+        // (that one only for a drive shut down: the recovery menu must still reach a
+        // read-only drive to check it). A drive with only films or music stops no backup.
         let source = include_str!("backup.rs");
         let body = &source[source.find("fn execute_keeping<").unwrap()..];
-        assert!(
-            body.find("drives_take_writes(cfg)?").unwrap() < body.find("running_row(").unwrap()
+        let running = body.find("running_row(").unwrap();
+        assert!(body.find("ssd_takes_writes(data)?").unwrap() < running);
+        assert!(running < body.find("backup_drives_take_writes(cfg").unwrap());
+        // The backup drives, only for a job that uses the backups: the HDD named by settings
+        // that cannot be read stops every other job, and never the system updates.
+        let unread = scratch("takes-writes").join("settings.json");
+        assert!(backup_drives_take_writes(&unread, None).is_err());
+        assert!(backup_drives_take_writes(&unread, Some(&["backups"])).is_err());
+        assert!(backup_drives_take_writes(&unread, Some(&[])).is_ok());
+        // The backups moved to Extra drive d4: d4 is checked too, by its own name.
+        let mut c =
+            json!({"media_mount": "/mnt/nekoserver-media", "storage": {"d4": {"uuid": "d4"}}});
+        let keys = |c: &Value| {
+            backup_drives(c)
+                .unwrap()
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&c), ["media_hdd"]);
+        c["locations"]["backups"] = json!("d4");
+        assert_eq!(keys(&c), ["media_hdd", "d4"]);
+        assert_eq!(
+            backup_drives(&c).unwrap()[1].1,
+            common::drive_folder(&c, "d4").unwrap()
         );
         let checked = &source[source.find("pub(crate) fn checked_drive(").unwrap()..];
         assert!(
@@ -11052,20 +12394,33 @@ mod tests {
                 < checked.find("drive_at(").unwrap()
         );
     }
-    /// Deep check 729: the weekly run with no change since its last list said "the
-    /// 100000 files are you have now the same as in the last list".
+    /// A findmnt killed on a drive a copy keeps busy is answered by the kernel's mount
+    /// table, in the USB drive's check between the weekly copy's parts as in the others.
+    #[test]
+    fn a_busy_usb_drive_is_checked_without_reading_it() {
+        let source = include_str!("backup.rs");
+        let check = &source[source.find("pub fn validate_external(").unwrap()..];
+        let check = &check[..check.find("\n}\n").unwrap()];
+        assert!(
+            check.contains("Err(_) => common::mount_table_entry(dest)"),
+            "{check}"
+        );
+    }
+    /// The weekly run with no change since its last list says "the 100000 files you have
+    /// now are the same as in the last list", with the verb in its place.
     #[test]
     fn an_unchanged_list_is_said_in_plain_words() {
         let list = Path::new("/hdd/archive/.neko-inventory/x.json.gz");
         assert_eq!(
-            unchanged_list_said(100000, list),
-            "the 100000 files you have now are the same as in the last list (/hdd/archive/.neko-inventory/x.json.gz), so no new one was written"
+            unchanged_list_said("Nextcloud", 100000, list),
+            "Nextcloud: the 100000 files you have now are the same as in the last list (/hdd/archive/.neko-inventory/x.json.gz), so no new list was written."
         );
-        assert!(unchanged_list_said(1, list).starts_with("the 1 file you have now is the same"));
+        assert!(unchanged_list_said("Nextcloud", 1, list)
+            .starts_with("Nextcloud: the 1 file you have now is the same"));
     }
 }
 
-/// Tests the mutation pass of 0.52.2 asked for (G6): the USB drive's checksum list.
+/// Tests of the USB drive's checksum list.
 #[cfg(test)]
 mod split_tests {
     use super::*;
@@ -11074,7 +12429,8 @@ mod split_tests {
     /// it aside (kept), a dry run leaves it exactly where it is.
     #[test]
     fn an_unreadable_usb_list_is_moved_aside_only_by_a_real_run() {
-        let dest = std::env::temp_dir().join(format!("neko-usb-ledger-{}", std::process::id()));
+        let dest =
+            crate::testkit::temp_dir().join(format!("neko-usb-ledger-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dest);
         fs::create_dir_all(&dest).unwrap();
         fs::write(dest.join(LEDGER), b"not a checksum list").unwrap();

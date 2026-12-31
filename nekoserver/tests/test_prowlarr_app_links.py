@@ -1,12 +1,15 @@
 """Setup's links from Prowlarr to Sonarr, Radarr and Lidarr, and qBittorrent added to an
-app as its download client (media-connect.py, split in 0.52.2; mutation test T6).
+app as its download client (media-connect.py).
 
 The apps' API is a small fake that answers like Prowlarr and the Arr apps, and refuses a
 request made with another app's key."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
 import importlib.util
 import io
+import json
+import os
 import sys
 import tempfile
 import unittest
@@ -114,24 +117,24 @@ class ProwlarrLinkTests(unittest.TestCase):
     def test_a_link_prowlarr_refuses_is_named_and_the_others_are_still_made(self):
         apps = FakeApps(refuse_post=('radarr',))
         said, stopped = link_apps(apps, apply=True)
-        self.assertEqual(stopped, 'Prowlarr application connections incomplete: radarr')
+        self.assertEqual(stopped, "Prowlarr couldn't connect to every app: radarr.")
         self.assertIn('radarr: could not link (prowlarr: HTTP 400); check Prowlarr UI', said.splitlines())
         self.assertEqual([p['name'] for p in apps.posted], ['neko-sonarr', 'neko-lidarr'])
 
     def test_an_app_that_does_not_answer_is_said_not_ready(self):
         said, stopped = link_apps(FakeApps(down=('lidarr',)), apply=True)
-        self.assertEqual(stopped, 'Prowlarr application connections incomplete: lidarr')
+        self.assertEqual(stopped, "Prowlarr couldn't connect to every app: lidarr.")
         self.assertIn('lidarr: not ready (lidarr: connection refused)', said.splitlines())
 
     def test_an_app_prowlarr_has_no_definition_for_needs_a_person(self):
         said, stopped = link_apps(FakeApps(definitions=DEFINITIONS[:2]), apply=True)
-        self.assertEqual(stopped, 'Prowlarr application connections incomplete: lidarr')
+        self.assertEqual(stopped, "Prowlarr couldn't connect to every app: lidarr.")
         self.assertIn('lidarr: no matching Prowlarr application definition; manual setup needed', said.splitlines())
 
     def test_a_definition_without_a_key_field_needs_a_person(self):
         keyless = dict(definition('Lidarr'), fields=[{'name': 'prowlarrUrl'}, {'name': 'baseUrl'}])
         said, stopped = link_apps(FakeApps(definitions=DEFINITIONS[:2] + [keyless]), apply=True)
-        self.assertEqual(stopped, 'Prowlarr application connections incomplete: lidarr')
+        self.assertEqual(stopped, "Prowlarr couldn't connect to every app: lidarr.")
         self.assertIn('lidarr: missing provider field apiKey; manual setup needed', said.splitlines())
 
     def test_links_made_before_are_checked_and_kept(self):
@@ -145,7 +148,7 @@ class ProwlarrLinkTests(unittest.TestCase):
     def test_a_link_pointed_elsewhere_by_hand_is_left_for_a_person(self):
         apps = FakeApps(existing=[link('sonarr', base='http://192.168.1.5:8989'), link('radarr'), link('lidarr')])
         said, stopped = link_apps(apps, apply=True)
-        self.assertEqual(stopped, 'Prowlarr application connections incomplete: sonarr')
+        self.assertEqual(stopped, "Prowlarr couldn't connect to every app: sonarr.")
         self.assertIn('sonarr: existing connection differs; review in Prowlarr', said.splitlines())
         self.assertEqual(apps.posted, [])
 
@@ -238,7 +241,7 @@ class DataDriveTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     connect.mounted_ssd(parser, args, {})
                 parser.error.assert_called_once_with(
-                    'Data SSD must be mounted at --data-root (its real path: no links, no //)'
+                    'The apps drive must be open at --data-root (its real path: no links, no //)'
                 )
                 self.assertEqual(connect.mounted_ssd(parser, mock.Mock(data_root=str(drive)), {}), drive)
 
@@ -250,7 +253,7 @@ class DataDriveTests(unittest.TestCase):
             with mock.patch.object(connect.os.path, 'ismount', return_value=False):
                 with self.assertRaises(SystemExit):
                     connect.mounted_ssd(parser, mock.Mock(data_root=tmp), {})
-            parser.error.assert_called_once_with('Data SSD must be mounted at --data-root')
+            parser.error.assert_called_once_with('The apps drive must be open at --data-root')
 
     def test_the_connector_checks_the_drive_before_any_step(self):
         settings = {'data_mount': '/nowhere/nekoserver', 'media': {'services': ['prowlarr', 'sonarr']}}
@@ -262,7 +265,7 @@ class DataDriveTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 connect.main(['--config', '/x/my-settings.json', '--applications'])
         chosen.assert_not_called()
-        self.assertIn('Data SSD must be mounted at --data-root', said.getvalue())
+        self.assertIn('The apps drive must be open at --data-root', said.getvalue())
 
 
 class StepTests(unittest.TestCase):
@@ -271,18 +274,19 @@ class StepTests(unittest.TestCase):
     def run_steps(self, selected, stop=None):
         ran = []
 
-        def step(label):
+        def step(label, needs):
             def action():
                 if label == stop:
                     raise KeyboardInterrupt
                 ran.append(label)
 
-            return label, action
+            return label, action, needs
 
+        needs = {'indexers': 'prowlarr', 'applications': 'prowlarr', connect.CLIENTS_STEP: 'qbittorrent'}
         labels = ['indexers', 'applications', connect.CLIENTS_STEP, 'pass on login']
         said = io.StringIO()
         with contextlib.redirect_stderr(said):
-            failed = connect.run_actions([step(label) for label in labels], selected)
+            failed = connect.run_actions([step(label, needs.get(label)) for label in labels], selected)
         return ran, failed, said.getvalue().splitlines()
 
     def test_without_prowlarr_its_two_steps_say_so_and_the_rest_run(self):
@@ -302,6 +306,56 @@ class StepTests(unittest.TestCase):
         self.assertEqual(ran, ['indexers', 'applications', 'pass on login'])
         self.assertEqual(failed, [connect.CLIENTS_STEP])
         self.assertEqual(said, [f'{connect.CLIENTS_STEP}: incomplete (qBittorrent is not selected for deployment)'])
+
+    def test_a_step_needs_its_app_by_its_mark_whatever_its_label(self):
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            failed = connect.run_actions([('Downloads', lambda: None, 'qbittorrent')], ['prowlarr'])
+        self.assertEqual(failed, ['Downloads'])
+        self.assertIn('qBittorrent is not selected for deployment', said.getvalue())
+
+    def test_what_could_not_be_done_is_written_for_the_media_folders_page(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(connect, 'PROBLEMS', []):
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                connect.problem('Radarr: its library folder is not set up. No answer')
+            connect.problems_written(Path(folder) / 'problems.json')
+            written = json.loads((Path(folder) / 'problems.json').read_text())
+        self.assertEqual(written, ['Radarr: its library folder is not set up. No answer'])
+        self.assertEqual(said.getvalue(), 'Radarr: its library folder is not set up. No answer\n')
+
+    def test_the_problems_file_is_taken_only_inside_the_temporary_folder(self):
+        parser = connect.arguments()
+        with tempfile.TemporaryDirectory() as folder:
+            top = Path(os.path.realpath(folder))
+            temporary, outside = top / 'tmp', top / 'tmp-other'
+            temporary.mkdir()
+            outside.mkdir()
+            (temporary / 'link').symlink_to(outside)
+            with mock.patch.object(connect.tempfile, 'gettempdir', return_value=str(temporary)):
+                inside = temporary / 'made' / 'problems.json'
+                self.assertEqual(connect.problems_file(parser, str(inside)), str(inside))
+                self.assertIsNone(connect.problems_file(parser, None))
+                for refused in (
+                    f'{outside}/problems.json',
+                    f'{temporary}/../problems.json',
+                    f'{temporary}/link/problems.json',
+                    str(temporary),
+                ):
+                    said = io.StringIO()
+                    with self.subTest(refused), contextlib.redirect_stderr(said):
+                        with self.assertRaises(SystemExit) as stopped:
+                            connect.problems_file(parser, refused)
+                        self.assertEqual(stopped.exception.code, 2)
+                        self.assertIn(f'The --problems file must be inside {temporary}', said.getvalue())
+
+    def test_a_refused_problems_file_stops_before_anything_is_read_or_connected(self):
+        with (
+            mock.patch.object(connect, 'read_settings') as read,
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
+            connect.main(['--root-folders', '--apply', '--problems', '/etc/nekoserver-problems.json'])
+        read.assert_not_called()
 
     def test_ctrl_c_in_one_step_stops_the_steps_after_it(self):
         ran, failed, said = self.run_steps(['prowlarr', 'qbittorrent'], stop='applications')

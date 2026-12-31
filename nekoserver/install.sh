@@ -28,45 +28,72 @@ worth_retrying() {
     grep -qE "$stale_pattern" "$log"
   fi
 }
+# The longest one refresh of the package lists may take, in seconds (host.py allows its own
+# as long): without name lookup, apt-get can wait for ever for an answer.
+lists_limit=1200
+limited=() # what retrying runs its command with; refresh_lists puts its time limit here
+# timeout's exit codes for a command it stopped, or had to kill.
+out_of_time() {
+  local code=$1
+  ((${#limited[@]} && (code == 124 || code == 137)))
+}
 retrying() {
-  local program="$1" attempt=1 waited=0 code output
+  local program="$1" attempt=1 waited=0 code output broken off='its line under /etc/apt/sources.list.d/'
   output=$(mktemp)
   while :; do
     # (In a || list, so a failure here is judged below instead of ending the script.)
     # In English, as host.py runs them: the patterns above read what they say, and on a
-    # PC in German apt says "Fehlschlag beim Holen von" (deep check 829).
+    # PC in German apt would say "Fehlschlag beim Holen von" instead.
     {
-      LC_ALL=C LANGUAGE=C "$@" 2>&1 | tee "$output"
+      LC_ALL=C LANGUAGE=C "${limited[@]}" "$@" 2>&1 | tee "$output"
       code=${PIPESTATUS[0]}
     } || true
-    if ((code != 0 && waited < 600)) && grep -qiE "$busy_pattern" "$output"; then
+    if ((code != 0 && waited < 600)) && ! out_of_time "$code" && grep -qiE "$busy_pattern" "$output"; then
       ((waited)) || echo 'Another program is installing or updating packages; waiting for it to finish (up to 10 minutes)...'
       sleep 20
       waited=$((waited + 20))
       continue
     fi
-    if ((attempt == 3)) || ! worth_retrying "$code" "$output"; then
+    if ((attempt == 3)) || out_of_time "$code" || ! worth_retrying "$code" "$output"; then
       break
     fi
     echo "The package source did not answer; trying again in 20 seconds ($((attempt + 1)) of 3)..."
     sleep 20
     attempt=$((attempt + 1))
   done
-  if ((code == 0)) && grep -qE "$stale_pattern" "$output"; then
+  if out_of_time "$code"; then
+    echo "Refreshing the package lists took more than $((lists_limit / 60)) minutes, so setup stopped it and goes on with the lists from before, which may be out of date. If installing fails next, check that this server is online, then run setup again."
+    code=0
+  elif ((code == 0)) && grep -qE "$stale_pattern" "$output"; then
     # apt says "Hit:" or "Get:" for each source that answered: with none, none did.
     if grep -qE '^(Hit|Get):' "$output"; then
       echo 'Some package sources could not be reached (the lines above say which); going on with their lists from before.'
     else
-      echo 'None of the package sources could be reached (the lines above say why); going on with the lists from before, which may be out of date. If installing fails next, check that this PC is online, then run setup again.'
+      echo 'None of the package sources could be reached (the lines above say why); going on with the lists from before, which may be out of date. If installing fails next, check that this server is online, then run setup again.'
     fi
   fi
-  if grep -qiE "$clock_pattern" "$output"; then
-    echo "This PC's clock looks wrong (check the date and time with  timedatectl): let the network set it (sudo timedatectl set-ntp true), wait a minute, then run  sudo bash install.sh  again." >&2
+  # The sources a failure names: apt's "E: The repository '...' does not have a Release
+  # file" (an extra source with nothing for this version of the system) or "... is not
+  # signed" (its signing key expired), dnf's "Failed to download metadata for repo '...'".
+  broken=''
+  if ((code != 0)) && [[ "$program" != env ]]; then
+    broken=$(grep -oE "(^E: The repository|for repo(sitory)?) ['\"][^'\"]+['\"]" "$output" | grep -oE "['\"][^'\"]+['\"]" | sort -u | paste -sd ' ' -) || true
+  fi
+  if [[ -n "$broken" && "$program" == apt-get ]] && grep -qE '^(Hit|Get):' "$output" && ! grep -E '^E: ' "$output" | grep -qv "^E: The repository '"; then
+    # apt refreshed every other source and leaves the broken one out: going on, as for
+    # zypper's skipped repositories.
+    echo "The package source $broken is broken (the lines above say why) and was left out; going on with the other sources. Turn it off ($off) if you no longer need it." >&2
+    code=0
+  elif grep -qiE "$clock_pattern" "$output"; then
+    echo "This server's clock looks wrong (check the date and time with  timedatectl): let the network set it (sudo timedatectl set-ntp true), wait a minute, then run  sudo bash install.sh  again." >&2
+  elif [[ -n "$broken" ]]; then
+    [[ "$program" != dnf ]] || off='enabled=0 in its file under /etc/yum.repos.d/'
+    echo "Setup stopped because the package source $broken failed (the lines above say why). Check that this server is online; if it is, that source is broken (an extra one left from an older system, or one whose signing key expired): turn it off ($off), then run  sudo bash install.sh  again." >&2
   elif ((code != 0)) && [[ "$program" != env ]] && worth_retrying "$code" "$output"; then
-    # Three tries and the source still did not answer: setup ended on the package
-    # manager's own lines alone (apt's say "Failed to fetch"), with nothing on what to do.
+    # Three tries and the source still did not answer: say what to do, not only the package
+    # manager's own lines (apt's say "Failed to fetch").
     # (zypper runs as env ...: zypper_run judges its codes and says them itself.)
-    echo 'The package source still did not answer after 3 tries, so setup stopped here. Check that this PC is online, and that its network does not block the site named above, then run  sudo bash install.sh  again.' >&2
+    echo 'The package source still did not answer after 3 tries, so setup stopped here. Check that this server is online, and that its network does not block the site named above, then run  sudo bash install.sh  again.' >&2
   fi
   rm -f -- "$output"
   return "$code"
@@ -97,6 +124,43 @@ zypper_run() {
   rm -f -- "$output"
   return "$code"
 }
+# Refreshes the package lists only; upgrading the rest of the system stays your own routine.
+# (Arch has no such step: it refreshes with its full update.)
+refresh_lists() {
+  local waited=0 limited=(timeout --kill-after=60)
+  # At a terminal, Ctrl+C must still reach the package manager.
+  [[ ! -t 0 ]] || limited+=(--foreground)
+  limited+=("$lists_limit")
+  case "$family" in
+    debian)
+      # Debian and Ubuntu also refresh the lists themselves now and then (apt-daily),
+      # holding the lists' lock a minute or two: apt-get waits for dpkg's lock, not for
+      # that one.
+      while apt_lists_busy && ((waited < 600)); do
+        ((waited)) || echo 'The system is refreshing its package lists itself; waiting for it to finish (up to 10 minutes)...'
+        sleep 5
+        waited=$((waited + 5))
+      done
+      echo 'Refreshing the package lists (apt-get update).'
+      retrying apt-get "${apt_wait[@]}" update
+      ;;
+    fedora | rhel)
+      echo 'Refreshing the package lists (dnf makecache).'
+      retrying dnf -q makecache
+      ;;
+    suse)
+      # zypper_run waits for another zypper or YaST, up to 10 minutes, instead of
+      # failing at once.
+      echo 'Refreshing the package lists (zypper refresh).'
+      zypper_run --quiet refresh
+      ;;
+    arch) ;; # nothing to do: it refreshes with its full update
+    *)
+      echo "Setup cannot refresh the package lists: it does not know the system family '$family'." >&2
+      return 1
+      ;;
+  esac
+}
 # Nothing has pacman's lock open: libalpm, which pacman and the graphical updaters use,
 # keeps it open while it works, so a lock no program has open was left by a pacman that
 # was cut off (killed, or the PC lost power) and nothing would ever remove it.
@@ -106,14 +170,34 @@ pacman_lock_abandoned() {
 # Why a step before the wizard stopped setup (the apps' packages: a site that could not
 # be reached, say). host.py writes it to this file; on the way out it is shown in the
 # setup window as well, on a PC with a desktop, since the window itself opens only once
-# these steps are done.
+# these steps are done. Never for an upgrade or an add from the dashboard
+# (NEKOSERVER_KEEP_SYSTEM): nobody is at the PC, and that page says what happened.
 stop_note=''
 show_stop_note() {
   local code=$?
-  if ((code != 0)) && [[ -s "$stop_note" ]]; then
+  if ((code != 0)) && [[ -s "$stop_note" && -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
     python3 "$ROOT/setup_gui.py" stopped "$stop_note" || true
   fi
   rm -f -- "$stop_note"
+}
+# The release's ready-made runtime put in this folder (native_runtime.py); its exit code
+# is kept, 2 when it could not be downloaded.
+take_release_build() {
+  taken=0
+  python3 "$ROOT/native_runtime.py" take-release-build || taken=$?
+  return "$taken"
+}
+# The build tools could not be installed; host.py said why. When they were needed only
+# because the ready-made runtime could not be downloaded (a short network problem, say),
+# the next run downloads it again: said last, so an upgrade from the dashboard is not
+# taken as refused until a run in a terminal (Arch's new packages, which the update night
+# never tries again). Otherwise host.py's own reason stays last, and Ctrl+C ends quietly.
+no_build_tools() {
+  local code=$?
+  if [[ "$taken" == 2 && "$code" != 130 ]]; then
+    echo "The release's ready-made background program could not be downloaded, and the tools to build it could not be installed (above). The next run tries the download again." >&2
+  fi
+  exit "$code"
 }
 # Where the system update downloads packages; its disk is checked before updating.
 system_path=/var/cache/pacman
@@ -159,8 +243,8 @@ if "$apply" && "$readonly_mode"; then
   echo 'Use --apply separately from --check, --dry-run, or --help.' >&2
   exit 2
 fi
-# The processor first, for --check too: it said "Configuration ... valid" on an ARM
-# board that setup itself then refused (deep check 297).
+# The processor first, for --check too, so --check never calls a configuration valid on
+# a board that setup itself would refuse.
 machine=$(uname -m)
 if ! "$help" && [[ "$machine" != x86_64 ]]; then
   # What kind of computer that is, in words (i686 is an older 32-bit PC, not an ARM board).
@@ -186,7 +270,7 @@ if "$apply"; then
       echo 'Run it with doas:  doas bash install.sh' >&2
     else
       # Debian set up with a root password has no sudo at first.
-      echo 'Setup needs administrator rights, and this PC has no sudo yet. Become root with  su -  (it asks for the root password), then either:' >&2
+      echo 'Setup needs administrator rights, and this server has no sudo yet. Become root with  su -  (it asks for the root password), then either:' >&2
       if command -v apt-get >/dev/null; then
         echo "  install sudo:  apt install sudo  and  usermod -aG sudo $(id -un)  then log out, log in again and run  sudo bash install.sh  here, or" >&2
       else
@@ -309,9 +393,10 @@ if "$apply"; then
     exit 1
   fi
   if [[ "$family" == debian && -e /run/reboot-required ]]; then
-    # An earlier update is only finished after a restart; change no service before it.
-    echo 'An earlier system update needs a restart first.' >&2
-    echo 'Restart the PC now (sudo reboot), then run  sudo bash install.sh  again.' >&2
+    # A system update is only finished after a restart; change no service before it. It can
+    # be one setup itself installed on an earlier run (capabilities.py RESTART_FIRST).
+    echo 'NekoServer setup cannot run on this server yet.' >&2
+    echo 'A restart is needed first. A Linux update, which can be one setup itself has just installed, changed parts of Linux that only take effect after a restart, and setup cannot continue safely before then. Restart this server (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.' >&2
     exit 3
   fi
   if [[ "$family" == debian ]] && ! "$recover" && command -v python3 >/dev/null; then
@@ -324,12 +409,12 @@ if "$apply"; then
     # Only an unfinished monthly update, finished by this release: its runtime is built
     # (when needed) and its resume run; no system update, package or other step.
     if [[ ! -e /etc/nekoserver-backups/maintenance-resume.json ]]; then
-      echo 'No monthly update is waiting to be finished. Run  sudo bash install.sh  as usual.'
+      echo 'No app update is waiting to be finished. Run  sudo bash install.sh  as usual.'
       exit 0
     fi
-    if python3 "$ROOT/native_runtime.py" needs-build && ! python3 "$ROOT/native_runtime.py" take-release-build; then
-      echo "Building this release's background program to finish the monthly update (needs the internet)."
-      python3 "$ROOT/host.py" toolchain
+    if python3 "$ROOT/native_runtime.py" needs-build && ! take_release_build; then
+      echo "Building this release's background program to finish the app update that stopped half way (needs the internet)."
+      python3 "$ROOT/host.py" toolchain || no_build_tools
       NEKOSERVER_BUILD_AS_ROOT=1 python3 "$ROOT/runtime/build.py"
     fi
     # (set -e ends the script with its failure; the one setup start stays at the end.)
@@ -339,7 +424,7 @@ if "$apply"; then
   # A drive move at work (or cut off) runs setup itself, with NEKOSERVER_KEEP_SYSTEM; a
   # setup started by hand meanwhile could start apps on a drive half switched.
   if [[ -e /etc/nekoserver-backups/migrate.json && -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
-    echo "A drive move is not finished (/etc/nekoserver-backups/migrate.json). Finish it with  sudo python3 migrate.py resume  (it runs setup itself)." >&2
+    echo "A drive move stopped half way (/etc/nekoserver-backups/migrate.json). Finish it with  sudo python3 migrate.py resume  (it runs setup itself)." >&2
     exit 1
   fi
   # The same for a NekoServer upgrade at work (runtime/src/shared.json recovery.upgrade
@@ -350,10 +435,10 @@ if "$apply"; then
   # A record with nothing at work is one the upgrade left to you (its way back did not
   # pass: it says to run setup), or whose resume could not start (a drive missing): setup
   # by hand is the way on, and closes the record once the server passes its check
-  # (upgrade.settle_after_setup). It stopped here too, so that advice led nowhere.
+  # (upgrade.settle_after_setup), so it must not stop here.
   if ! "$recover" && [[ -e /etc/nekoserver-backups/upgrade.json && -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]] &&
     ! flock -n /run/nekoserver-operation.lock true; then
-    echo 'A NekoServer upgrade is at work (the Updates page of the dashboard shows how far it is). Let it finish, then run  sudo bash install.sh  again.' >&2
+    echo 'A NekoServer upgrade is running (the Updates page of the dashboard shows how far it is). Let it finish, then run  sudo bash install.sh  again.' >&2
     exit 1
   fi
   if ! "$recover" && [[ -e /etc/nekoserver-backups/maintenance-resume.json ]]; then
@@ -368,8 +453,8 @@ if "$apply"; then
       exit 1
     fi
   fi
-  # Is this folder the newest release? A folder never brought up to date (git pull)
-  # holds the release it was downloaded as, and setup then found no update to offer
+  # Is this folder the newest release? A folder never brought up to date holds the
+  # release it was downloaded as, and setup then finds no update to offer
   # (release_folder.py). Asked at a terminal only: never in a dashboard upgrade
   # (NEKOSERVER_KEEP_SYSTEM), nor again after the folder was just updated.
   if ! "$recover" && ! "$finish" && [[ -t 0 && -z "${NEKOSERVER_KEEP_SYSTEM:-}${NEKOSERVER_RELEASE_CHECKED:-}" ]] &&
@@ -379,6 +464,19 @@ if "$apply"; then
     if ((code == 10)); then
       NEKOSERVER_RELEASE_CHECKED=1 exec bash "$ROOT/install.sh" "$@"
     fi
+    # Nobody answered for an hour: setup stops rather than wait another hour at its next question.
+    if ((code == 11)); then
+      exit 0
+    fi
+  fi
+  # Never an older release over a newer one the dashboard or an update night installed
+  # (release_folder.py server-newer). Not while an upgrade's record is open: setup by hand
+  # is then the way on or back, from whichever release the record says. A Python older
+  # than 3.11 cannot run it, and no NekoServer runs there yet: setup installs a newer one.
+  if ! "$recover" && [[ -z "${NEKOSERVER_KEEP_SYSTEM:-}" && ! -e /etc/nekoserver-backups/upgrade.json ]] &&
+    command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null &&
+    ! python3 "$ROOT/release_folder.py" server-newer; then
+    exit 1
   fi
   if ! "$recover"; then
     # The update and packages go on the system disk; the apps and data go on the SSD
@@ -392,44 +490,27 @@ if "$apply"; then
       system_free=$(printf '%s\n' "$df_output" | tail -n 1 | tr -dc '0-9')
     fi
     if [[ -z "$system_free" ]]; then
-      echo "Could not measure the free space on the system disk ($system_path); continuing." >&2
+      echo "Could not measure the free space on the system drive ($system_path); going on." >&2
       echo 'Make sure at least 5 GB is free there before the update.' >&2
     elif ((system_free < 5120)); then
-      echo "The system disk has only $((system_free / 1024)) GB free. The system update and the packages" >&2
-      echo 'need at least 5 GB there (your apps and files go on the SSD and HDD instead).' >&2
+      echo "The system drive has only $((system_free / 1024)) GB free. The Linux update and the packages" >&2
+      echo 'need at least 5 GB there (your apps and files go on the apps drive and the media drive instead).' >&2
       echo "Free some space (for example: $clean_hint), then run  sudo bash install.sh  again." >&2
       exit 1
     fi
     # Recovery skips this so restoring never depends on the network.
     if ! "$recover" && command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
-      # What setup cannot run without (SELinux enforcing, an older systemd, a pending
-      # restart), said before the system update when Python is already here; with
+      # What setup cannot run without (an older systemd, a pending restart, SELinux
+      # enforcing outside Fedora, RHEL and openSUSE), said before the system update when Python is already here; with
       # no Python yet, it is said as soon as it is installed (below).
       python3 "$ROOT/capabilities.py" preflight || exit 1
     fi
-    if [[ "$family" == debian ]]; then
-      # Debian and Ubuntu: refresh the package lists only and install just what is
-      # needed. Upgrading the rest of the system stays your own routine.
-      # They also refresh the lists themselves now and then (apt-daily), holding the
-      # lists' lock a minute or two: apt-get waits for dpkg's lock, not for that one.
-      waited=0
-      while apt_lists_busy && ((waited < 600)); do
-        ((waited)) || echo 'The system is refreshing its package lists itself; waiting for it to finish (up to 10 minutes)...'
-        sleep 5
-        waited=$((waited + 5))
-      done
-      echo 'Refreshing the package lists (apt-get update).'
-      retrying apt-get "${apt_wait[@]}" update
-    elif [[ "$family" == fedora || "$family" == rhel ]]; then
-      # Fedora and RHEL: refresh the package lists only, as on Debian; upgrading the
-      # rest of the system stays your own routine.
-      echo 'Refreshing the package lists (dnf makecache).'
-      retrying dnf -q makecache
-    elif [[ "$family" == suse ]]; then
-      # openSUSE: the same (zypper_run waits for another zypper or YaST, up to 10
-      # minutes, instead of failing at once).
-      echo 'Refreshing the package lists (zypper refresh).'
-      zypper_run --quiet refresh
+    if [[ "$family" != arch ]]; then
+      # Install just what is needed. A run from the dashboard (an upgrade, a drive change,
+      # an app added) refreshes the lists only when a package is missing (below): most need
+      # none, and after a power cut during a move the apps are off until this run ends.
+      # (Before the apps' packages, host.py or the package manager refreshes them itself.)
+      [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]] || refresh_lists
     elif [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
       # An upgrade of NekoServer started from the dashboard (upgrade.py) leaves the
       # system alone: Arch updates only as a whole, and that is a system update of its
@@ -477,7 +558,7 @@ if "$apply"; then
       if [[ ! -d "/usr/lib/modules/$(uname -r)" ]]; then
         echo
         echo 'A new Linux kernel was installed by the update.'
-        echo 'Restart the PC now (sudo reboot), then run  sudo bash install.sh  again.'
+        echo 'Restart this server now (sudo reboot), then run  sudo bash install.sh  again.'
         echo 'The system packages were updated; nothing of NekoServer was set up yet. It starts from here next time.'
         exit 3
       fi
@@ -534,6 +615,7 @@ if "$apply"; then
     packages+=("${certificates[@]}")
   fi
   if ((${#packages[@]})); then
+    [[ -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]] || refresh_lists
     printf 'Checking repository availability for missing prerequisites: %s\n' "${packages[*]}"
     # Check the complete set before changing anything.
     if [[ "$family" == debian ]]; then
@@ -544,7 +626,7 @@ if "$apply"; then
     elif [[ "$family" == suse ]]; then
       zypper_run install --no-recommends "${packages[@]}"
     elif [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
-      echo "This release needs packages this system does not have yet (${packages[*]}). On Arch they come only with a full system update, which a NekoServer upgrade from the dashboard does not do. Run  sudo bash install.sh  in a terminal: it updates the system first." >&2
+      echo "This release needs packages this system does not have yet (${packages[*]}). On Arch they come only with a full Linux update, which a NekoServer upgrade from the dashboard does not do. Run  sudo bash install.sh  in a terminal: it updates the system first." >&2
       exit 4
     else
       pacman -Si -- "${packages[@]}" >/dev/null
@@ -596,8 +678,8 @@ if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
   exit 1
 fi
 if "$apply" && ! "$recover"; then
-  # What setup cannot run without (SELinux enforcing, an older systemd, a restart an
-  # update is waiting for): said now, before minutes of installing and building.
+  # What setup cannot run without (an older systemd, a restart an update is waiting
+  # for, SELinux enforcing outside Fedora, RHEL and openSUSE): said now, before minutes of installing and building.
   python3 "$ROOT/capabilities.py" preflight || exit 1
 fi
 if "$apply" && "$full"; then
@@ -614,12 +696,12 @@ fi
 # The release build's runtime is downloaded when it matches this folder's sources
 # exactly (native_runtime.take_release_build); otherwise it is compiled here.
 if "$apply" && ! "$recover" && python3 "$ROOT/native_runtime.py" needs-build &&
-  ! python3 "$ROOT/native_runtime.py" take-release-build; then
+  ! take_release_build; then
   # NekoServer's own background program (the Rust runtime) is built here, on this PC,
   # the first time and after each update: git keeps its sources, not the binary.
-  echo "Building NekoServer's background program for this PC."
-  echo 'Setup installs the build tools it needs, then compiles the runtime. This can take several minutes and needs internet access.'
-  python3 "$ROOT/host.py" toolchain
+  echo "Building NekoServer's background program for this server."
+  echo 'Setup installs the build tools it needs, then compiles the program. This can take several minutes and needs internet access.'
+  python3 "$ROOT/host.py" toolchain || no_build_tools
   builder=''
   if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] && [[ "$(stat -c %U "$ROOT")" == "$SUDO_USER" ]]; then
     # The release folder is the person's own: built as them, with their cargo cache.

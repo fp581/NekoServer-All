@@ -1,3 +1,4 @@
+use crate::words::{counted, filled, listed, Forms, How, Technical};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,111 +21,358 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+/// What went wrong, for the code that decides what to do about it: retry, wait, skip
+/// quietly or fail. The words of an error are for people only and may be reworded or
+/// translated, so no decision is ever taken by reading them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorKind {
+    /// Any other failure.
+    #[default]
+    Other,
+    /// The job gave way to setup or to a change on the Drives or Media folders page, an
+    /// upgrade or a drive move (POSTPONED, POSTPONED_FOR_WORK): no failure.
+    Postponed,
+    /// The job gave way to the monthly run (backup.rs MONTHLY_YIELD, MONTHLY_SKIP).
+    GaveWayToMonthly,
+    /// A backup copy failed its checksum check (backup.rs INTEGRITY): damage.
+    BackupDamaged,
+    /// The monthly run's night ended (maintenance.rs `night_was_over`), and whether before
+    /// the apps were stopped (NIGHT_BEFORE_STOP: nothing was changed).
+    NightEnded,
+    NightEndedBeforeStop,
+    /// Nextcloud could not write its test file (maintenance/nextcloud_probe.rs).
+    ProbeFailed,
+    /// No apps are selected for the monthly check (maintenance.rs NO_APPS).
+    NoApps,
+    /// The drive written to is full (ENOSPC, EDQUOT).
+    DriveFull,
+    /// The alert server was not reached at all (UNREACHED).
+    Unreached,
+    /// Another job holds the lock (LOCK_BUSY).
+    LockBusy,
+    /// A job waited its whole time for another job's lock (WAITED_OUT).
+    WaitedOut,
+    /// A program was stopped at NekoServer's time limit for it (TIME_LIMIT_FOR_IT).
+    TimedOut,
+    /// The configured home network is not active (startup.rs LAN_GONE).
+    LanGone,
+    /// An app's API did not answer yet: it may still be starting (media.rs STARTING).
+    NotReady,
+    /// An app's API answered 404 (media.rs NOT_THERE).
+    NotThere,
+    /// An app's API refused NekoServer's key (media.rs REJECTED).
+    Rejected,
+    /// A folder holds more files than NekoServer lists (host_snapshot.rs TOO_MANY).
+    TooMany,
+    /// A file changed or was disconnected while it was copied (backup.rs): in use, next run.
+    SourceChanged,
+    /// A program NekoServer ran ended with an error (`failed`): its own words are in
+    /// `Error::program_said`.
+    ProgramFailed,
+    /// The USB backup drive is not plugged in (backup.rs USB_MISSING).
+    UsbMissing,
+    /// A drive of the settings is not connected: nothing is mounted where it belongs
+    /// (backup.rs `drive_check`).
+    DriveMissing,
+    /// An update or check failed, and putting things back as they were failed too
+    /// (maintenance.rs): the report says so ("way_back_failed").
+    WayBackFailed,
+    /// An app did not stop cleanly for its backup, so nothing was copied (app_snapshot.rs).
+    AppNotStopped,
+}
 #[derive(Debug)]
-pub struct Error(String);
+pub struct Error {
+    kind: ErrorKind,
+    text: String,
+    /// What the program that failed said (its error output, `failed`), apart from
+    /// NekoServer's words around it: a decision on another program's own words reads
+    /// only these. Empty for NekoServer's own failures.
+    program_said: String,
+    /// The code that program ended with (`failed`), None for any other failure.
+    exit_code: Option<i32>,
+}
 impl Error {
     pub fn new(s: &str) -> Self {
-        Self(s.into())
+        Self::of(ErrorKind::Other, s)
+    }
+    /// An error of `kind`, said in `text`.
+    pub fn of(kind: ErrorKind, text: &str) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            program_said: String::new(),
+            exit_code: None,
+        }
+    }
+    /// A program's failure (ProgramFailed) said in `text`, the program's own words
+    /// being `said`.
+    pub fn by_program(text: &str, said: &str) -> Self {
+        Self {
+            program_said: said.into(),
+            ..Self::of(ErrorKind::ProgramFailed, text)
+        }
+    }
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+    pub fn is(&self, kind: ErrorKind) -> bool {
+        self.kind == kind
+    }
+    /// What the failed program said (see `program_said`), "" when no program said it.
+    pub fn program_said(&self) -> &str {
+        &self.program_said
+    }
+    /// The code the failed program ended with (see `exit_code`).
+    pub fn exit_code(&self) -> Option<i32> {
+        self.exit_code
+    }
+    /// The same failure said in other words (a wrapper adding what was being done): its
+    /// kind and the program's own words stay, so the decision about it does not change.
+    pub fn reworded(&self, text: &str) -> Self {
+        self.of_kind(self.kind, text)
+    }
+    /// The same failure as one of `kind`, said in `text`: what the program said and the
+    /// code it ended with stay.
+    pub fn of_kind(&self, kind: ErrorKind, text: &str) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            program_said: self.program_said.clone(),
+            exit_code: self.exit_code,
+        }
     }
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 impl std::error::Error for Error {}
 impl From<std::io::Error> for Error {
-    // The system's own reason ("No space left on device") is kept: without it a full or
-    // failing drive read as an unexplained failure.
+    // The system's own reason ("No space left on device") is kept, so a full or failing
+    // drive is never reported as an unexplained failure.
     fn from(e: std::io::Error) -> Self {
-        // A full drive is said in words with what to do (the job's stage says which
-        // drive): a backup drive nearly full for weeks showed only "Filesystem or process
-        // operation failed: No space left on device (os error 28)" (deep check 217).
+        // A full drive is said in plain words with what to do (the job's stage says which
+        // drive), instead of only "No space left on device (os error 28)".
         if matches!(e.raw_os_error(), Some(libc::ENOSPC) | Some(libc::EDQUOT)) {
-            return Self(format!(
-                "{DRIVE_FULL} ({e}): make room on it, or move to a bigger drive"
-            ));
+            return Self::of(
+                ErrorKind::DriveFull,
+                &filled(
+                    "{full} ({error}). Free up space on it, or move to a bigger drive",
+                    &[("full", &DRIVE_FULL), ("error", &e)],
+                ),
+            );
         }
-        Self(format!("Filesystem or process operation failed: {e}"))
+        Self::new(&filled(
+            "Your server couldn't read or save a file, or start a program: {error}",
+            &[("error", &e)],
+        ))
     }
 }
 /// How the error of a full drive begins (see From<std::io::Error>).
-const DRIVE_FULL: &str = "The drive it was writing to is full";
+const DRIVE_FULL: &str = "The drive NekoServer was saving to is full";
 /// Whether `e` says that the drive written to is full.
 pub fn drive_full(e: &Error) -> bool {
-    e.0.starts_with(DRIVE_FULL)
+    e.is(ErrorKind::DriveFull)
 }
 impl From<serde_json::Error> for Error {
     // The parser's own reason is kept ("expected value at line 1 column 1"); what is read
     // from a file goes through json_from or settings_json, which name the file too.
     fn from(e: serde_json::Error) -> Self {
-        Self(format!("Invalid JSON ({e})"))
+        Self::new(&filled(
+            "NekoServer couldn't read a saved file or a program's answer, because it is damaged ({error})",
+            &[("error", &e)],
+        ))
     }
 }
-/// An I/O error with the file or folder it was about. Without it a job failed with only
-/// "Filesystem or process operation failed: No such file or directory (os error 2)",
-/// and nobody could tell which file (deep check, D3).
+/// An I/O error with the file or folder it was about, so a failure names the file instead
+/// of only "No such file or directory (os error 2)".
 pub fn at(e: std::io::Error, path: &Path) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
-        return Error(format!("{} is missing ({e})", path.display()));
-    }
-    Error(format!("{}, at {}", Error::from(e), path.display()))
-}
-/// The error of a program that could not be started, with its name: a program that is
-/// not installed gave the same "No such file or directory" as a missing file.
-pub fn not_started(e: std::io::Error, program: &str) -> Error {
-    if e.kind() == std::io::ErrorKind::NotFound {
-        return Error(format!(
-            "The program {program} is not installed, so it could not be started ({e}). Run  sudo bash install.sh  again: it installs what NekoServer needs"
+        return Error::new(&filled(
+            "{file} is missing ({error})",
+            &[("file", &Technical(path.display())), ("error", &e)],
         ));
     }
-    Error(format!("The program {program} could not be started: {e}"))
+    let error = Error::from(e);
+    error.reworded(&filled(
+        "{error}, at {file}",
+        &[("error", &error), ("file", &Technical(path.display()))],
+    ))
+}
+/// The error of a program that could not be started, with its name: otherwise a program
+/// that is not installed gives the same "No such file or directory" as a missing file.
+pub fn not_started(e: std::io::Error, program: &str) -> Error {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        return Error::new(&filled(
+            "The program {program} is not installed, so NekoServer couldn't start it ({error}). Run setup again to install what NekoServer needs: sudo bash install.sh",
+            &[("program", &Technical(&program)), ("error", &e)],
+        ));
+    }
+    Error::new(&filled(
+        "NekoServer couldn't start the program {program}: {error}",
+        &[("program", &Technical(&program)), ("error", &e)],
+    ))
 }
 /// What to do about a settings file of NekoServer's own that is missing or damaged.
-const WRITE_ANEW: &str = "Run  sudo bash install.sh  again: it writes the file anew";
-/// A settings file setup wrote is there (`whose`: "The heartbeat's"): its details, or
+const WRITE_ANEW: &str = "Run setup again to write a new one: sudo bash install.sh";
+/// A settings file setup wrote is there (`what_for`: "the outage warnings"): its details, or
 /// that it is missing, by name, with what to do.
-pub fn settings_there(path: &Path, whose: &str) -> Result<fs::Metadata> {
+pub fn settings_there(path: &Path, what_for: &str) -> Result<fs::Metadata> {
     fs::metadata(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => Error(format!(
-            "{whose} settings file {} is missing. {WRITE_ANEW}",
-            path.display()
+        std::io::ErrorKind::NotFound => Error::new(&filled(
+            "The settings file for {what} is missing: {file}. {advice}",
+            &[
+                ("what", &what_for),
+                ("file", &Technical(path.display())),
+                ("advice", &WRITE_ANEW),
+            ],
         )),
         _ => at(e, path),
     })
 }
 /// A settings file setup wrote, read whole; a missing or damaged one is named.
-pub fn settings_json(path: &Path, whose: &str, limit: usize) -> Result<Value> {
-    settings_there(path, whose)?;
+pub fn settings_json(path: &Path, what_for: &str, limit: usize) -> Result<Value> {
+    settings_there(path, what_for)?;
     serde_json::from_slice(&bytes(path, limit)?).map_err(|e| {
-        Error(format!(
-            "{whose} settings file {} is not valid JSON ({e}): it was changed by hand or is damaged. {WRITE_ANEW}",
-            path.display()
+        Error::new(&filled(
+            "NekoServer couldn't read the settings file for {what}, {file} ({error}). It was changed by hand, or it is damaged. {advice}",
+            &[
+                ("what", &what_for),
+                ("file", &Technical(path.display())),
+                ("error", &e),
+                ("advice", &WRITE_ANEW),
+            ],
         ))
     })
 }
+/// The folder a service keeps at `path` (/run/<name>, /var/lib/<name>). For a service with
+/// a user of its own (DynamicUser=), systemd keeps it in `private/<name>` beside it and
+/// puts a link at `path`: that folder is the one used then, as no link is ever followed.
+pub fn unit_folder(path: &Path) -> PathBuf {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return path.to_path_buf();
+    };
+    match fs::read_link(path) {
+        Ok(target) if target == Path::new("private").join(name) => parent.join(target),
+        _ => path.to_path_buf(),
+    }
+}
+#[cfg(test)]
+mod unit_folder_tests {
+    use super::*;
+    #[test]
+    fn systemds_link_to_a_private_folder_is_followed_and_no_other() {
+        let top =
+            crate::testkit::temp_dir().join(format!("neko-unit-folder-{}", std::process::id()));
+        fs::create_dir_all(top.join("private/alerts")).unwrap();
+        fs::create_dir_all(top.join("plain")).unwrap();
+        std::os::unix::fs::symlink("private/alerts", top.join("alerts")).unwrap();
+        std::os::unix::fs::symlink("/etc", top.join("elsewhere")).unwrap();
+        assert_eq!(unit_folder(&top.join("alerts")), top.join("private/alerts"));
+        assert_eq!(unit_folder(&top.join("plain")), top.join("plain"));
+        assert_eq!(unit_folder(&top.join("elsewhere")), top.join("elsewhere"));
+        assert_eq!(unit_folder(&top.join("missing")), top.join("missing"));
+        let _ = fs::remove_dir_all(top);
+    }
+}
+/// The private settings file a service is given: systemd's copy of it (the unit's
+/// `LoadCredential=config:<path>`, in $CREDENTIALS_DIRECTORY, readable by the service's
+/// own user alone) when there is one, else `path` itself, read as root (an older unit
+/// runs as root): it must then be root's, private. `refused`: said otherwise.
+pub fn private_settings(path: &Path, what_for: &str, refused: &str) -> Result<PathBuf> {
+    let given = std::env::var_os("CREDENTIALS_DIRECTORY").map(|d| Path::new(&d).join("config"));
+    private_settings_from(given.filter(|g| g.exists()), path, what_for, refused)
+}
+fn private_settings_from(
+    credential: Option<PathBuf>,
+    path: &Path,
+    what_for: &str,
+    refused: &str,
+) -> Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    if let Some(given) = credential {
+        let given = safe(&given)?;
+        let m = settings_there(&given, what_for)?;
+        let euid = euid();
+        // systemd hands it to the service's user (or keeps it root's), never to others.
+        if !(m.uid() == euid || m.uid() == 0) || m.mode() & 0o007 != 0 {
+            return Err(Error::new(refused));
+        }
+        return Ok(given);
+    }
+    require_root()?;
+    let path = safe(path)?;
+    let m = settings_there(&path, what_for)?;
+    if m.uid() != 0 || m.mode() & 0o077 != 0 {
+        return Err(Error::new(refused));
+    }
+    Ok(path)
+}
+#[cfg(test)]
+mod private_settings_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn a_service_reads_systemds_copy_and_others_may_not_read_it() {
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-credential-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("config");
+        fs::write(&copy, b"{}").unwrap();
+        let old = Path::new("/etc/nekoserver-heartbeat/config.json");
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o400)).unwrap();
+        let read = private_settings_from(Some(copy.clone()), old, "The test's", "refused");
+        assert_eq!(read.unwrap(), copy);
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o404)).unwrap();
+        let read = private_settings_from(Some(copy.clone()), old, "The test's", "refused");
+        assert_eq!(read.unwrap_err().to_string(), "refused");
+        // A missing copy is named, as a missing settings file is.
+        let gone = private_settings_from(Some(dir.join("gone")), old, "The test's", "refused");
+        assert!(gone.unwrap_err().to_string().contains("is missing"));
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn without_a_copy_the_file_itself_is_read_by_root_alone() {
+        let old = Path::new("/nonexistent/nekoserver-test/config.json");
+        let read = private_settings_from(None, old, "The test's", "refused");
+        if root() {
+            assert!(read.unwrap_err().to_string().contains("is missing"));
+        } else {
+            assert!(read
+                .unwrap_err()
+                .to_string()
+                .contains("needs administrator rights"));
+        }
+    }
+}
 /// The JSON a file holds, for a file that must hold it; one that does not is named
 /// (a bare "Invalid JSON" said neither which file nor what was wrong with it).
+/// The JSON a file holds, for a file that must hold it; one that does not is named,
+/// with the parser's reason (a bare "Invalid JSON" says neither).
 pub fn json_from(path: &Path, limit: usize) -> Result<Value> {
-    serde_json::from_slice(&bytes(path, limit)?)
-        .map_err(|e| Error(format!("{} is not valid JSON ({e})", path.display())))
+    serde_json::from_slice(&bytes(path, limit)?).map_err(|e| {
+        Error::new(&filled(
+            "NekoServer couldn't read {file}: it is damaged ({error})",
+            &[("file", &Technical(path.display())), ("error", &e)],
+        ))
+    })
 }
 pub type Result<T> = std::result::Result<T, Error>;
 /// The most of a job's report (reports/jobs) that is read back. It is written to fit
 /// (backup::report_that_fits): the next run would read a bigger one as empty and lose
 /// its last success.
 pub const REPORT_LIMIT: usize = 64_000;
-/// "1 file", "3 files" (or with its verb: "1 file differs", "3 files differ"): every
-/// count the runtime says goes through this, so none says "1 files" (deep check 300).
-pub fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, one: &str, many: &str) -> String {
-    let words = if n == N::from(1) { one } else { many };
-    format!("{n} {words}")
-}
+/// An amount of time, for words::counted: "1 second", "30 minutes".
+pub const SECONDS: Forms = Forms::new("{count} second", "{count} seconds");
+pub const MINUTES: Forms = Forms::new("{count} minute", "{count} minutes");
+pub const HOURS: Forms = Forms::new("{count} hour", "{count} hours");
+pub const DAYS: Forms = Forms::new("{count} day", "{count} days");
 /// `result`, with a later failure (unmounting, writing the report) added after its own
 /// error instead of replacing it: the first error is the one that explains the run.
 pub fn first_error<T>(result: Result<T>, later: Result<()>) -> Result<T> {
     match (result, later) {
-        (Err(first), Err(also)) => Err(Error(format!("{first} (also: {also})"))),
+        (Err(first), Err(also)) => Err(first.reworded(&format!("{first} (also: {also})"))),
         (result, Ok(())) => result,
         (Ok(_), Err(also)) => Err(also),
     }
@@ -174,7 +422,7 @@ pub fn expect_drive(root: &Path) -> Result<DriveHold> {
 fn expect_device(root: &Path, dev: u64) -> Result<DriveHold> {
     DRIVES
         .lock()
-        .map_err(|_| Error::new("Drive check unavailable"))?
+        .map_err(|_| Error::new("NekoServer couldn't check the drives"))?
         .push((root.to_path_buf(), dev));
     Ok(DriveHold(root.to_path_buf(), dev))
 }
@@ -185,12 +433,12 @@ pub fn on_drive(path: &Path) -> Result<()> {
     let drives = DRIVES
         .lock()
         .map(|d| d.clone())
-        .map_err(|_| Error::new("Drive check unavailable"))?;
+        .map_err(|_| Error::new("NekoServer couldn't check the drives"))?;
     for (root, dev) in drives {
         if path.starts_with(&root) && !fs::metadata(&root).is_ok_and(|m| m.dev() == dev) {
-            return Err(Error(format!(
-                "The drive mounted at {} is gone (disconnected, or it failed) partway through the backup, so the backup stopped; nothing was written onto the system disk instead. Reconnect the drive and run the backup again",
-                root.display()
+            return Err(Error::new(&filled(
+                "The drive at {folder} was disconnected or failed during the backup, so the backup stopped. Nothing was saved on the system drive instead. Connect the drive again, then run the backup again",
+                &[("folder", &Technical(root.display()))],
             )));
         }
     }
@@ -198,10 +446,10 @@ pub fn on_drive(path: &Path) -> Result<()> {
 }
 impl DriveHold {
     /// A job's result, said as the drive being gone when it failed after the held drive
-    /// went away: the check before each write catches most of it, but a drive unplugged
-    /// between that check and the write (or while a file was being read) left only the raw
+    /// was disconnected. The check before each write catches most of this, but a drive unplugged
+    /// between that check and the write (or while a file is being read) leaves only the raw
     /// error of that step (".neko-part is missing (No such file or directory)"), which
-    /// does not say the drive was disconnected (deep check 528).
+    /// does not say the drive was disconnected.
     pub fn unless_gone<T>(&self, result: Result<T>) -> Result<T> {
         match result {
             Err(e) => Err(on_drive(&self.0).err().unwrap_or(e)),
@@ -216,11 +464,20 @@ pub fn now() -> f64 {
         .as_secs_f64()
 }
 pub fn root() -> bool {
-    unsafe { libc::geteuid() == 0 }
+    euid() == 0
+}
+/// The user this process acts as (its effective user ID).
+pub fn euid() -> u32 {
+    // SAFETY: geteuid takes no arguments, cannot fail and only reads this process's own
+    // credentials (POSIX: "always successful").
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
+    unsafe { libc::geteuid() }
 }
 pub fn require_root() -> Result<()> {
     if !root() {
-        return Err(Error::new("Root required"));
+        return Err(Error::new(
+            "This needs administrator rights. Run it with sudo",
+        ));
     }
     Ok(())
 }
@@ -228,10 +485,12 @@ pub fn safe(path: &Path) -> Result<PathBuf> {
     for p in path.ancestors() {
         match fs::symlink_metadata(p) {
             Ok(m) if m.file_type().is_symlink() => {
-                return Err(Error::new(&format!(
-                    "Symlink path refused: {} is a link ({})",
-                    p.display(),
-                    path.display()
+                return Err(Error::new(&filled(
+                    "{link} is a link to another place, and NekoServer doesn't follow links here ({path})",
+                    &[
+                        ("link", &Technical(p.display())),
+                        ("path", &Technical(path.display())),
+                    ],
                 )))
             }
             Ok(_) => {}
@@ -240,7 +499,9 @@ pub fn safe(path: &Path) -> Result<PathBuf> {
         }
     }
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(Error::new("Parent traversal refused"));
+        return Err(Error::new(
+            "NekoServer doesn't use a path that goes up with \"..\"",
+        ));
     }
     Ok(path.to_path_buf())
 }
@@ -250,9 +511,9 @@ pub fn mount_path(s: &str) -> Result<PathBuf> {
 }
 /// `mount_path` without a look at the folder itself, only at the folders above it: on a
 /// share that stopped answering (a NAS away), a look at its folder waits for as long as
-/// the NAS is away, so the NAS check froze before its own 20-second test write (seen in
-/// 0.51.1). For a folder whose mount is then checked in the mount table (a link can't be
-/// a mount point there).
+/// the NAS is away, which would freeze the NAS check before its own 20-second test write.
+/// For a folder whose mount is then checked in the mount table (a link can't be a mount
+/// point there).
 pub fn unlooked_mount_path(s: &str) -> Result<PathBuf> {
     let path = Path::new(s);
     if let Some(above) = path.parent() {
@@ -260,7 +521,9 @@ pub fn unlooked_mount_path(s: &str) -> Result<PathBuf> {
     }
     let p = path.to_path_buf();
     if p.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(Error::new("Parent traversal refused"));
+        return Err(Error::new(
+            "NekoServer doesn't use a path that goes up with \"..\"",
+        ));
     }
     if !p.is_absolute()
         || ["/", "/mnt", "/srv", "/home", "/var", "/tmp"].contains(&s)
@@ -268,7 +531,7 @@ pub fn unlooked_mount_path(s: &str) -> Result<PathBuf> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
     {
-        return Err(Error::new("Unsafe mount path"));
+        return Err(Error::new("NekoServer can't use this folder for a drive: it must be a full path of its own, made of plain letters, digits, dots, dashes and underscores"));
     }
     Ok(p)
 }
@@ -293,6 +556,11 @@ pub static APPS: std::sync::LazyLock<Vec<App>> = std::sync::LazyLock::new(|| {
         })
         .collect()
 });
+/// The one name of a backup, check or update, by its report's id (shared.json, which setup
+/// reads too); "" for an id that has none.
+pub fn job_name(id: &str) -> &'static str {
+    SHARED["job_names"][id].as_str().unwrap_or("")
+}
 /// The media apps (one Compose project, their own setup checks).
 pub static MEDIA_APPS: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
     SHARED["apps"]
@@ -303,13 +571,13 @@ pub static MEDIA_APPS: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new
         .filter_map(|app| app["id"].as_str())
         .collect()
 });
-/// The media apps come in three groups, each chosen on its own in setup (0.50.0):
-/// "photos", "movies" and "music" under "media_apps". The same rules as neko_common
+/// The media apps come in three groups, each chosen on its own in setup: "photos",
+/// "movies" and "music" under "media_apps". The same rules as neko_common
 /// (media_group, media_services, immich_wanted).
 /// A group is part of this server: its own answer, else on unless "wanted" is false
-/// (every server set up before 0.50.0 has all of them). "downloads" (the apps that find
+/// (settings without per-group answers have all of them). "downloads" (the apps that find
 /// and download) is a switch beside the three: its own answer counts with films or music
-/// on; without one it is as "movies" is (the download apps were set up with it before).
+/// on; without one it follows "movies", the group older settings set them up with.
 pub fn media_group(cfg: &Value, group: &str) -> bool {
     // Finding and downloading, a small switch inside each of the two groups, on unless
     // switched off; "downloads" (Prowlarr, qBittorrent) is whether either is set up.
@@ -339,19 +607,47 @@ pub fn app_wanted(cfg: &Value, app: &str) -> bool {
         .filter_map(Value::as_str)
         .all(|group| media_group(cfg, group))
 }
-/// The media apps set up: those in media.services whose groups are on.
+/// The media apps set up: those in media.services whose groups are on, and Bazarr with
+/// Sonarr or Radarr (subtitles_counted).
 pub fn media_services(cfg: &Value) -> Vec<&str> {
-    cfg["media"]["services"]
+    let listed = cfg["media"]["services"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter(|app| app_wanted(cfg, app))
-        .collect()
+        .collect();
+    subtitles_counted(cfg, listed)
 }
-/// The app drive and the media drive are one filesystem by choice (setup's storage page,
-/// 0.50.0: both kept on the disk Linux runs from, or both on one drive of their own,
-/// mounted at ONE_DRIVE). Each is then a folder of it ("folder" in its record), mounted
+/// The app that finds subtitles, the apps whose films and shows it finds them for, and
+/// the app they are watched in.
+const SUBTITLE_APP: &str = "bazarr";
+const SUBTITLE_SOURCES: [&str; 2] = ["sonarr", "radarr"];
+const SUBTITLE_PLAYER: &str = "jellyfin";
+/// Automatic subtitles come with Sonarr and Radarr, as neko_common.listed_media_apps
+/// says: Bazarr counted whenever Jellyfin and either of them are in `listed`, whatever
+/// media.services lists (a list saved before Bazarr has none), unless "wanted" is false
+/// under "subtitles". Never without Jellyfin: a server without it is not given it.
+fn subtitles_counted<'a>(cfg: &Value, listed: Vec<&'a str>) -> Vec<&'a str> {
+    let others: Vec<&str> = listed
+        .iter()
+        .copied()
+        .filter(|app| *app != SUBTITLE_APP)
+        .collect();
+    let wanted = cfg["subtitles"]["wanted"] != false
+        && others.contains(&SUBTITLE_PLAYER)
+        && others.iter().any(|app| SUBTITLE_SOURCES.contains(app));
+    if !wanted {
+        others
+    } else if listed.contains(&SUBTITLE_APP) {
+        listed
+    } else {
+        [others, vec![SUBTITLE_APP]].concat()
+    }
+}
+/// The app drive and the media drive are one filesystem by choice (setup's storage page:
+/// both kept on the disk Linux runs from, or both on one drive of their own, mounted at
+/// ONE_DRIVE). Each is then a folder of it ("folder" in its record), mounted
 /// at the role's place and told apart by the folder findmnt shows there ("subvolume"),
 /// which every drive check compares. Only then may the two carry one UUID: two drives
 /// with one UUID (a copy), or a drive mounted at the wrong place, are still refused.
@@ -446,19 +742,20 @@ fn location_of(what: &str) -> (&'static str, Vec<&'static str>) {
     (place["default"].as_str().unwrap_or("ssd"), folders)
 }
 /// The drive's folder that holds `what` ("photos", "music", "cloud"), as setup chose it
-/// ("locations": "ssd" or "media", neko_common.LOCATIONS); a setting missing is the
-/// layout before 0.46.0: photos and music on the SSD, Nextcloud's files on the media drive.
+/// ("locations": "ssd" or "media", neko_common.LOCATIONS); without that setting the
+/// older layout applies: photos and music on the SSD, Nextcloud's files on the media drive.
 pub fn files_root(cfg: &serde_json::Value, what: &str) -> Result<PathBuf> {
     let (default, _) = location_of(what);
     let chosen = cfg["locations"][what].as_str().unwrap_or(default);
     drive_folder(cfg, chosen).ok_or_else(|| {
-        Error::new(&format!(
-            "locations.{what} must be \"ssd\", \"media\" or a drive under \"storage\""
+        Error::new(&filled(
+            "\"{what}\" under \"locations\" in my-config.json must be \"ssd\", \"media\" or a drive listed under \"storage\"",
+            &[("what", &what)],
         ))
     })
 }
 /// Where drives beyond the SSD and the media drive are mounted, each in a folder of its
-/// name (0.50.0, free placement; neko_common.EXTRA_MOUNTS).
+/// name (free placement; neko_common.EXTRA_MOUNTS).
 pub const EXTRA_MOUNTS: &str = "/mnt/nekoserver-drives";
 /// A drive beyond the two is listed under "storage" by a short name ("d3").
 pub fn extra_drive(cfg: &serde_json::Value, name: &str) -> bool {
@@ -480,7 +777,7 @@ pub fn drive_folder(cfg: &serde_json::Value, drive: &str) -> Option<PathBuf> {
         _ => None,
     }
 }
-/// Where an app installed on another drive (0.50.0, "installed": {app: drive} in the
+/// Where an app installed on another drive ("installed": {app: drive} in the
 /// settings setup writes for the jobs) keeps its settings on that drive: the folder
 /// <where the drive is mounted>/nekoserver, which holds appdata/<app>. That folder is
 /// mounted at the app's usual place (<app drive>/appdata/<app>). None for an app on the
@@ -496,8 +793,9 @@ pub fn installed_base(cfg: &serde_json::Value, app: &str) -> Result<Option<PathB
         .and_then(|drive| drive_folder(cfg, drive))
         .map(|folder| Some(folder.join("nekoserver")))
         .ok_or_else(|| {
-            Error::new(&format!(
-                "installed.{app} must name a drive under \"storage\""
+            Error::new(&filled(
+                "\"{app}\" under \"installed\" in my-config.json must name a drive listed under \"storage\"",
+                &[("app", &app)],
             ))
         })
 }
@@ -511,7 +809,7 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     }
 }
 /// The kinds ("movies", "music": rows of the placement table) that have a folder the Media
-/// folders page made on drive `name` (part C: <name>/media/<kind>, saved with "made").
+/// folders page made on drive `name` (<name>/media/<kind>, saved with "made").
 pub fn made_on(cfg: &serde_json::Value, name: &str) -> Vec<String> {
     cfg["placement"]
         .as_object()
@@ -528,8 +826,8 @@ pub fn made_on(cfg: &serde_json::Value, name: &str) -> Vec<String> {
         .collect()
 }
 /// The extra drives a drive's return and the dashboard watch: those in use (below), then
-/// those holding only a folder the Media folders page made (T1-19: one pulled and plugged
-/// in again was never mounted again, nor its apps restarted, nor shown as away).
+/// those holding only a folder the Media folders page made, so such a drive pulled and
+/// plugged in again is mounted again, its apps restarted, and shown as away meanwhile.
 pub fn drives_watched(cfg: &serde_json::Value) -> Vec<String> {
     let mut found = drives_in_use(cfg);
     let made = cfg["placement"]
@@ -547,7 +845,7 @@ pub fn drives_watched(cfg: &serde_json::Value) -> Vec<String> {
     found
 }
 /// The extra drives something is placed on: an app's files ("locations"), or its
-/// settings and database ("installed", 0.50.0). The ones every job checks.
+/// settings and database ("installed"). The ones every job checks.
 pub fn drives_in_use(cfg: &serde_json::Value) -> Vec<String> {
     let mut found: Vec<String> = cfg["locations"]
         .as_object()
@@ -564,7 +862,7 @@ pub fn drives_in_use(cfg: &serde_json::Value) -> Vec<String> {
 }
 /// A drive name's place in a list: by its letters, then by the number it ends with, so
 /// "d3" comes before "d10" (setup names new drives d3, d4 ... and never gives a lost
-/// drive's name again, so d10 and up are reached; the dashboard listed d10 first).
+/// drive's name again, so d10 and up do occur; sorted as plain text, d10 would come first).
 fn drive_order(name: &str) -> (&str, u64, &str) {
     let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let number = name[letters.len()..].parse().unwrap_or(0);
@@ -580,7 +878,7 @@ pub fn movies_library(cfg: &serde_json::Value) -> Result<PathBuf> {
 }
 /// How many errors Linux has counted on the ext4 filesystem mounted from `source`
 /// (/dev/sdb1): kept in the filesystem itself until it is checked and repaired (e2fsck
-/// resets it; seen in the lab). Read from /sys without touching the drive, so a sleeping
+/// resets it). Read from /sys without touching the drive, so a sleeping
 /// HDD stays asleep. None when it isn't ext4 or can't be read.
 pub fn ext4_errors(source: &str, sys: &Path) -> Option<u64> {
     let name = fs::canonicalize(source)
@@ -594,8 +892,8 @@ pub fn ext4_errors(source: &str, sys: &Path) -> Option<u64> {
 /// The folder setup decided for `what` ("photos", "music", "downloads", "cloud"): read
 /// from the settings it wrote for the runtime ("paths", native_runtime.storage_config),
 /// never worked out again here, so the two halves can't disagree. It must be on the SSD
-/// or the media drive the settings name. Settings written before 0.46.1 have no "paths":
-/// the same rule (shared.json) gives the same folder.
+/// or the media drive the settings name. Settings without "paths" get the same folder
+/// from the same rule (shared.json).
 pub fn saved_path(cfg: &serde_json::Value, what: &str) -> Result<PathBuf> {
     if let Some(path) = cfg["paths"][what].as_str() {
         let path = safe(Path::new(path))?;
@@ -607,8 +905,9 @@ pub fn saved_path(cfg: &serde_json::Value, what: &str) -> Result<PathBuf> {
             .filter_map(|d| drive_folder(cfg, &d))
             .collect::<Vec<_>>();
         if !drives.iter().any(|d| path.starts_with(d) && path != *d) {
-            return Err(Error::new(&format!(
-                "paths.{what} is not on the SSD, the media drive or a drive the settings place it on"
+            return Err(Error::new(&filled(
+                "\"{what}\" under \"paths\" in my-config.json is not on the apps drive, the media drive or a drive your settings place it on",
+                &[("what", &what)],
             )));
         }
         return Ok(path);
@@ -639,22 +938,14 @@ pub fn relative(s: &str) -> Result<PathBuf> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
     {
-        return Err(Error::new("Unsafe relative path"));
+        return Err(Error::new("NekoServer can't use this path: it must be a folder inside the drive, made of plain letters, digits, dots, dashes and underscores"));
     }
     Ok(p)
 }
-/// Delete the oldest published `snapshot-<time>-<pid>` directories under `root`,
-/// keeping the newest `keep` (0 keeps everything). Only complete snapshots (with a
-/// manifest) owned privately by this user are touched; hidden `.partial` stages and
-/// anything else are left alone. Returns the removed names. `newest` (the snapshot just
-/// made) is never removed, even if a clock jump made its name sort before older ones.
-/// Keep the newest `keep` snapshots in `root` (0 keeps all). `newest` (the one just
-/// published) and `protected` (one that still holds files later runs left out) are
-/// never deleted; `protected` is kept on top of `keep`.
 /// The age order of a backup named after its time (microseconds, then the process id).
-/// One dated more than a day ahead was made while the clock was wrong, so before it was
-/// put right: older than anything made since. It sorts first and goes first, instead of
-/// looking newest and outliving every backup made with the right time.
+/// One dated more than a day ahead was made while the clock was wrong, before it was put
+/// right, so it counts as older than anything made since: it sorts first and is deleted
+/// first, instead of looking newest and outliving every backup made with the right time.
 pub type AgeKey = (bool, u128, u128);
 pub fn age_key(micros: u128, pid: u128) -> AgeKey {
     let ahead = (now() * 1e6) as u128 + 86_400_000_000;
@@ -665,7 +956,7 @@ pub fn age_key(micros: u128, pid: u128) -> AgeKey {
 pub fn complete_snapshots(root: &Path) -> Result<Vec<(AgeKey, String)>> {
     use std::os::unix::fs::MetadataExt;
     let pattern = regex::Regex::new(r"^snapshot-([0-9]+)-([0-9]+)$").unwrap();
-    let owner = unsafe { libc::geteuid() };
+    let owner = euid();
     let mut found = vec![];
     if !root.is_dir() {
         return Ok(found);
@@ -692,18 +983,24 @@ pub fn complete_snapshots(root: &Path) -> Result<Vec<(AgeKey, String)>> {
     found.sort();
     Ok(found)
 }
+/// Delete the oldest complete snapshots in `root`, keeping the newest `keep` (0 keeps
+/// all). Hidden `.partial` stages and anything else are left alone. `newest` (the one
+/// just published, even if a clock jump made its name sort first) and `protected` (one
+/// that still holds files later runs left out; those from before the drive was replaced,
+/// origin.rs) are never deleted; `protected` ones are kept on top of `keep`. Returns the
+/// removed names.
 pub fn prune_snapshots(
     root: &Path,
     keep: u64,
     newest: Option<&str>,
-    protected: Option<&str>,
+    protected: &[String],
 ) -> Result<Vec<String>> {
     if keep == 0 || !root.is_dir() {
         return Ok(vec![]);
     }
     let found: Vec<(AgeKey, String)> = complete_snapshots(root)?
         .into_iter()
-        .filter(|(_, name)| Some(name.as_str()) != newest && Some(name.as_str()) != protected)
+        .filter(|(_, name)| Some(name.as_str()) != newest && !protected.contains(name))
         .collect();
     let ahead: Vec<&str> = found
         .iter()
@@ -711,7 +1008,10 @@ pub fn prune_snapshots(
         .map(|(_, name)| name.as_str())
         .collect();
     if !ahead.is_empty() {
-        println!("Backup retention: {} dated in the future (the clock was wrong when made), counted as the oldest; check the server's clock (timedatectl)", ahead.join(", "));
+        println!("{}", filled(
+            "These backups are dated in the future, because your server's clock was wrong when they were made: {names}. They count as the oldest. To check the clock: timedatectl",
+            &[("names", &Technical(listed(&ahead, How::And)))],
+        ));
     }
     let kept_aside = usize::from(newest.is_some_and(|n| root.join(n).is_dir()));
     let excess = (found.len() + kept_aside).saturating_sub(keep as usize);
@@ -742,7 +1042,7 @@ pub fn remove_snapshot(root: &Path, name: &str) -> Result<()> {
 pub fn clear_leftovers(root: &Path, partial: bool) -> Result<Vec<String>> {
     use std::os::unix::fs::MetadataExt;
     let pattern = regex::Regex::new(r"^\.snapshot-[0-9]+-[0-9]+\.(partial|deleting)$").unwrap();
-    let owner = unsafe { libc::geteuid() };
+    let owner = euid();
     let mut removed = vec![];
     if !root.is_dir() {
         return Ok(removed);
@@ -767,8 +1067,11 @@ pub fn clear_leftovers(root: &Path, partial: bool) -> Result<Vec<String>> {
     if !removed.is_empty() {
         File::open(root)?.sync_all()?;
         println!(
-            "Backup: removed what an earlier run that was cut off or failed left behind ({})",
-            removed.join(", ")
+            "{}",
+            filled(
+                "Deleted what an unfinished earlier run had left behind: {names}.",
+                &[("names", &Technical(listed(&removed, How::And)))]
+            )
         );
     }
     Ok(removed)
@@ -777,8 +1080,8 @@ pub fn clear_leftovers(root: &Path, partial: bool) -> Result<Vec<String>> {
 /// shut down by Linux after errors. XFS does not turn read-only: it shuts down, keeps
 /// "rw" in the mount table, still answers statvfs, and fails everything else with an
 /// input/output error, even a look at its top folder (`look`, which reads nothing from
-/// the drive: that folder is always held in memory). Seen in 0.51.2 with an XFS HDD shut
-/// down: every job failed with "Input/output error" while the dashboard showed it healthy.
+/// the drive: that folder is always held in memory). Without this, a shut-down XFS drive
+/// fails every job with "Input/output error" while the dashboard shows it healthy.
 pub(crate) fn turned_read_only(
     mountinfo: &str,
     path: &Path,
@@ -789,14 +1092,12 @@ pub(crate) fn turned_read_only(
 /// Whether the filesystem mounted at `path` is itself read-only, from a mountinfo list:
 /// the filesystem's own options (after the " - ", its type and its source), never the
 /// mount's (the sixth field). This collector runs with ProtectSystem=strict, so in its
-/// own view every drive is a read-only mount, and statvfs (ST_RDONLY) says so too: every
-/// server with a drive of its own showed "turned read-only" for the SSD and the HDD, as
-/// critical alerts (seen on the rig, 0.46.2 and 0.46.3). What Linux does after write
-/// errors is turn the filesystem read-only, which shows here. The last line for the
-/// folder counts (a later mount covers an earlier one).
+/// own view every drive is a read-only mount, and statvfs (ST_RDONLY) says so too:
+/// reading those would raise a false "turned read-only" alert for every drive. What
+/// Linux does after write errors is turn the filesystem read-only, which shows here. The
+/// last line for the folder counts (a later mount covers an earlier one).
 /// Newer Linux (6.12 and later) no longer marks an ext4 that met errors "ro": it stays
-/// "rw" with "emergency_ro" among its options, and refuses every write (seen in 0.51.1,
-/// a test drive turned read-only part-way through the nightly app backup).
+/// "rw" with "emergency_ro" among its options, and refuses every write.
 const READ_ONLY_OPTIONS: [&str; 2] = ["ro", "emergency_ro"];
 pub(crate) fn filesystem_read_only(mountinfo: &str, path: &Path) -> bool {
     let wanted = path.to_string_lossy();
@@ -816,16 +1117,66 @@ pub(crate) fn shut_down(look: &std::io::Result<fs::Metadata>) -> bool {
     look.as_ref()
         .is_err_and(|e| e.raw_os_error() == Some(libc::EIO))
 }
-/// Bytes free for this program on the filesystem holding `path`.
-pub fn free_bytes(path: &Path) -> Result<u128> {
-    let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
+// The kernel fills all 256 bytes of its struct statx; libc's must not be smaller.
+const _: () = assert!(std::mem::size_of::<libc::statx>() == 256);
+/// When the file or folder at `path` (a link's target) was made, its birth time, as seconds
+/// since the epoch. None when nothing is there, or its filesystem keeps no birth time.
+///
+/// Linux is asked directly. `Metadata::created()` answers "not available" in the static musl
+/// build servers get, whatever the filesystem keeps, and musl has a statx function of its own
+/// only since 1.2.5, which the oldest Rust that builds this does not carry.
+pub(crate) fn born(path: &Path) -> Option<f64> {
+    let name = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut answer = std::mem::MaybeUninit::<libc::statx>::uninit();
+    // SAFETY: a NUL-terminated path that outlives the call, and a buffer of the size the kernel
+    // writes (asserted above), which it fills on success.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
+    let refused = unsafe {
+        libc::syscall(
+            libc::SYS_statx,
+            libc::AT_FDCWD,
+            name.as_ptr(),
+            libc::AT_STATX_SYNC_AS_STAT,
+            libc::STATX_BTIME,
+            answer.as_mut_ptr(),
+        )
+    } != 0;
+    if refused {
+        return None;
+    }
+    // SAFETY: statx returned 0, so it filled the buffer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
+    let answer = unsafe { answer.assume_init() };
+    let made = answer.stx_btime.tv_sec as f64 + f64::from(answer.stx_btime.tv_nsec) / 1e9;
+    // A time of 0 is a field nobody filled in, not a file made in 1970.
+    (answer.stx_mask & libc::STATX_BTIME != 0 && made > 0.0).then_some(made)
+}
+/// (total, free) bytes of the filesystem holding `path`; free is what this program
+/// may use.
+pub fn room(path: &Path) -> Result<(u64, u64)> {
+    let c = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: a NUL-terminated path and a buffer statvfs fills on success.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     if unsafe { libc::statvfs(c.as_ptr(), stat.as_mut_ptr()) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    // SAFETY: statvfs returned 0, so it filled the buffer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let stat = unsafe { stat.assume_init() };
-    Ok(stat.f_bavail as u128 * stat.f_frsize as u128)
+    let unit = stat.f_frsize.max(1);
+    Ok((
+        stat.f_blocks.saturating_mul(unit),
+        stat.f_bavail.saturating_mul(unit),
+    ))
+}
+/// Room a backup leaves free on the drive it writes to (2 GB), for what is written there
+/// after it: the other backups, the database copies and the checksum lists.
+pub const RESERVE: u128 = 2 << 30;
+/// Bytes free for this program on the filesystem holding `path`.
+pub fn free_bytes(path: &Path) -> Result<u128> {
+    Ok(room(path)?.1 as u128)
 }
 pub fn file(path: &Path) -> Result<File> {
     safe(path)?;
@@ -833,29 +1184,31 @@ pub fn file(path: &Path) -> Result<File> {
         .map_err(|e| at(e, path))?
         .is_file()
     {
-        return Err(Error::new("Regular file required"));
+        return Err(Error::new("This is not a normal file"));
     }
     let f = open_read_no_links(path)?;
     if !f.metadata()?.is_file() {
-        return Err(Error::new("Regular file required"));
+        return Err(Error::new("This is not a normal file"));
     }
     Ok(f)
 }
 /// Open `path` to read, following no link anywhere in it. `safe` checks each folder of
 /// the path first, but a folder someone can write to could be swapped for a link right
-/// after that check (the audit of 0.45.6): the kernel's openat2 with RESOLVE_NO_SYMLINKS
+/// after that check: the kernel's openat2 with RESOLVE_NO_SYMLINKS
 /// refuses a link in any part of the path as it opens. On a kernel without it (before
 /// 5.6) or where it is blocked, the last part alone is opened without following a link.
 fn open_read_no_links(path: &Path) -> Result<File> {
     use std::os::fd::FromRawFd;
     let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
     let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|_| Error::new("Invalid path"))?;
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
     // SAFETY: open_how is plain data; zeroed is its documented starting value.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let mut how: libc::open_how = unsafe { std::mem::zeroed() };
     how.flags = flags as u64;
     how.resolve = libc::RESOLVE_NO_SYMLINKS;
     // SAFETY: a NUL-terminated path, a valid open_how and its size, as openat2 takes them.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let fd = unsafe {
         libc::syscall(
             libc::SYS_openat2,
@@ -867,6 +1220,7 @@ fn open_read_no_links(path: &Path) -> Result<File> {
     };
     if fd >= 0 {
         // SAFETY: openat2 returned a new descriptor that nothing else owns.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         return Ok(unsafe { File::from_raw_fd(fd as i32) });
     }
     let err = std::io::Error::last_os_error();
@@ -875,9 +1229,9 @@ fn open_read_no_links(path: &Path) -> Result<File> {
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open(path)?),
-        Some(libc::ELOOP) => Err(Error::new(&format!(
-            "Symlink path refused: a part of {} became a link",
-            path.display()
+        Some(libc::ELOOP) => Err(Error::new(&filled(
+            "A part of {path} became a link to another place, and NekoServer doesn't follow links here",
+            &[("path", &Technical(path.display()))],
         ))),
         _ => Err(at(err, path)),
     }
@@ -885,12 +1239,12 @@ fn open_read_no_links(path: &Path) -> Result<File> {
 pub fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let f = file(path)?;
     if f.metadata()?.len() > limit as u64 {
-        return Err(Error::new("Oversized file"));
+        return Err(Error::new("This file is bigger than NekoServer expects"));
     }
     let mut b = Vec::new();
     f.take(limit as u64 + 1).read_to_end(&mut b)?;
     if b.len() > limit {
-        return Err(Error::new("Oversized file"));
+        return Err(Error::new("This file is bigger than NekoServer expects"));
     }
     Ok(b)
 }
@@ -905,7 +1259,9 @@ static SERIAL: AtomicU64 = AtomicU64::new(0);
 pub fn atomic(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     safe(path)?;
     on_drive(path)?;
-    let parent = path.parent().ok_or_else(|| Error::new("Missing parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::new("NekoServer couldn't tell which folder this file goes in"))?;
     fs::create_dir_all(parent)?;
     safe(parent)?;
     let temp = parent.join(format!(
@@ -939,11 +1295,12 @@ pub fn atomic_json(path: &Path, v: &Value) -> Result<()> {
 }
 /// The SHA-256 of a copy just written, read from the drive, not from Linux's memory: the
 /// file written out and its cached pages dropped first. Read back without this, a drive
-/// that does not keep what it is given (a fake-capacity or failing USB drive) passed.
+/// that does not keep what it is given (a fake-capacity or failing USB drive) would pass.
 pub fn digest_landed(path: &Path) -> Result<String> {
     let f = file(path)?;
     f.sync_data()?;
     // SAFETY: a valid open descriptor; the call only advises the kernel.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let rc = unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
     if rc != 0 {
         return Err(std::io::Error::from_raw_os_error(rc).into());
@@ -970,9 +1327,12 @@ pub fn sha(b: &[u8]) -> String {
 }
 /// Move `from` to `to` in one step, never replacing anything already at `to`.
 pub fn rename_noreplace(from: &Path, to: &Path) -> Result<()> {
-    let a = CString::new(from.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
-    let b = CString::new(to.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
+    let a = CString::new(from.as_os_str().as_bytes())
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
+    let b = CString::new(to.as_os_str().as_bytes())
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
     // SAFETY: both paths are NUL-terminated C strings that outlive the call.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let moved = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
@@ -1007,7 +1367,7 @@ pub fn publish(temp: &Path, target: &Path) -> Result<()> {
     File::open(
         target
             .parent()
-            .ok_or_else(|| Error::new("Missing parent"))?,
+            .ok_or_else(|| Error::new("NekoServer couldn't tell which folder this file goes in"))?,
     )?
     .sync_all()?;
     Ok(())
@@ -1049,7 +1409,10 @@ pub fn deliver(runtime: &Path, name: &str, config: &str, failure: &str) -> Resul
         // curl got no answer at all: no connection, a name that does not resolve, a
         // certificate refused (a wrong clock). Told apart from a refusal, so the advice
         // fits (an internet down for a day is no reason to set the alerts up again).
-        return Err(Error::new(&format!("{failure}: {UNREACHED}")));
+        return Err(Error::of(
+            ErrorKind::Unreached,
+            &format!("{failure}: {UNREACHED}"),
+        ));
     }
     if !status
         .trim()
@@ -1060,11 +1423,11 @@ pub fn deliver(runtime: &Path, name: &str, config: &str, failure: &str) -> Resul
     }
     Ok(())
 }
-/// The end of `deliver`'s error when the server could not be reached at all.
-pub const UNREACHED: &str = "the server could not be reached";
+/// The end of `deliver`'s error when the server couldn't be reached at all.
+pub const UNREACHED: &str = "the server couldn't be reached";
 /// Whether a `deliver` error is one where the server was not reached (`UNREACHED`).
 pub fn unreached(error: &Error) -> bool {
-    error.to_string().ends_with(UNREACHED)
+    error.is(ErrorKind::Unreached)
 }
 pub fn lock(path: &Path) -> Result<File> {
     safe(path)?;
@@ -1080,26 +1443,25 @@ pub fn lock(path: &Path) -> Result<File> {
         .open(path)?;
     if !f.metadata()?.is_file() {
         // Not another job, and never waited for: something else is where the lock goes.
-        return Err(Error::new(&format!(
-            "{} is not an ordinary file, so it cannot be used as a job's lock: something else was put in its place",
-            path.display()
+        return Err(Error::new(&filled(
+            "{file} is not a normal file, so NekoServer can't use it to keep two tasks apart. Something else was put in its place",
+            &[("file", &Technical(path.display()))],
         )));
     }
-    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(Error::new(&format!(
-            "{LOCK_BUSY}: {} is at work, and only one of these jobs runs at a time. This one did not start; it runs at its next time, or start it again once the other has finished",
-            holder(path)
+    if f.try_lock().is_err() {
+        return Err(Error::of(ErrorKind::LockBusy, &filled(
+            "{busy}: {who}. Only one of these tasks can run at a time, so this one did not start. It runs at its next time, or you can start it again when the other is done",
+            &[("busy", &LOCK_BUSY), ("who", &holder(path))],
         )));
     }
     Ok(f)
 }
 /// How `lock` begins what it says when another job holds the lock. Any other failure
-/// (the drive turned read-only, say) is no other job, and waiting hours for it helped
-/// nothing. It read "Job already running or unsafe lock" before, which told a beginner
-/// neither which job nor what to do (deep check, D4).
-const LOCK_BUSY: &str = "Another job is running";
+/// (the drive turned read-only, say) is not another job, and waiting hours for it would
+/// help nothing.
+const LOCK_BUSY: &str = "Another task is running";
 fn busy(e: &Error) -> bool {
-    e.to_string().starts_with(LOCK_BUSY)
+    e.is(ErrorKind::LockBusy)
 }
 /// Who holds the lock at `path`, in words: the kernel names the process (/proc/locks)
 /// and its command line says which job it is. "another NekoServer job" when that cannot
@@ -1123,7 +1485,7 @@ fn holder(path: &Path) -> String {
         })
         .unwrap_or_else(|| ANOTHER_JOB.to_string())
 }
-const ANOTHER_JOB: &str = "another NekoServer job";
+const ANOTHER_JOB: &str = "another NekoServer task";
 /// A NekoServer job named in words from its command line (`nekoserver-runtime
 /// music-backup --config ...`, or one of setup's Python programs); None for any other
 /// program.
@@ -1132,17 +1494,20 @@ fn job_in_words(command: &[&str]) -> Option<String> {
     if let Some(at) = command.iter().position(|w| name(w) == "nekoserver-runtime") {
         let job = command.get(at + 1).copied().unwrap_or("");
         return Some(match job {
-            "maintenance" | "maintenance-resume" => "the monthly update".to_string(),
+            "maintenance" | "maintenance-resume" => "the monthly check".to_string(),
             "update-apps" => "an app update".to_string(),
-            "update-check" => "the daily look for new app versions".to_string(),
-            "preservation" => "the nightly photo backup".to_string(),
+            "update-check" => "the daily check for app updates".to_string(),
+            "preservation" => "the photo copy to the media drive".to_string(),
             "weekly" => "the weekly USB copy".to_string(),
             "music-backup" => "the music backup".to_string(),
             "app-snapshot" | "app-resume" => "the app backup".to_string(),
-            "host-snapshot" | "host-resume" => "the system backup".to_string(),
-            "drive-return" => "the start of the apps after a drive came back".to_string(),
+            "host-snapshot" | "host-resume" => "the server settings backup".to_string(),
+            "drive-return" => "starting the apps after a drive came back".to_string(),
             "" => ANOTHER_JOB.to_string(),
-            other => format!("{ANOTHER_JOB} ({other})"),
+            other => filled(
+                "{task} ({command})",
+                &[("task", &ANOTHER_JOB), ("command", &Technical(&other))],
+            ),
         });
     }
     // Setup and the tools it starts: python3 /path/recover.py ...
@@ -1154,28 +1519,24 @@ fn job_in_words(command: &[&str]) -> Option<String> {
 }
 /// What a job says once when it starts to wait for the lock at `path`.
 fn waiting_line(who: &str, max: Duration) -> String {
-    format!(
-        "Waiting for {who} to finish: only one of these jobs runs at a time. This one starts by itself as soon as the other is done (it waits up to {})",
-        plural(max.as_secs().div_ceil(60), "minute", "minutes")
+    filled(
+        "Waiting for {who} to finish. Only one of these tasks runs at a time. This one starts automatically as soon as the other is done. It waits up to {wait}",
+        &[("who", &who), ("wait", &counted(max.as_secs().div_ceil(60), &MINUTES, &[]))],
     )
 }
 /// Whether `e` says that a job waited its whole time for another job's lock.
 pub fn waited_out(e: &Error) -> bool {
-    e.to_string().contains(WAITED_OUT)
+    e.is(ErrorKind::WaitedOut)
 }
-const WAITED_OUT: &str = "was still running after";
 /// What a job fails with when the other job was still at work after `max`.
 fn still_held(path: &Path, max: Duration) -> Error {
-    let who = holder(path);
-    let mut who = who.chars();
-    let who = who
-        .next()
-        .map(|first| first.to_uppercase().chain(who).collect::<String>())
-        .unwrap_or_default();
-    Error::new(&format!(
-        "{who} {WAITED_OUT} {}, so this job did not start (the other one holds {}). It runs at its next time; if the other job never ends, restart the PC",
-        plural(max.as_secs() / 60, "minute", "minutes"),
-        path.display()
+    Error::of(ErrorKind::WaitedOut, &filled(
+        "This task waited {wait} for another task to finish, so it didn't start: {who} was still running. The other task holds {lock}. This task runs at its next scheduled time. If the other task never ends, restart your server",
+        &[
+            ("wait", &counted(max.as_secs() / 60, &MINUTES, &[])),
+            ("who", &holder(path)),
+            ("lock", &Technical(path.display())),
+        ],
     ))
 }
 /// Shared recovery lock for scheduled jobs: wait for a job that is already running
@@ -1217,13 +1578,12 @@ pub static OPERATION_LOCK: std::sync::LazyLock<&str> = std::sync::LazyLock::new(
 /// How a job begins its message when it gave way to setup. Not a failure: the job ends
 /// without an error (main.rs), so no alert is sent, and it runs at its next time.
 pub const POSTPONED: &str = "Postponed: setup is running";
-/// The same for a nightly job that gave way to a change on the Drives page, an upgrade or
-/// a drive move (T1-22): no failure, it runs at its next time.
+/// The same for a nightly job that gave way to a change on the Drives or Media folders
+/// page, an upgrade or a drive move: no failure, it runs at its next time.
 pub const POSTPONED_FOR_WORK: &str =
-    "Postponed: a change on the Drives page, an upgrade or a drive move is at work";
+    "Postponed: a change on the Drives or Media folders page, an upgrade or a drive move is running";
 pub fn postponed(e: &Error) -> bool {
-    let said = e.to_string();
-    said.starts_with(POSTPONED) || said.starts_with(POSTPONED_FOR_WORK)
+    e.is(ErrorKind::Postponed)
 }
 /// `lock_wait` for the backups' shared lock (installer/recovery.lock), which setup holds
 /// too while it changes apps, also while it waits at a question for you. When setup is
@@ -1233,9 +1593,9 @@ pub fn shared_lock_wait(path: &Path, max: Duration, while_setup: Duration) -> Re
     shared_lock_wait_with(path, Path::new(*SETUP_LOCK), max, while_setup)
 }
 /// `shared_lock_wait` for the nightly jobs (the backups, the photo copy, the USB copy and
-/// the monthly update): they also give way to a change on the Drives page, an upgrade or
-/// a drive move, which hold the operation lock (T1-22: the app backup started during an
-/// erase from the Drives page, and the erase's setup refused three steps). They wait as
+/// the monthly check): they also give way to a change on the Drives or Media folders
+/// page, an upgrade or a drive move, which hold the operation lock (a backup running
+/// during an erase from the Drives page would make the erase's steps fail). They wait as
 /// they do for setup, then are postponed (rc 0, never "failed") to their next time. A job
 /// started by the one holding it (none is today) is not held up by it.
 pub fn nightly_lock_wait(path: &Path, max: Duration, while_setup: Duration) -> Result<File> {
@@ -1284,6 +1644,8 @@ fn lock_wait_giving_way(
             Ok(f) => return Ok(f),
             Err(e) if !busy(&e) => return Err(e),
             Err(_) if held_by(path, setup_lock) => Holder::Setup,
+            // Held by the work itself (a copy on the Media folders page holds both locks).
+            Err(_) if work_elsewhere() => Holder::Work,
             Err(_) => Holder::Other,
         };
         let limit = if holder == Holder::Other {
@@ -1293,11 +1655,13 @@ fn lock_wait_giving_way(
         };
         if start.elapsed() >= limit {
             return Err(match holder {
-                Holder::Setup => Error::new(&format!(
-                    "{POSTPONED} (sudo bash install.sh holds the backups' lock, perhaps waiting at a question); this run did not fail and runs again at its next time"
+                Holder::Setup => Error::of(ErrorKind::Postponed, &filled(
+                    "{postponed}, perhaps waiting for an answer. This task did not fail: it runs at its next time",
+                    &[("postponed", &POSTPONED)],
                 )),
-                Holder::Work => Error::new(&format!(
-                    "{POSTPONED_FOR_WORK} (the Drives page or the Updates page shows it); this run did not fail and runs again at its next time"
+                Holder::Work => Error::of(ErrorKind::Postponed, &filled(
+                    "{postponed}. The Drives, Media folders or Updates page shows it. This task did not fail: it runs at its next time",
+                    &[("postponed", &POSTPONED_FOR_WORK)],
                 )),
                 Holder::Other => still_held(path, max),
             });
@@ -1306,7 +1670,8 @@ fn lock_wait_giving_way(
             let who = match holder {
                 Holder::Setup => "setup (sudo bash install.sh)".to_string(),
                 Holder::Work => {
-                    "a change on the Drives page, an upgrade or a drive move".to_string()
+                    "a change on the Drives or Media folders page, an upgrade or a drive move"
+                        .to_string()
                 }
                 Holder::Other => self::holder(path),
             };
@@ -1316,10 +1681,10 @@ fn lock_wait_giving_way(
         thread::sleep(Duration::from_secs(5).min(limit));
     }
 }
-/// Whether a process other than this one and those that started it holds the operation
-/// lock at `op` (read-only, as held_by: the kernel's list of locks, confirmed through the
-/// holder's own open file and its lock on it).
-fn operation_elsewhere(op: &Path) -> bool {
+/// Whether a process other than this one and those that started it holds the lock at
+/// `op` (the operation lock, apt's lock on its lists): read-only, as held_by, from the
+/// kernel's list of locks, confirmed through the holder's own open file and its lock on it.
+pub(crate) fn operation_elsewhere(op: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let Ok(meta) = fs::metadata(op) else {
         return false;
@@ -1361,10 +1726,10 @@ fn parent_of(pid: u32) -> Option<u32> {
 ///
 /// /proc/locks names a file by its filesystem's device number and its inode, but on
 /// Btrfs that device is not the one stat() gives (each subvolume shows a device of its
-/// own), so they never matched and setup was never recognised there. So the device is
-/// not compared: a holder found by inode counts only when one of its open files is this
-/// lock file (compared through stat on both sides) and the kernel lists a lock on that
-/// very open file (its fdinfo "lock:" line).
+/// own), so they would never match and setup would never be recognised there. So the
+/// device is not compared: a holder found by inode counts only when one of its open files
+/// is this lock file (compared through stat on both sides) and the kernel lists a lock on
+/// that very open file (its fdinfo "lock:" line).
 fn held_by(path: &Path, setup: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let (Ok(lock), Ok(setup)) = (fs::metadata(path), fs::metadata(setup)) else {
@@ -1376,7 +1741,6 @@ fn held_by(path: &Path, setup: &Path) -> bool {
     })
 }
 /// Whether setup (`sudo bash install.sh`) is running: some process holds its lock.
-/// Read-only, like held_by: a setup starting this moment is never kept from its lock.
 pub fn setup_running() -> bool {
     // Unit tests never read this PC's own setup lock (as apps::journals): a setup or an
     // install test holding it on the same PC would answer before the check a test is
@@ -1384,16 +1748,23 @@ pub fn setup_running() -> bool {
     if cfg!(test) {
         return false;
     }
-    setup_held(Path::new(*SETUP_LOCK))
+    setup_held(Path::new(*SETUP_LOCK), fs::read_link("/proc/1/exe").is_ok())
 }
 /// install.sh takes its lock with the flock command on a descriptor bash keeps
 /// (`flock -n 9`): the lock's owner is that command, gone at once, so the kernel leaves
 /// the lock out of /proc/locks (a lock whose owner is no process is hidden there), and
 /// /proc/locks cannot tell. The descriptor can: bash and every setup program inherit it,
 /// and its fdinfo carries the lock for as long as it is held. So every process's open
-/// files are looked at for one on the lock file that holds a lock.
-fn setup_held(setup: &Path) -> bool {
+/// files are looked at for one on the lock file that holds a lock: read-only, like
+/// held_by, so a setup starting this moment is never kept from its lock.
+/// `may_look`: whether this process may look at root's open files. The control service
+/// may not (its group is its own and it has no CAP_SYS_PTRACE), so it tries the lock
+/// instead, without waiting, and lets it go at once.
+fn setup_held(setup: &Path, may_look: bool) -> bool {
     use std::os::unix::fs::MetadataExt;
+    if !may_look {
+        return crate::assist::held(setup);
+    }
     let Ok(meta) = fs::metadata(setup) else {
         return false;
     };
@@ -1455,8 +1826,8 @@ pub fn current_stage() -> String {
 }
 /// A short, safe reason for reports and the dashboard: one line, printable, at most
 /// 300 characters, with anything that looks like a password or key removed. A closing
-/// full stop is left off (an ellipsis is kept), as in every reason the runtime writes:
-/// the messages that add a sentence after it ("…. No success recorded.") showed two.
+/// full stop is left off (an ellipsis is kept), as in every reason the runtime writes, so
+/// a message that adds a sentence after it ("{reason}. No success recorded.") shows one.
 pub fn sanitize(text: &str) -> String {
     let secret =
         regex::Regex::new(r"(?i)\b([a-z_]*(pass(word)?|secret|token|key)[a-z_]*)\s*[=:]\s*\S+")
@@ -1476,8 +1847,8 @@ pub fn sanitize(text: &str) -> String {
     }
 }
 /// A file's name for a message: a line break or other control character in it written
-/// as "\\n" and the like. sanitize keeps a reason's last line, so a name with a line
-/// break cut the message there, and it named another file (deep check plan 204).
+/// as "\\n" and the like. sanitize keeps a reason's last line, so a raw line break in a
+/// name would cut the message there and leave it naming another file.
 pub fn printable(text: &str) -> String {
     text.chars()
         .flat_map(|c| {
@@ -1515,13 +1886,18 @@ pub(crate) fn shortened(text: &str, max: usize) -> String {
     kept
 }
 thread_local! {
-    /// The last part of the error output (stderr) of the last command this thread ran,
-    /// sanitized; kept so a failure can say why instead of only that it failed. One for
-    /// each thread: a single one for the whole program was replaced by another thread's
-    /// command in between, and a failure named that command's reason instead of its own.
+    /// The last 8 KB of the error output (stderr) of the last command this thread ran;
+    /// kept so a failure can say why instead of only that it failed. One for each thread,
+    /// so a command another thread runs in between cannot replace it and give a failure
+    /// that command's reason instead of its own.
     static LAST_STDERR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
+/// That error output's reason, sanitized.
 pub fn last_stderr() -> String {
+    sanitize(&last_errors())
+}
+/// That error output as written, every line, for a check that must see all of them.
+pub fn last_errors() -> String {
     LAST_STDERR.with(|last| last.borrow().clone())
 }
 /// Turn a failed command into an error that names the program and its reason.
@@ -1531,16 +1907,82 @@ pub fn failed(args: &[&str], code: i32, what: &str) -> Error {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     let detail = last_stderr();
-    Error::new(&format!(
-        "{what}: {program} exited with {code}{}",
-        if detail.is_empty() {
-            String::new()
-        } else {
-            format!(" ({detail})")
-        }
-    ))
+    let failure = Error::by_program(
+        &format!(
+            "{what}: {program} exited with {code}{}",
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(" ({detail})")
+            }
+        ),
+        &detail,
+    );
+    Error {
+        exit_code: Some(code),
+        ..failure
+    }
 }
+/// Said of a program `command` stopped at its time limit (`took_too_long` looks for it).
+const TIME_LIMIT_FOR_IT: &str = "NekoServer's time limit for it";
+/// Whether `e` is a program `command` stopped at its time limit.
+pub fn took_too_long(e: &Error) -> bool {
+    e.is(ErrorKind::TimedOut)
+}
+fn too_much_output(args: &[&str]) -> String {
+    filled(
+        "{command} printed more than NekoServer reads (2 MB), so it was stopped",
+        &[("command", &Technical(command_name(args)))],
+    )
+}
+/// A program as people know it: its name and what it was asked to do (the plain words
+/// before its first file or option value, at most two), "docker image save", not its
+/// options and paths.
+pub fn command_name(args: &[&str]) -> String {
+    let program = Path::new(args.first().copied().unwrap_or(""))
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let words = args
+        .iter()
+        .skip(1)
+        .filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_lowercase()))
+        .take(2);
+    std::iter::once(program.as_str())
+        .chain(words.copied())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+/// `seconds` in words: "1 second", "30 minutes", "2 hours and 16 minutes".
+pub fn duration_words(seconds: u64) -> String {
+    let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
+    match (seconds, hours, minutes) {
+        (0..120, _, _) => counted(seconds, &SECONDS, &[]),
+        (_, 0..2, _) => counted(seconds / 60, &MINUTES, &[]),
+        (_, _, 0) => counted(hours, &HOURS, &[]),
+        _ => filled(
+            "{hours} and {minutes}",
+            &[
+                ("hours", &counted(hours, &HOURS, &[])),
+                ("minutes", &counted(minutes, &MINUTES, &[])),
+            ],
+        ),
+    }
+}
+/// The package managers: never killed (see `command`), as setup's host.run_command.
+const PACKAGE_TOOLS: [&str; 5] = ["pacman", "apt-get", "dpkg", "dnf", "zypper"];
+/// How long a package manager asked to stop as Ctrl+C asks gets before SIGTERM.
+pub const STOP_GRACE: u64 = 300;
+/// Runs a program and returns its exit code and output, killing it when it runs out of
+/// `timeout` seconds or prints more than 2 MB. A package manager is never killed:
+/// killed, it can leave half-installed packages behind. Its output past 2 MB is
+/// dropped, and when it runs out of time it is asked to stop (see `stop_patiently`).
 pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
+    let program = Path::new(args[0])
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let patient = PACKAGE_TOOLS.contains(&program.as_str());
     let mut cmd = Command::new(args[0]);
     cmd.args(&args[1..])
         .stdin(Stdio::null())
@@ -1548,6 +1990,9 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         .stderr(Stdio::piped())
         .env("LC_ALL", "C")
         .env("TZ", "UTC");
+    // SAFETY: the closure runs in the child between fork and exec and only calls setsid and reads
+    // errno, both async-signal-safe; it takes no lock and allocates nothing.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe {
         cmd.pre_exec(|| {
             if libc::setsid() < 0 {
@@ -1561,12 +2006,12 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| Error::new("No command output"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't read what a command printed"))?;
     // Drain stderr too (a full pipe would block the command); keep only its last 8 KB.
     let errors = child
         .stderr
         .take()
-        .ok_or_else(|| Error::new("No command error output"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't read what a command printed"))?;
     let errors = thread::spawn(move || {
         let mut tail: Vec<u8> = Vec::new();
         let mut chunk = [0u8; 4096];
@@ -1585,16 +2030,35 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     let overflow = Arc::new(AtomicBool::new(false));
     let flag = overflow.clone();
     let read = thread::spawn(move || {
+        let mut stdout = stdout;
         let mut b = Vec::new();
-        let result = stdout.take(2_000_001).read_to_end(&mut b);
+        let result = (&mut stdout).take(2_000_001).read_to_end(&mut b);
         if b.len() > 2_000_000 {
             flag.store(true, Ordering::Relaxed);
+            if patient {
+                let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+            }
         }
         result.map(|_| b)
     });
     let start = Instant::now();
     let status = loop {
-        if overflow.load(Ordering::Relaxed) || start.elapsed() >= Duration::from_secs(timeout) {
+        let late = start.elapsed() >= Duration::from_secs(timeout);
+        if patient && late {
+            stop_patiently(&mut child, pid);
+            return Err(Error::of(ErrorKind::TimedOut, &filled(
+                "{program} was still running after {time}, NekoServer's time limit for it. It was asked to stop after the step it was on",
+                &[
+                    ("program", &Technical(&program)),
+                    ("time", &duration_words(timeout)),
+                ],
+            )));
+        }
+        if !patient && (overflow.load(Ordering::Relaxed) || late) {
+            // SAFETY: kill takes no pointers. -pid is the process group this child made with
+            // setsid; a child's pid is above 1, so it is never 0 or -1 (which would reach other
+            // processes).
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }
@@ -1604,29 +2068,85 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
             thread::spawn(move || {
                 let _ = child.wait();
             });
-            return Err(Error::new("Command timeout or oversized output"));
+            // Which of the two, and which program: the reason reaches the dashboard.
+            return Err(match late {
+                true => Error::of(
+                    ErrorKind::TimedOut,
+                    &filled(
+                        "{command} took longer than {time}, {limit}, so it was stopped",
+                        &[
+                            ("command", &Technical(command_name(args))),
+                            ("time", &duration_words(timeout)),
+                            ("limit", &TIME_LIMIT_FOR_IT),
+                        ],
+                    ),
+                ),
+                false => Error::new(&too_much_output(args)),
+            });
         }
         if let Some(s) = child.try_wait()? {
             break s;
         }
         thread::sleep(Duration::from_millis(10));
     };
+    // SAFETY: kill takes no pointers. -pid is the process group this child made with setsid; a
+    // child's pid is above 1, so it is never 0 or -1 (which would reach other processes).
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe {
         libc::kill(-pid, libc::SIGKILL);
     }
     // A helper it started that is stuck on a hung drive keeps the output open: waited
     // for briefly, never for good.
-    let output = joined(read, Duration::from_secs(5))
-        .ok_or_else(|| Error::new("Command output did not finish"))??;
+    let output = joined(read, Duration::from_secs(5)).ok_or_else(|| {
+        Error::new("A command ended, but NekoServer couldn't read everything it printed")
+    })??;
     let tail = joined(errors, Duration::from_secs(5)).unwrap_or_default();
-    LAST_STDERR.with(|last| *last.borrow_mut() = sanitize(&String::from_utf8_lossy(&tail)));
-    if output.len() > 2_000_000 {
-        return Err(Error::new("Oversized command output"));
+    LAST_STDERR.with(|last| *last.borrow_mut() = String::from_utf8_lossy(&tail).into_owned());
+    if output.len() > 2_000_000 && !patient {
+        return Err(Error::new(&too_much_output(args)));
     }
     Ok((
         status.code().unwrap_or(-1),
         String::from_utf8_lossy(&output).into_owned(),
     ))
+}
+/// Asks a package manager to stop as Ctrl+C does (pacman, dnf and zypper then finish or
+/// undo the step they are on), sends SIGTERM after STOP_GRACE seconds, and waits for it
+/// however long it takes. Only the package manager itself is asked: a dpkg it started
+/// goes on to the end, as it must, and apt is never sent SIGTERM while that dpkg is at
+/// work (apt stops once it ends; without apt waiting for it, systemd would kill it
+/// part-way when the job ends).
+fn stop_patiently(child: &mut std::process::Child, pid: i32) {
+    // SAFETY: kill takes no pointers, and `pid` is this child, not yet waited for, so the number
+    // still names it.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
+    unsafe {
+        libc::kill(pid, libc::SIGINT);
+    }
+    let asked = Instant::now();
+    let mut terminated = false;
+    while matches!(child.try_wait(), Ok(None)) {
+        if !terminated && asked.elapsed() >= Duration::from_secs(STOP_GRACE) && !runs(pid, "dpkg") {
+            // SAFETY: kill takes no pointers, and `pid` is this child, not yet waited for, so the
+            // number still names it.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
+            }
+            terminated = true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+/// Whether the process `pid` has a `program` at work (apt's install step: dpkg).
+fn runs(pid: i32, program: &str) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .any(|child| {
+            fs::read_to_string(format!("/proc/{child}/comm"))
+                .is_ok_and(|name| name.trim() == program)
+        })
 }
 /// A thread's result if it ends within `max`; None (it is left to finish alone) if not.
 pub fn joined<T>(handle: thread::JoinHandle<T>, max: Duration) -> Option<T> {
@@ -1641,6 +2161,66 @@ pub fn joined<T>(handle: thread::JoinHandle<T>, max: Duration) -> Option<T> {
 }
 pub fn probe(args: &[&str], timeout: u64) -> (i32, String) {
     command(args, timeout).unwrap_or((-1, String::new()))
+}
+/// How long Docker gets to say how its containers are, in seconds: a slow or busy PC can
+/// need far more than the second or two it usually takes (status_checks.py DOCKER_ANSWERS).
+pub const DOCKER_ANSWERS: u64 = 60;
+/// Many questions to one program (systemd, Docker), each given `seconds`. Once one gets no
+/// answer in time, the others are not asked for a minute: a program that does not answer
+/// holds its caller up once, not once per question.
+pub struct Patience {
+    seconds: u64,
+    /// When a question last got no answer, in whole seconds since 1970 (0: never).
+    silent_at: std::sync::atomic::AtomicU64,
+}
+impl Patience {
+    const REST: u64 = 60;
+    pub const fn new(seconds: u64) -> Patience {
+        Patience {
+            seconds,
+            silent_at: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+    /// As `probe`: the exit code and the output, or (-1, "") without an answer.
+    pub fn probe(&self, args: &[&str]) -> (i32, String) {
+        self.asked(now() as u64, |seconds| command(args, seconds))
+    }
+    fn asked(&self, at: u64, ask: impl FnOnce(u64) -> Result<(i32, String)>) -> (i32, String) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let nothing = (-1, String::new());
+        if at.saturating_sub(self.silent_at.load(Relaxed)) < Patience::REST {
+            return nothing;
+        }
+        ask(self.seconds).unwrap_or_else(|_| {
+            self.silent_at.store(at, Relaxed);
+            nothing
+        })
+    }
+}
+#[cfg(test)]
+mod patience_tests {
+    use super::*;
+
+    /// One question without an answer is enough for a minute: the ones after it cost nothing.
+    #[test]
+    fn a_program_that_does_not_answer_holds_its_caller_up_once() {
+        let patience = Patience::new(20);
+        let asked = std::cell::Cell::new(0);
+        let silent = |seconds: u64| {
+            assert_eq!(seconds, 20);
+            asked.set(asked.get() + 1);
+            Err(Error::new("timed out"))
+        };
+        let nothing = (-1, String::new());
+        for at in [1000, 1001, 1059] {
+            assert_eq!(patience.asked(at, silent), nothing);
+        }
+        assert_eq!(asked.get(), 1);
+        // A minute later it is asked again, and an answer (an error too) is one.
+        let said = |_| Ok((3, "inactive".to_string()));
+        assert_eq!(patience.asked(1060, said).0, 3);
+        assert_eq!(patience.asked(1061, said).0, 3);
+    }
 }
 /// findmnt's columns for the mount in effect at `path` (with mounts stacked on one
 /// folder it lists them oldest first; the last is the one in use), by `--mountpoint`
@@ -1741,9 +2321,9 @@ pub fn mounted(path: &Path) -> bool {
 /// "UUID FSTYPE SOURCE" for the mount in effect at `path`, as findmnt prints them, read
 /// from the kernel's mount table and the /dev/disk/by-uuid links. Nothing on the drive is
 /// read, so it answers at once while findmnt (which reads the filesystem's label block)
-/// can wait on a drive a backup saturates (the 0.47.10 round: killed after its 8 s, the
-/// dashboard then called the HDD missing and every backup blocked). None when nothing is
-/// mounted at `path`; the UUID is empty when no link names the device (a network share).
+/// can wait on a drive a backup saturates (killed after its 8 s, it would make the
+/// dashboard call the HDD missing and block every backup). None when nothing is mounted
+/// at `path`; the UUID is empty when no link names the device (a network share).
 pub fn mount_table_entry(path: &Path) -> Option<String> {
     let table = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
     mount_table_entry_in(&table, path, Path::new("/dev/disk/by-uuid"))
@@ -1771,11 +2351,11 @@ pub(crate) fn mount_table_entry_in(table: &str, path: &Path, by_uuid: &Path) -> 
     let uuid = if is_nfs(&fstype) {
         nfs_identity(&source)
     } else {
-        uuid_link_of(&source, by_uuid).unwrap_or_default()
+        uuid_link_of(&source, by_uuid, Path::new("/sys/fs/btrfs")).unwrap_or_default()
     };
     // A mount of a folder within the filesystem (a Btrfs subvolume, a bind mount) is shown
     // by findmnt as SOURCE[/that/folder]; the drive check reads the subvolume from there,
-    // so the answer without findmnt says it the same way (the review of 0.47.10).
+    // so the answer without findmnt says it the same way.
     if inside == "/" {
         Some(format!("{uuid} {fstype} {source}"))
     } else {
@@ -1805,15 +2385,20 @@ pub(crate) fn mount_table_name(field: &str) -> String {
     out.push_str(rest);
     out
 }
-/// The name of the link in `by_uuid` that points at the device `source`, if any.
-fn uuid_link_of(source: &str, by_uuid: &Path) -> Option<String> {
+/// The name of the link in `by_uuid` that points at the device `source`, if any. A Btrfs
+/// filesystem on several disks has one link for all of them, which may point at another
+/// of its disks: the kernel's list of its disks (`btrfs`/UUID/devices) names `source` too.
+fn uuid_link_of(source: &str, by_uuid: &Path, btrfs: &Path) -> Option<String> {
     let device = std::fs::canonicalize(source).ok()?;
+    let name = device.file_name()?;
     std::fs::read_dir(by_uuid)
         .ok()?
         .flatten()
         .find_map(|entry| {
-            (std::fs::canonicalize(entry.path()).ok()? == device)
-                .then(|| entry.file_name().to_string_lossy().into_owned())
+            let uuid = entry.file_name();
+            (std::fs::canonicalize(entry.path()).ok()? == device
+                || btrfs.join(&uuid).join("devices").join(name).exists())
+            .then(|| uuid.to_string_lossy().into_owned())
         })
 }
 pub fn num(v: &Value, lo: f64, hi: f64) -> Value {
@@ -1835,24 +2420,50 @@ pub fn directory(path: &Path, mode: u32) -> Result<()> {
     on_drive(path)?;
     if path.exists() {
         if !path.is_dir() {
-            return Err(Error::new("Directory required"));
+            return Err(Error::new(
+                "Something that is not a folder is in the place where a folder should be",
+            ));
         }
         return Ok(());
     }
-    let parent = path.parent().ok_or_else(|| Error::new("Missing parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::new("NekoServer couldn't tell which folder this file goes in"))?;
     directory(parent, mode)?;
     match fs::create_dir(path) {
         Ok(()) => fs::set_permissions(path, fs::Permissions::from_mode(mode))?,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             safe(path)?;
             if !path.is_dir() {
-                return Err(Error::new("Directory required"));
+                return Err(Error::new(
+                    "Something that is not a folder is in the place where a folder should be",
+                ));
             }
         }
         Err(e) => return Err(e.into()),
     }
     Ok(())
 }
+#[cfg(test)]
+mod room_tests {
+    use super::{free_bytes, room};
+    use std::path::Path;
+
+    /// The one free-space reader (the nest's slots, the update run, backups): a real
+    /// folder gives its drive's figures, a missing or impossible path an error.
+    #[test]
+    fn room_reads_the_drive_and_refuses_a_bad_path() {
+        let here = crate::testkit::temp_dir();
+        let (total, free) = room(&here).unwrap();
+        assert!(total > 0 && free <= total, "{total} {free}");
+        // Other programs write meanwhile: the second look need not match to the byte.
+        assert!(free_bytes(&here).unwrap() <= total as u128);
+        assert!(room(Path::new("/nonexistent/neko-room")).is_err());
+        assert!(free_bytes(Path::new("/nonexistent/neko-room")).is_err());
+        assert!(room(Path::new("bad\0path")).is_err());
+    }
+}
+
 #[cfg(test)]
 mod media_answer_tests {
     use super::{immich_wanted, media_group, media_services};
@@ -1887,7 +2498,7 @@ mod media_answer_tests {
         assert!(media_services(&without).is_empty());
     }
 
-    /// Free placement (0.50.0): a row's data on any drive under "storage", by the folder
+    /// Free placement: a row's data on any drive under "storage", by the folder
     /// setup names (tests/test_placement.py has setup's side of the same rules).
     #[test]
     fn data_may_be_on_any_drive_the_settings_list() {
@@ -1914,8 +2525,8 @@ mod media_answer_tests {
         );
         assert!(drive_folder(&cfg, "d4").is_none());
         assert_eq!(drives_in_use(&cfg), ["d3"]);
-        // Coordinator (1) after T1-19: a drive holding only a folder the Media folders page
-        // made (part C) is watched too, after the drives in use; the jobs' list is as it was.
+        // A drive holding only a folder the Media folders page made is watched too, after
+        // the drives in use; the jobs' list leaves it out.
         let mut made = cfg.clone();
         made["storage"]["d4"] = json!({"uuid": "d"});
         made["placement"] = json!({"movies": {"extra": [{"path": "/mnt/nekoserver-drives/d4/media/movies", "made": "d4"},
@@ -1961,14 +2572,14 @@ mod media_answer_tests {
             None
         );
         assert!(super::installed_base(&placed_cfg, "seerr").is_err());
-        let here = std::env::temp_dir();
+        let here = crate::testkit::temp_dir();
         assert!(super::same_folder(&here, &here.join(".")));
         assert!(!super::same_folder(&here, std::path::Path::new("/proc")));
         assert!(!super::same_folder(
             &here,
             &here.join("no-such-folder-here")
         ));
-        // An app installed on another drive (0.50.0): that drive is checked by every job too.
+        // An app installed on another drive: that drive is checked by every job too.
         let placed = json!({"storage": {"d4": {"uuid": "u4"}, "d3": {"uuid": "u3"}},
             "locations": {"photos": "d3"}, "installed": {"immich": "d4", "jellyfin": "d4", "x": "nowhere"}});
         assert_eq!(drives_in_use(&placed), ["d3", "d4"]);
@@ -2010,7 +2621,7 @@ mod media_answer_tests {
             &json!({"storage": {"data_ssd": apps, "media_hdd": apps}})
         ));
         assert!(!roles_share_one_filesystem(&json!({})));
-        // One drive of their own (gate run B0d): the same rule, and its mount is known.
+        // One drive of their own: the same rule, and its mount is known.
         let apps = role(
             "/mnt/nekoserver-drives/one/nekoserver/apps",
             "/nekoserver/apps",
@@ -2032,7 +2643,7 @@ mod media_answer_tests {
     #[test]
     fn one_filesystem_is_told_by_its_device() {
         use std::{fs, path::Path};
-        let root = std::env::temp_dir().join(format!("neko-same-fs-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-same-fs-{}", std::process::id()));
         fs::create_dir_all(root.join("apps")).unwrap();
         fs::create_dir_all(root.join("media")).unwrap();
         assert!(super::same_filesystem(
@@ -2079,6 +2690,7 @@ mod media_answer_tests {
         assert!(!immich_wanted(&music));
         // Movies and shows alone: everything but Navidrome and Lidarr.
         let movies = with(json!({"photos": false, "movies": true, "music": false}));
+        // (A list saved before Bazarr: it comes with Sonarr and Radarr all the same.)
         assert_eq!(
             media_services(&movies),
             [
@@ -2087,7 +2699,8 @@ mod media_answer_tests {
                 "radarr",
                 "prowlarr",
                 "seerr",
-                "qbittorrent"
+                "qbittorrent",
+                "bazarr"
             ]
         );
         // Finding and downloading is a small switch inside each of the two groups
@@ -2112,9 +2725,9 @@ mod media_answer_tests {
         let none = with(json!({"photos": false, "movies": false, "music": false}));
         assert!(!media_wanted(&none) && media_services(&none).is_empty() && !immich_wanted(&none));
         let every = with(json!({"photos": true, "movies": true, "music": true}));
-        assert_eq!(media_services(&every), all);
-        // A group with no answer is on; the one yes/no of before switches off the groups
-        // that have none of their own, and a group's own answer wins over it.
+        assert_eq!(media_services(&every), [&all[..], &["bazarr"]].concat());
+        // A group with no answer is on; the single older yes/no ("wanted") switches off
+        // the groups that have none of their own, and a group's own answer wins over it.
         assert!(
             media_wanted(&json!({})) && immich_wanted(&json!({"photos": {"deploy_immich": true}}))
         );
@@ -2128,18 +2741,64 @@ mod media_answer_tests {
         assert!(app_wanted(&none, "nextcloud") && app_wanted(&none, "unknown"));
         assert!(!app_wanted(&none, "immich"));
     }
+    /// Automatic subtitles "as a must" (neko_common.listed_media_apps, tests/test_subtitles.py):
+    /// Bazarr with Sonarr or Radarr on every server, an upgraded one's list without it
+    /// included; never without them; left out only by "wanted": false under "subtitles".
+    #[test]
+    fn bazarr_comes_with_sonarr_or_radarr_unless_switched_off() {
+        let apps = |services: Value, more: Value| {
+            let mut cfg = json!({"media": {"services": services}});
+            cfg["subtitles"] = more;
+            media_services(&cfg)
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        let shipped = json!(["jellyfin", "sonarr", "radarr", "bazarr", "prowlarr"]);
+        assert_eq!(
+            apps(shipped.clone(), Value::Null),
+            ["jellyfin", "sonarr", "radarr", "bazarr", "prowlarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "radarr"]), Value::Null),
+            ["jellyfin", "radarr", "bazarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "bazarr"]), Value::Null),
+            ["jellyfin"]
+        );
+        let off = json!({"wanted": false});
+        assert_eq!(
+            apps(shipped, off.clone()),
+            ["jellyfin", "sonarr", "radarr", "prowlarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "sonarr"]), off),
+            ["jellyfin", "sonarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "sonarr"]), json!({"wanted": true})),
+            ["jellyfin", "sonarr", "bazarr"]
+        );
+        // Never without Jellyfin: Sonarr and Radarr alone (a list written by hand), or
+        // Jellyfin alone, get no Bazarr.
+        assert_eq!(
+            apps(json!(["sonarr", "radarr", "bazarr"]), Value::Null),
+            ["sonarr", "radarr"]
+        );
+        assert_eq!(apps(json!(["jellyfin"]), Value::Null), ["jellyfin"]);
+    }
 }
 #[cfg(test)]
 mod catalogue_tests {
     #[test]
-    fn plural_says_one_and_many() {
-        assert_eq!(super::plural(1usize, "file", "files"), "1 file");
-        assert_eq!(super::plural(0u64, "file", "files"), "0 files");
-        assert_eq!(
-            super::plural(2i64, "file differs", "files differ"),
-            "2 files differ"
-        );
-        assert_eq!(super::plural(1.0f64, "second", "seconds"), "1 second");
+    fn amounts_of_time_say_one_and_many() {
+        use crate::words::counted;
+        assert_eq!(counted(1usize, &super::SECONDS, &[]), "1 second");
+        assert_eq!(counted(0u64, &super::MINUTES, &[]), "0 minutes");
+        assert_eq!(super::duration_words(8160), "2 hours and 16 minutes");
+        assert_eq!(super::duration_words(3600), "60 minutes");
+        assert_eq!(super::duration_words(7200), "2 hours");
     }
     #[test]
     fn every_app_of_the_shared_catalogue_is_read_whole() {
@@ -2153,7 +2812,7 @@ mod catalogue_tests {
             assert!(port > 0, "{id}");
             assert_eq!(super::app_port(id), Some(port));
         }
-        assert_eq!(super::MEDIA_APPS.len(), 8);
+        assert_eq!(super::MEDIA_APPS.len(), 9);
         assert!(
             !super::MEDIA_APPS.contains(&"immich") && !super::MEDIA_APPS.contains(&"nextcloud")
         );
@@ -2196,7 +2855,7 @@ mod lock_tests {
     #[test]
     fn a_link_anywhere_in_the_path_is_never_followed_when_reading() {
         use std::io::Read;
-        let root = std::env::temp_dir().join(format!("neko-no-links-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-no-links-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("real/inner")).unwrap();
         fs::write(root.join("real/inner/secret"), b"outside").unwrap();
@@ -2249,7 +2908,7 @@ mod lock_tests {
             "A fairly long sentence here".repeat(10)
         );
         // Cut inside a quote: the quote is closed, and main.rs's ". No success recorded."
-        // then never follows "…" directly ("…." before).
+        // then never follows "…" directly (no "….").
         let quoted = format!(
             "{}; when no good copy is left it offers \"accept that this saved copy is lost\" (kept)",
             "To settle it, run the repair".repeat(9)
@@ -2257,7 +2916,7 @@ mod lock_tests {
         let cut = sanitize(&quoted);
         assert!(cut.chars().count() <= 300, "{cut}");
         assert!(
-            cut.ends_with("…\"") && cut.matches('"').count() % 2 == 0,
+            cut.ends_with("…\"") && cut.matches('"').count().is_multiple_of(2),
             "{cut}"
         );
         assert!(
@@ -2268,7 +2927,7 @@ mod lock_tests {
         let words = sanitize(&"word ".repeat(100));
         assert!(words.ends_with("word…"), "{words}");
         // A closing full stop is left off, so "{reason}. No success recorded." shows one
-        // (IT-10: "…could use either one.. No success recorded."); an ellipsis stays.
+        // instead of two; an ellipsis stays.
         assert_eq!(
             sanitize("Linux could use either one."),
             "Linux could use either one"
@@ -2284,17 +2943,91 @@ mod lock_tests {
         )
         .unwrap();
         assert_eq!(code, 3);
-        let error = failed(&["/usr/bin/sh"], code, "Copy failed").to_string();
+        let failure = failed(&["/usr/bin/sh"], code, "Copy failed");
+        // The program's own words are kept apart from NekoServer's around them.
+        assert_eq!(failure.program_said(), "disk full: No space left on device");
+        assert_eq!(
+            failure.reworded("Reworded").program_said(),
+            failure.program_said()
+        );
+        // So is the code it ended with, which NekoServer's own errors do not have.
+        assert_eq!(failure.reworded("Reworded").exit_code(), Some(3));
+        assert_eq!(Error::new("Ours").exit_code(), None);
+        let error = failure.to_string();
         assert!(
             error.contains("sh exited with 3") && error.contains("No space left on device"),
             "{error}"
         );
     }
-    /// Each thread's failure names its own command's error output. It was one value for the
-    /// whole program, so a command run by another thread in between replaced it: seen on
-    /// CI, where cargo runs the tests on many threads and the test above got "sh exited with
-    /// 3" without its "No space left on device". The control service and the dashboard run
-    /// commands on several threads too.
+    /// A package manager that runs out of time is asked to stop as Ctrl+C asks, never
+    /// killed, and the error names it; one that prints more than 2 MB goes on to the end.
+    #[test]
+    fn a_package_manager_is_asked_to_stop_never_killed() {
+        let root = scratch("package-tool");
+        private(&root);
+        // Waits for what a busy machine may take a while to do, never for a set time.
+        let until = |what: &str, done: &dyn Fn() -> bool| {
+            let start = std::time::Instant::now();
+            while !done() {
+                assert!(start.elapsed() < Duration::from_secs(60), "{what}");
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let dnf = root.join("dnf");
+        let (note, listening) = (root.join("asked"), root.join("listening"));
+        fs::write(
+            &dnf,
+            format!(
+                "#!/bin/sh\ntrap 'echo asked > {}; exit 1' INT\ntouch {}\nwhile :; do sleep 0.1; done\n",
+                note.display(),
+                listening.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&dnf, fs::Permissions::from_mode(0o755)).unwrap();
+        // Out of time at once: the error names the tool. It may be asked before its shell
+        // has set the trap, so how it was asked is checked below, on one that listens.
+        let error = command(&[&dnf.to_string_lossy()], 0)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("dnf was still running after 0 seconds"),
+            "{error}"
+        );
+        let _ = (fs::remove_file(&note), fs::remove_file(&listening));
+        let mut tool = Command::new(&dnf).spawn().unwrap();
+        until("the tool to set its trap", &|| listening.exists());
+        let pid = tool.id() as i32;
+        stop_patiently(&mut tool, pid);
+        assert_eq!(fs::read_to_string(&note).unwrap(), "asked\n");
+        let pacman = root.join("pacman");
+        fs::write(&pacman, "#!/bin/sh\nhead -c 3000000 /dev/zero\nexit 0\n").unwrap();
+        fs::set_permissions(&pacman, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(command(&[&pacman.to_string_lossy()], 30).unwrap().0, 0);
+        // apt with its dpkg at work is never sent SIGTERM: that dpkg would be left alone.
+        let dpkg = root.join("dpkg");
+        fs::copy("/bin/sleep", &dpkg).unwrap();
+        let apt = |run: &Path, seen: &dyn Fn(i32)| {
+            let mut apt = Command::new("/bin/sh")
+                .args(["-c", &format!("{} 5; :", run.display())])
+                .spawn()
+                .unwrap();
+            seen(apt.id() as i32);
+            let _ = apt.kill();
+            let _ = apt.wait();
+        };
+        apt(&dpkg, &|pid| {
+            until("apt's dpkg to be seen", &|| runs(pid, "dpkg"))
+        });
+        apt(Path::new("/bin/sleep"), &|pid| {
+            until("apt's other step to start", &|| runs(pid, "sleep"));
+            assert!(!runs(pid, "dpkg"));
+        });
+        fs::remove_dir_all(&root).unwrap();
+    }
+    /// Each thread's failure names its own command's error output, even when another
+    /// thread runs a command in between. Cargo runs the tests on many threads, and the
+    /// control service and the dashboard run commands on several threads too.
     #[test]
     fn a_failure_names_its_own_commands_output_not_another_threads() {
         use std::sync::Barrier;
@@ -2319,15 +3052,40 @@ mod lock_tests {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-common-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-common-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         private(&root);
         root
     }
     #[test]
+    fn a_btrfs_mirror_is_known_by_any_of_its_disks() {
+        // udev links the filesystem's UUID to only one of its two disks; the kernel mounted
+        // it from the other one.
+        let root = scratch("btrfs-mirror");
+        let (sdb, sdc) = (root.join("sdb"), root.join("sdc"));
+        fs::write(&sdb, b"").unwrap();
+        fs::write(&sdc, b"").unwrap();
+        let by_uuid = root.join("by-uuid");
+        fs::create_dir_all(&by_uuid).unwrap();
+        std::os::unix::fs::symlink(&sdc, by_uuid.join("ab-cd")).unwrap();
+        let btrfs = root.join("btrfs");
+        let source = sdb.to_string_lossy();
+        assert_eq!(uuid_link_of(&source, &by_uuid, &btrfs), None);
+        let devices = btrfs.join("ab-cd/devices");
+        fs::create_dir_all(&devices).unwrap();
+        std::os::unix::fs::symlink(&sdb, devices.join("sdb")).unwrap();
+        std::os::unix::fs::symlink(&sdc, devices.join("sdc")).unwrap();
+        assert_eq!(
+            uuid_link_of(&source, &by_uuid, &btrfs).as_deref(),
+            Some("ab-cd")
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
     fn the_mount_table_answers_like_findmnt_without_reading_the_drive() {
-        // 0.47.10: findmnt killed after its timeout on a saturated drive made the
-        // dashboard call the HDD missing; the kernel's table says what is mounted.
+        // findmnt can be killed after its timeout on a saturated drive, which would make
+        // the dashboard call the HDD missing; the kernel's table says what is mounted.
         let root = scratch("mount-table");
         let device = root.join("sdz1");
         fs::write(&device, b"").unwrap();
@@ -2418,7 +3176,7 @@ mod lock_tests {
             // folder on the system disk): nothing is made or published below it.
             let _held = expect_device(&mount, dev + 1).unwrap();
             let error = directory(&mount.join("backups/more"), 0o755).unwrap_err();
-            assert!(error.to_string().contains("is gone"), "{error}");
+            assert!(error.to_string().contains("was disconnected"), "{error}");
             assert!(atomic(&mount.join("backups/note2.txt"), b"x", 0o600).is_err());
             fs::write(mount.join("backups/temp"), b"x").unwrap();
             assert!(publish(&mount.join("backups/temp"), &mount.join("backups/done")).is_err());
@@ -2435,9 +3193,8 @@ mod lock_tests {
         directory(&root.join("gone/backups"), 0o755).unwrap();
         fs::remove_dir_all(root).unwrap();
     }
-    /// Deep check 528, on loop drives: a USB drive unplugged between the check before a
-    /// write and the write failed the weekly copy with ".neko-part is missing (No such
-    /// file or directory)", not saying the drive was gone.
+    /// A USB drive unplugged between the check before a write and the write itself is
+    /// reported as gone, not as ".neko-part is missing (No such file or directory)".
     #[test]
     fn a_step_that_fails_after_the_drive_went_away_says_the_drive_is_gone() {
         use std::os::unix::fs::MetadataExt;
@@ -2463,7 +3220,7 @@ mod lock_tests {
             let held = expect_device(&root, dev + 1).unwrap();
             let said = held.unless_gone(raw()).unwrap_err().to_string();
             assert!(
-                said.contains("is gone (disconnected, or it failed)"),
+                said.contains("was disconnected or failed during the backup"),
                 "{said}"
             );
         }
@@ -2485,25 +3242,42 @@ mod lock_tests {
         );
         assert_eq!(first_error(Ok(1), Ok(())).unwrap(), 1);
     }
+    /// The birth time, on every build: not changed by writing to the file, and None (never a
+    /// time) where nothing is there or the filesystem keeps none, as /proc.
+    #[test]
+    fn a_file_says_when_it_was_made() {
+        // Linux stamps files with the time of its last clock tick, a little before now.
+        const CLOCK_STEP: f64 = 1.0;
+        let before = now() - CLOCK_STEP;
+        let file = crate::testkit::temp_dir().join(format!("neko-born-{}", std::process::id()));
+        fs::write(&file, b"made").unwrap();
+        let made = born(&file).expect("the test folder's filesystem keeps birth times");
+        assert!((before..=now()).contains(&made), "{made}");
+        crate::testkit::set_times(&file, 1_000_000_000);
+        assert_eq!(born(&file), Some(made));
+        fs::remove_file(&file).unwrap();
+        assert_eq!(born(&file), None);
+        assert_eq!(born(Path::new("/proc/self/status")), None);
+    }
     #[test]
     fn a_system_error_keeps_its_reason() {
         let error = Error::from(std::io::Error::from_raw_os_error(libc::EIO)).to_string();
-        assert!(error.contains("Input/output error"), "{error}");
-        assert!(error.starts_with("Filesystem or process operation failed"));
+        // The words are the C library's ("I/O error" in the static build): the number is not.
+        assert!(error.contains("error (os error 5)"), "{error}");
+        assert!(error.starts_with("Your server couldn't read or save a file, or start a program"));
     }
-    /// Deep check 217 (the real `copy` command, five weeks against a USB stand-in with
-    /// 3 MB free): each week said only "Filesystem or process operation failed: No space
-    /// left on device (os error 28)".
+    /// A full drive (the real `copy` command against a drive with 3 MB free) is said in
+    /// plain words with what to do, not only "No space left on device (os error 28)".
     #[test]
     fn a_full_drive_is_said_in_words_with_what_to_do() {
         for full in [libc::ENOSPC, libc::EDQUOT] {
             let error = Error::from(std::io::Error::from_raw_os_error(full)).to_string();
             assert!(
-                error.starts_with("The drive it was writing to is full ("),
+                error.starts_with("The drive NekoServer was saving to is full ("),
                 "{error}"
             );
             assert!(
-                error.contains("make room on it, or move to a bigger drive"),
+                error.contains("Free up space on it, or move to a bigger drive"),
                 "{error}"
             );
         }
@@ -2543,7 +3317,7 @@ mod lock_tests {
             ["snapshot-100-1", "snapshot-200-1", "snapshot-300-1"]
         );
         assert_eq!(
-            prune_snapshots(&root, 2, Some("snapshot-300-1"), None).unwrap(),
+            prune_snapshots(&root, 2, Some("snapshot-300-1"), &[]).unwrap(),
             ["snapshot-100-1"]
         );
         let mut left: Vec<String> = fs::read_dir(&root)
@@ -2582,6 +3356,55 @@ mod lock_tests {
         assert!(command(&["sleep", "30"], 1).is_err());
         assert!(start.elapsed() < Duration::from_secs(5));
     }
+    /// A program stopped by NekoServer says which it was, and why: its time limit, or more
+    /// output than is read. Both used to say only "Command timeout or oversized output".
+    #[test]
+    fn a_stopped_program_says_whether_it_took_too_long_or_said_too_much() {
+        let slow = command(&["sleep", "30"], 1).unwrap_err();
+        assert_eq!(
+            slow.to_string(),
+            "sleep took longer than 1 second, NekoServer's time limit for it, so it was stopped"
+        );
+        assert!(took_too_long(&slow));
+        let chatty = command(&["sh", "-c", "head -c 3000000 /dev/zero"], 30).unwrap_err();
+        assert_eq!(
+            chatty.to_string(),
+            "sh printed more than NekoServer reads (2 MB), so it was stopped"
+        );
+        assert!(!took_too_long(&chatty));
+        // Docker is named with what it was asked to do, not with its options.
+        let save = [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "image",
+            "save",
+            "--output",
+            "/x/images.tar",
+            "sha256:a",
+        ];
+        assert_eq!(command_name(&save), "docker image save");
+        let up = [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "compose",
+            "-p",
+            "neko-jellyfin",
+            "-f",
+            "/x.json",
+            "up",
+            "-d",
+        ];
+        assert_eq!(command_name(&up), "docker compose up");
+        assert_eq!(
+            command_name(&["tar", "--create", "--file", "/x/data.tar"]),
+            "tar"
+        );
+        assert_eq!(duration_words(1800), "30 minutes");
+        assert_eq!(duration_words(8200), "2 hours and 16 minutes");
+        assert_eq!(duration_words(21600), "6 hours");
+    }
     #[test]
     fn stacked_mounts_give_the_one_in_effect() {
         use super::mount_in_effect;
@@ -2594,9 +3417,8 @@ mod lock_tests {
         assert_eq!(mount_in_effect(0, "\n"), None);
     }
 
-    /// D3: the music backup, the heartbeat and the notifications failed with only
-    /// "Filesystem or process operation failed: No such file or directory (os error 2)",
-    /// and a damaged file with a bare "Invalid JSON": which file, nobody could tell.
+    /// A missing or damaged file is named in the error, never only "No such file or
+    /// directory (os error 2)" or a bare "Invalid JSON".
     #[test]
     fn a_missing_or_damaged_file_and_a_missing_program_are_named() {
         let root = scratch("named-files");
@@ -2612,14 +3434,17 @@ mod lock_tests {
                 said.contains(&shown) && said.contains("is missing"),
                 "{said}"
             );
-            assert!(!said.starts_with("Filesystem or process"), "{said}");
+            assert!(
+                !said.starts_with("Your server couldn't read or save a file"),
+                "{said}"
+            );
         }
-        let said = settings_json(&gone, "The heartbeat's", 100)
+        let said = settings_json(&gone, "the outage warnings", 100)
             .unwrap_err()
             .to_string();
         assert!(
             said.starts_with(&format!(
-                "The heartbeat's settings file {shown} is missing."
+                "The settings file for the outage warnings is missing: {shown}."
             )),
             "{said}"
         );
@@ -2627,19 +3452,21 @@ mod lock_tests {
         // Damaged: the file and the parser's reason, not a bare "Invalid JSON".
         fs::write(&gone, b"{\"endpoint\": ").unwrap();
         for said in [
-            settings_json(&gone, "The heartbeat's", 100)
+            settings_json(&gone, "the outage warnings", 100)
                 .unwrap_err()
                 .to_string(),
             json_from(&gone, 100).unwrap_err().to_string(),
         ] {
             assert!(
-                said.contains(&shown) && said.contains("is not valid JSON ("),
+                said.contains(&shown)
+                    && (said.contains("it is damaged (")
+                        || said.contains("couldn't read the settings file")),
                 "{said}"
             );
             assert!(said.contains("line 1"), "{said}");
         }
         fs::write(&gone, b"{}").unwrap();
-        assert!(settings_json(&gone, "The heartbeat's", 100).is_ok());
+        assert!(settings_json(&gone, "the outage warnings", 100).is_ok());
         // Any other error keeps its reason and gets the path.
         let other = at(std::io::Error::from_raw_os_error(libc::EACCES), &gone).to_string();
         assert!(
@@ -2658,38 +3485,44 @@ mod lock_tests {
         // JSON that came from no file keeps the parser's reason.
         let bare = Error::from(serde_json::from_str::<Value>("{").unwrap_err()).to_string();
         assert!(
-            bare.starts_with("Invalid JSON (") && bare.contains("line 1"),
+            bare.starts_with("NekoServer couldn't read a saved file or a program's answer")
+                && bare.contains("line 1"),
             "{bare}"
         );
         let _ = fs::remove_dir_all(root);
     }
-    /// D4: a job that found the lock taken said "Job already running or unsafe lock",
-    /// also in its "Waiting for another NekoServer job to finish (...)" line. It now says
-    /// which job is at work (when the kernel can tell), that only one runs at a time,
-    /// and what happens next.
+    /// A job that finds the lock taken says which job is at work (when the kernel can
+    /// tell), that only one runs at a time, and what happens next.
     #[test]
     fn a_taken_lock_is_said_in_words_with_the_job_that_holds_it() {
         let root = scratch("lock-words");
         let path = root.join("recovery.lock");
         let held = lock(&path).unwrap();
-        let said = lock(&path).unwrap_err().to_string();
-        assert!(busy(&Error::new(&said)), "{said}");
+        let taken = lock(&path).unwrap_err();
+        let said = taken.to_string();
+        assert!(busy(&taken), "{said}");
+        // Busy by its kind: reworded it is still waited for, and the words alone are not.
+        assert!(busy(&taken.reworded("Reworded")));
+        assert!(!busy(&Error::new(&said)), "{said}");
         assert!(!said.contains("unsafe lock"), "{said}");
         assert!(
-            said.contains("only one of these jobs runs at a time"),
+            said.contains("Only one of these tasks can run at a time"),
             "{said}"
         );
         assert!(said.contains("did not start"), "{said}");
         // Waited out: who, how long, and what to do.
-        let late = lock_wait(&path, Duration::from_millis(20))
-            .unwrap_err()
-            .to_string();
-        assert!(late.contains("was still running after 0 minutes"), "{late}");
-        assert!(late.contains(&path.display().to_string()), "{late}");
-        assert!(late.contains("runs at its next time"), "{late}");
-        let line = waiting_line("the monthly update", Duration::from_secs(3 * 3600));
+        let late = lock_wait(&path, Duration::from_millis(20)).unwrap_err();
+        assert!(waited_out(&late) && waited_out(&late.reworded("Reworded")));
+        let late = late.to_string();
         assert!(
-            line.starts_with("Waiting for the monthly update to finish"),
+            late.contains("waited 0 minutes for another task to finish"),
+            "{late}"
+        );
+        assert!(late.contains(&path.display().to_string()), "{late}");
+        assert!(late.contains("runs at its next scheduled time"), "{late}");
+        let line = waiting_line("the monthly check", Duration::from_secs(3 * 3600));
+        assert!(
+            line.starts_with("Waiting for the monthly check to finish"),
             "{line}"
         );
         assert!(line.contains("up to 180 minutes"), "{line}");
@@ -2699,7 +3532,7 @@ mod lock_tests {
         let runtime = "/opt/nekoserver/runtime/bin/nekoserver-runtime";
         assert_eq!(
             job(&[runtime, "maintenance", "--config", "x"]).unwrap(),
-            "the monthly update"
+            "the monthly check"
         );
         assert_eq!(job(&[runtime, "music-backup"]).unwrap(), "the music backup");
         assert_eq!(job(&[runtime, "weekly"]).unwrap(), "the weekly USB copy");
@@ -2707,10 +3540,10 @@ mod lock_tests {
             .unwrap()
             .contains("recover.py"));
         assert_eq!(job(&["sleep", "30"]), None);
-        assert_eq!(job(&[runtime]).unwrap(), "another NekoServer job");
+        assert_eq!(job(&[runtime]).unwrap(), "another NekoServer task");
         assert_eq!(
             job(&[runtime, "notify"]).unwrap(),
-            "another NekoServer job (notify)"
+            "another NekoServer task (notify)"
         );
         // A real holder: another process with a job's command line holds the lock.
         // (python3 holds it itself: a lock taken by the flock command is listed under
@@ -2745,7 +3578,7 @@ sys.stdin.read()",
         child.wait().unwrap();
         assert_eq!(named, "the weekly USB copy");
         assert!(
-            waited.starts_with("The weekly USB copy was still running"),
+            waited.contains("didn't start: the weekly USB copy was still running"),
             "{waited}"
         );
         // Something else in the lock's place is said as that, and not waited for.
@@ -2757,7 +3590,7 @@ sys.stdin.read()",
     }
     #[test]
     fn scheduled_jobs_wait_for_the_lock_then_proceed() {
-        let path = std::env::temp_dir().join(format!("neko-lock-{}", std::process::id()));
+        let path = crate::testkit::temp_dir().join(format!("neko-lock-{}", std::process::id()));
         let held = lock(&path).unwrap();
         // Busy: the plain lock fails at once; the waiting lock gives up after its budget.
         assert!(lock(&path).is_err());
@@ -2799,7 +3632,7 @@ sys.stdin.read()",
             vec![me]
         );
         // Btrfs: /proc/locks shows the filesystem's device (00:5b), stat() the
-        // subvolume's (00:64). The holder is still found (QA-02).
+        // subvolume's (00:64). The holder is still found.
         let btrfs = format!("1: FLOCK  ADVISORY  WRITE {me} 00:5b:{} 0 EOF", meta.ino());
         assert_eq!(lock_holders(&btrfs, meta.ino()), vec![me]);
         assert!(lock_holders(&btrfs, meta.ino() + 1).is_empty());
@@ -2815,13 +3648,10 @@ sys.stdin.read()",
         assert!(!holds_lock_on(me, free.dev(), free.ino()));
         drop(open);
         let short = Duration::from_millis(50);
-        // Another job (no setup lock open) still holds it after the wait: a failure, as before.
+        // Another job (no setup lock open) still holds it after the wait: a failure.
         fs::write(&setup, b"").unwrap();
         let other = shared_lock_wait_with(&shared, &setup, short, short).unwrap_err();
-        assert!(
-            !postponed(&other) && other.to_string().contains("was still running after"),
-            "{other}"
-        );
+        assert!(!postponed(&other) && waited_out(&other), "{other}");
         // Setup holds it (the holder has setup's own lock open, as install.sh's programs do).
         let setup_open = File::open(&setup).unwrap();
         let waited =
@@ -2834,14 +3664,14 @@ sys.stdin.read()",
         assert!(shared_lock_wait_with(&shared, &setup, Duration::from_secs(5), short).is_ok());
         let _ = fs::remove_dir_all(root);
     }
-    /// T1-22: the nightly jobs give way to a change on the Drives page (an upgrade, a drive
-    /// move) that holds the operation lock, and are postponed, not failed; one started by
-    /// the holder itself is not held up, and a wait that looks at no operation lock
-    /// (drive-return) takes the lock as before.
+    /// The nightly jobs give way to a change on the Drives page (an upgrade, a drive move)
+    /// that holds the operation lock, and are postponed, not failed; one started by the
+    /// holder itself is not held up, and a wait that looks at no operation lock
+    /// (drive-return) takes the lock as usual.
     #[test]
     fn a_nightly_job_gives_way_to_a_drives_job_and_is_postponed_not_failed() {
         // No program is started and no operation lock is taken here (the check is given):
-        // a child of this test kept other tests' locks for a moment (release-1.0.1 dd36ce3).
+        // a child forked by this test would hold other tests' locks for a moment.
         let root = scratch("t1-22");
         let (shared, setup) = (root.join("recovery.lock"), root.join("setup.lock"));
         fs::write(&setup, b"").unwrap();
@@ -2853,7 +3683,18 @@ sys.stdin.read()",
         let gave = lock_wait_giving_way(&shared, &setup, &|| true, Duration::from_secs(60), short)
             .unwrap_err();
         assert!(postponed(&gave), "{gave}");
+        assert!(postponed(&gave.reworded("Reworded")), "told by its kind");
+        assert!(
+            !postponed(&Error::new(POSTPONED_FOR_WORK)),
+            "not by its words"
+        );
         assert!(gave.to_string().starts_with(POSTPONED_FOR_WORK), "{gave}");
+        // The same when the work holds the backups' lock as well.
+        let held = lock(&shared).unwrap();
+        let gave = lock_wait_giving_way(&shared, &setup, &|| true, Duration::from_secs(60), short)
+            .unwrap_err();
+        assert!(gave.to_string().starts_with(POSTPONED_FOR_WORK), "{gave}");
+        drop(held);
         assert!(
             lock_wait_giving_way(&shared, &setup, &|| false, patient, short).is_ok(),
             "the backups' lock was let go again"
@@ -2896,6 +3737,7 @@ sys.stdin.read()",
     #[test]
     fn a_running_setup_is_recognised_by_its_lock_alone() {
         let setup = scratch("setup-running").join("setup.lock");
+        let setup_held = |path: &Path| setup_held(path, true);
         assert!(!setup_held(&setup), "no lock file yet");
         fs::write(&setup, b"").unwrap();
         assert!(!setup_held(&setup), "a lock file nobody holds");
@@ -2906,6 +3748,7 @@ sys.stdin.read()",
         // replaces the shell (exec), so killing that one process lets the lock go: a
         // sleep forked by the shell would keep the descriptor, and the lock, after it.
         drop(held);
+        crate::testkit::until_free(&setup);
         assert!(!setup_held(&setup));
         let shell = std::process::Command::new("sh")
             .arg("-c")
@@ -2925,9 +3768,44 @@ sys.stdin.read()",
         shell.wait().unwrap();
         assert!(!setup_held(&setup));
     }
-    /// QA-02 on a real filesystem: the folder in NEKO_LOCKDIR (a Btrfs subvolume, say;
-    /// skipped without it). This process holds the shared lock there and has setup's own
-    /// lock open, as setup does: a waiting job is postponed, not failed.
+    /// The control service may not look at root's open files: it tries setup's lock. A
+    /// holder made undumpable hides its open files from this process, as root's setup
+    /// hides them from the control service.
+    #[test]
+    fn a_service_that_may_not_look_tries_setups_lock() {
+        let setup = scratch("setup-tried").join("setup.lock");
+        assert!(!setup_held(&setup, false), "no lock file yet");
+        fs::write(&setup, b"").unwrap();
+        assert!(!setup_held(&setup, false), "a lock file nobody holds");
+        let mut hidden = std::process::Command::new("python3")
+            .arg("-c")
+            .arg(
+                "import ctypes, fcntl, sys, time\n\
+                 ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n\
+                 f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(30)",
+            )
+            .arg(&setup)
+            .spawn()
+            .unwrap();
+        let waited = Instant::now();
+        while !setup_held(&setup, false) && waited.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            setup_held(&setup, false),
+            "held by a process it may not look at"
+        );
+        hidden.kill().unwrap();
+        hidden.wait().unwrap();
+        assert!(!setup_held(&setup, false));
+        let source = include_str!("common.rs");
+        assert!(source.contains(
+            r#"setup_held(Path::new(*SETUP_LOCK), fs::read_link("/proc/1/exe").is_ok())"#
+        ));
+    }
+    /// Setup holding the lock on a real filesystem: the folder in NEKO_LOCKDIR (a Btrfs
+    /// subvolume, say; skipped without it). This process holds the shared lock there and
+    /// has setup's own lock open, as setup does: a waiting job is postponed, not failed.
     #[test]
     fn setup_holding_the_lock_is_recognised_on_the_filesystem_in_neko_lockdir() {
         let Some(dir) = std::env::var_os("NEKO_LOCKDIR") else {
@@ -2943,12 +3821,13 @@ sys.stdin.read()",
         let waited = shared_lock_wait_with(&shared, &setup, Duration::from_secs(60), short);
         assert!(postponed(&waited.unwrap_err()));
     }
-    /// Deep check plan 192: on an SSD turned read-only the jobs' lock file can't be made,
-    /// and the nightly music backup waited 3 hours "for another NekoServer job to finish
-    /// (Read-only file system)". Only a lock another job holds is waited for.
+    /// On an SSD turned read-only the jobs' lock file can't be made; that is not another
+    /// job, so it fails at once instead of waiting hours. Only a lock another job holds is
+    /// waited for.
     #[test]
     fn a_lock_that_cannot_be_made_is_not_waited_for() {
-        let root = std::env::temp_dir().join(format!("neko-lock-made-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-lock-made-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("file"), b"").unwrap();
@@ -2959,8 +3838,9 @@ sys.stdin.read()",
             lock_wait(&path, long),
             shared_lock_wait_with(&path, &root.join("setup.lock"), long, long),
         ] {
-            let said = result.unwrap_err().to_string();
-            assert!(!busy(&Error::new(&said)), "{said}");
+            let error = result.unwrap_err();
+            let said = error.to_string();
+            assert!(!busy(&error), "{said}");
             assert!(!said.contains("was still running"), "{said}");
         }
         assert!(start.elapsed() < Duration::from_secs(5));

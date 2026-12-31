@@ -1,4 +1,4 @@
-//! The server's catalogue in SQLite (decision Q2): what the cards hold, and
+//! The server's catalogue in SQLite: what the cards hold, and
 //! what the engine needs for D1 and D7 (the `Catalogue` contract).
 //!
 //! Each change is one SQLite transaction, so a killed process leaves either the state
@@ -15,6 +15,7 @@
 use super::catalogue::{Catalogue, CopyRow, CopyState, OrphanRow, TxRow, VersionRow};
 use super::error::{CardError, Kind, Res};
 use super::format::{self, Identity, Record};
+use crate::words::filled;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use std::path::Path;
 
@@ -37,7 +38,8 @@ CREATE TABLE IF NOT EXISTS volumes (
     last_recheck_at TEXT,
     last_recheck_result TEXT,
     capacity_bytes INTEGER NOT NULL,
-    observed INTEGER NOT NULL
+    observed INTEGER NOT NULL,
+    last_recheck_damaged INTEGER
 );
 CREATE TABLE IF NOT EXISTS sources (
     source_id TEXT PRIMARY KEY,
@@ -95,11 +97,11 @@ CREATE TABLE IF NOT EXISTS inventory_marks (
 );
 ";
 
-/// What changes what an inventory snapshot says (0.52.0): each change counts up `content`
+/// What changes what an inventory snapshot says: each change counts up `content`
 /// in `meta`, so that a card is given a new snapshot only when there is something new to
 /// say (`inventory::checkpoint`). A source file's dates, a card's last sighting and the
 /// transactions in flight are not in a snapshot, and count nothing. Added to catalogues
-/// of layout 1 as they are opened: nothing else in them changes.
+/// of layout 1 that lack them as they are opened: nothing else in them changes.
 const CONTENT_TRIGGERS: &str = "
 CREATE TRIGGER IF NOT EXISTS content_version_added AFTER INSERT ON versions
     BEGIN UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'content'; END;
@@ -139,7 +141,7 @@ pub struct InventoryMark {
     pub snapshot_id: String,
 }
 
-/// A volume's state in the catalogue (archive format 1, section 6).
+/// A volume's state in the catalogue, as archive format 1 names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VolumeState {
     InUse,
@@ -195,10 +197,12 @@ pub struct VolumeRow {
     pub state_since: String,
     pub last_seen_at: Option<String>,
     pub last_recheck_at: Option<String>,
+    /// RECHECK_OK or RECHECK_DAMAGED, with the number of damaged copies beside it.
     pub last_recheck_result: Option<String>,
     pub capacity_bytes: u64,
     /// Seen attached by this catalogue; false when known only from an inventory snapshot.
     pub observed: bool,
+    pub last_recheck_damaged: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,6 +213,47 @@ pub struct SourceRow {
     pub kind: String,
     pub created_at: String,
     pub retired_at: Option<String>,
+}
+
+/// The column of the number of damaged copies, added to a catalogue an older release
+/// made, and the checks it saved as "<count> damaged" (OLD_DAMAGED_SUFFIX) saved as
+/// RECHECK_DAMAGED with their count, so that every snapshot written from them is read.
+fn recheck_count_added(tx: &Transaction) -> Res<()> {
+    let has: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('volumes') WHERE name = 'last_recheck_damaged'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| db("volume columns", e))?;
+    if has == 0 {
+        tx.execute_batch("ALTER TABLE volumes ADD COLUMN last_recheck_damaged INTEGER")
+            .map_err(|e| db("damaged count column", e))?;
+    }
+    let old: Vec<(String, String)> = tx
+        .prepare(
+            "SELECT volume_id, last_recheck_result FROM volumes \
+             WHERE last_recheck_result NOT IN (?1, ?2)",
+        )
+        .and_then(|mut q| {
+            q.query_map(params![RECHECK_OK, RECHECK_DAMAGED], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect()
+        })
+        .map_err(|e| db("old check results", e))?;
+    for (volume_id, result) in old {
+        let Some(count) = old_damaged_count(&result) else {
+            continue;
+        };
+        tx.execute(
+            "UPDATE volumes SET last_recheck_result = ?2, last_recheck_damaged = ?3 \
+             WHERE volume_id = ?1",
+            params![volume_id, RECHECK_DAMAGED, signed(count)],
+        )
+        .map_err(|e| db("old check result", e))?;
+    }
+    Ok(())
 }
 
 pub fn db(what: &str, e: rusqlite::Error) -> CardError {
@@ -296,12 +341,32 @@ fn volume_row(row: &Row) -> rusqlite::Result<VolumeRow> {
         last_recheck_result: row.get(11)?,
         capacity_bytes: number(row.get(12)?),
         observed: row.get::<_, i64>(13)? != 0,
+        last_recheck_damaged: row.get::<_, Option<i64>>(14)?.map(number),
     })
 }
 
 const VOLUME_COLUMNS: &str = "volume_id, backup_set_id, sequence_number, label, filesystem_type, \
      filesystem_uuid, enrolled_at, state, state_since, last_seen_at, last_recheck_at, \
-     last_recheck_result, capacity_bytes, observed";
+     last_recheck_result, capacity_bytes, observed, last_recheck_damaged";
+
+/// What "Check this card" found, as the catalogue and the inventory snapshots keep it
+/// (`last_recheck_result`). A format, never reworded or translated: every release's
+/// inventory reader accepts exactly these words. The number of damaged copies is kept
+/// beside it (`last_recheck_damaged`).
+pub const RECHECK_OK: &str = "ok";
+pub const RECHECK_DAMAGED: &str = "damaged";
+/// How releases up to 2.0.0-rc.13 wrote a check that found damage: "<count> damaged",
+/// which their inventory reader refused. Never written any more; read as damaged.
+const OLD_DAMAGED_SUFFIX: &str = " damaged";
+/// The count of damaged copies in a result as releases up to 2.0.0-rc.13 wrote it
+/// (OLD_DAMAGED_SUFFIX); None for anything else.
+pub fn old_damaged_count(result: &str) -> Option<u64> {
+    let count = result.strip_suffix(OLD_DAMAGED_SUFFIX)?;
+    if count.is_empty() || !count.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    count.parse().ok()
+}
 
 /// D7 inside an open transaction: the version once, the copy keyed by its record.
 fn insert_copy(
@@ -357,7 +422,7 @@ fn private_file(path: &Path) -> Res<()> {
         Ok(_) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(CardError::new(
             Kind::Exists,
-            "the catalogue's file exists already",
+            "The list of the backup cards already exists",
         )),
         Err(e) => Err(CardError::io("the catalogue's file", &e)),
     }
@@ -372,7 +437,7 @@ impl Store {
     pub fn open(path: &Path) -> Res<Store> {
         if !path.exists() {
             // Made the server's own before SQLite writes a byte into it (an empty file is a
-            // new database to SQLite): made by SQLite, it was readable by others for a moment.
+            // new database to SQLite). A file SQLite makes is readable by others for a moment.
             match private_file(path) {
                 Ok(()) => {}
                 Err(e) if e.kind == Kind::Exists => {}
@@ -383,7 +448,6 @@ impl Store {
         Store::prepare(conn)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // the tests' catalogue, and the rebuild's dry run
     /// A catalogue in memory (tests, and the rebuild's dry run).
     pub fn in_memory() -> Res<Store> {
         Store::prepare(Connection::open_in_memory().map_err(|e| db("open", e))?)
@@ -422,13 +486,15 @@ impl Store {
             Some(v) => {
                 return Err(CardError::new(
                     Kind::Unsupported,
-                    &format!(
-                        "the catalogue has layout {v}; this version reads layout {SCHEMA_VERSION}"
+                    &filled(
+                        "The list of the backup cards has version {found}, and this release of NekoServer reads version {known}",
+                        &[("found", &v), ("known", &SCHEMA_VERSION)],
                     ),
                 ))
             }
         }
-        // The change counter (0.52.0), also in a catalogue made before it.
+        recheck_count_added(&tx)?;
+        // The change counter, also added to an older catalogue that lacks it.
         tx.execute_batch(CONTENT_TRIGGERS)
             .and_then(|_| {
                 tx.execute(
@@ -477,13 +543,16 @@ impl Store {
             .map_err(|e| db("revision", e))?;
         tx.commit().map_err(|e| db("commit", e))?;
         let revision = revision.parse().map_err(|_| {
-            CardError::new(Kind::Invalid, "the catalogue's revision is not a number")
+            CardError::new(
+                Kind::Invalid,
+                "The list of the backup cards is damaged: its revision is not a number",
+            )
         })?;
         Ok((epoch, revision))
     }
 
     /// The backup set this catalogue is of, (its ID, its name), once one was started: the
-    /// server keeps one set (0.52.0), started when its first card is enrolled.
+    /// server keeps one set, started when its first card is enrolled.
     pub fn backup_set(&self) -> Res<Option<(String, String)>> {
         let id: Option<String> = self
             .conn
@@ -512,18 +581,22 @@ impl Store {
         )
         .map_err(|e| db("backup set", e))?;
         tx.commit().map_err(|e| db("commit", e))?;
-        self.backup_set()?
-            .ok_or_else(|| CardError::new(Kind::Invalid, "the backup set was not kept"))
+        self.backup_set()?.ok_or_else(|| {
+            CardError::new(
+                Kind::Invalid,
+                "NekoServer couldn't save which backup cards are this server's",
+            )
+        })
     }
 
-    /// "Take these cards back" (0.52.3): this catalogue becomes the catalogue of the set
+    /// "Take these cards back": this catalogue becomes the catalogue of the set
     /// `set_id` the cards carry. Only while it knows no card at all: a set the server
     /// already writes is never swapped for another.
     pub fn take_set(&mut self, set_id: &str, name: &str) -> Res<()> {
         if !self.volumes()?.is_empty() {
             return Err(CardError::new(
                 Kind::Exists,
-                "this server already has cards of its own set",
+                "This server already has backup cards of its own",
             ));
         }
         let tx = self.begin_tx()?;
@@ -536,7 +609,7 @@ impl Store {
         tx.commit().map_err(|e| db("commit", e))
     }
 
-    /// "Check this card" (0.52.3): a copy whose record is gone from its card, or can no
+    /// "Check this card": a copy whose record is gone from its card, or can no
     /// longer be read, protects nothing.
     pub fn copy_damaged(&mut self, record_id: &str) -> Res<()> {
         self.conn
@@ -548,12 +621,19 @@ impl Store {
         Ok(())
     }
 
-    /// "Check this card" (0.52.3): when the card was last read in full, and what was found.
-    pub fn rechecked(&mut self, volume_id: &str, now: &str, result: &str) -> Res<()> {
+    /// "Check this card": when the card was last read in full, and how many of its
+    /// copies were found damaged.
+    pub fn rechecked(&mut self, volume_id: &str, now: &str, damaged: u64) -> Res<()> {
+        let result = if damaged == 0 {
+            RECHECK_OK
+        } else {
+            RECHECK_DAMAGED
+        };
         self.conn
             .execute(
-                "UPDATE volumes SET last_recheck_at = ?2, last_recheck_result = ?3 WHERE volume_id = ?1",
-                params![volume_id, now, result],
+                "UPDATE volumes SET last_recheck_at = ?2, last_recheck_result = ?3, \
+                 last_recheck_damaged = ?4 WHERE volume_id = ?1",
+                params![volume_id, now, result, signed(damaged)],
             )
             .map_err(|e| db("recheck", e))?;
         Ok(())
@@ -628,7 +708,7 @@ impl Store {
             .execute(
                 &format!(
                     "INSERT INTO volumes ({VOLUME_COLUMNS}) VALUES \
-                     (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'in_use', ?8, ?8, NULL, NULL, ?9, 1) \
+                     (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'in_use', ?8, ?8, NULL, NULL, ?9, 1, NULL) \
                      ON CONFLICT (volume_id) DO UPDATE SET last_seen_at = excluded.last_seen_at, \
                      capacity_bytes = excluded.capacity_bytes, observed = 1, \
                      state = CASE WHEN state IN ('lost', 'retired', 'damaged', 'identity_conflict') \
@@ -657,7 +737,7 @@ impl Store {
             .execute(
                 &format!(
                     "INSERT OR IGNORE INTO volumes ({VOLUME_COLUMNS}) VALUES \
-                     (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)"
+                     (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0, ?14)"
                 ),
                 params![
                     v.volume_id,
@@ -672,14 +752,14 @@ impl Store {
                     v.last_seen_at,
                     v.last_recheck_at,
                     v.last_recheck_result,
-                    signed(v.capacity_bytes)
+                    signed(v.capacity_bytes),
+                    v.last_recheck_damaged.map(signed)
                 ],
             )
             .map_err(|e| db("volume from an inventory", e))?;
         Ok(())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // marking a card lost or retired, not offered yet
     /// A person's or a check's decision about a volume. Its copies follow: a lost or
     /// retired volume's copies are lost, a damaged one's damaged; none of them protects.
     pub fn set_volume_state(&mut self, volume_id: &str, state: VolumeState, now: &str) -> Res<()> {
@@ -839,11 +919,6 @@ impl Store {
         Ok(())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // for the rebuild of a lost catalogue from the cards, not offered yet
-    pub fn conflicts(&self) -> Res<Vec<String>> {
-        self.rows("SELECT what FROM conflicts ORDER BY seq", [], |r| r.get(0))
-    }
-
     /// A rebuild's own import of a record observed on a card: the copy keyed by its
     /// record, in `state`.
     pub fn import_copy(
@@ -857,41 +932,15 @@ impl Store {
         tx.commit().map_err(|e| db("commit", e))
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // what no card protects, not shown yet
-    /// Versions with no copy that protects them. `true` beside one: no copy is even on
-    /// an offline or unobserved volume (lost or damaged everywhere): it cannot be got
-    /// back from any known copy.
-    pub fn unprotected(&self) -> Res<Vec<(VersionRow, bool)>> {
-        let versions = self.rows(
-            &format!(
-                "SELECT {VERSION_COLUMNS} FROM versions v WHERE NOT EXISTS (SELECT 1 FROM copies c \
-                 WHERE c.version_id = v.version_id AND c.state = 'committed') ORDER BY seq"
-            ),
-            [],
-            version_row,
-        )?;
-        let mut out = Vec::new();
-        for v in versions {
-            let unrecoverable = self.copies_of(&v.version_id)?.iter().all(|c| {
-                matches!(
-                    c.state,
-                    CopyState::Lost | CopyState::Damaged | CopyState::Missing
-                )
-            });
-            out.push((v, unrecoverable));
-        }
-        Ok(out)
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))] // a copy for the host backup, not taken yet
-    /// A consistent copy of the catalogue for the host backup, at `target` (which must not
-    /// exist yet): SQLite writes it from one read transaction, WAL included.
+    /// A consistent copy of the catalogue at `target` (which must not exist yet): SQLite
+    /// writes it from one read transaction, WAL included. "Take these cards back" puts
+    /// the rebuilt catalogue in place this way.
     pub fn export(&self, target: &Path) -> Res<()> {
         let path = target
             .to_str()
             .ok_or_else(|| CardError::new(Kind::Invalid, "the export's path is not UTF-8"))?;
         // The server's own, like the catalogue (VACUUM INTO fills an empty file): left to
-        // the umask, the paths of the person's files were readable by every user.
+        // the umask, the paths of the person's files would be readable by every user.
         private_file(target)?;
         if let Err(e) = self.conn.execute("VACUUM INTO ?1", params![path]) {
             let _ = std::fs::remove_file(target);
@@ -1047,5 +1096,58 @@ impl Catalogue for Store {
             params![copy_state_str(CopyState::Committed)],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
+    }
+}
+
+#[cfg(test)]
+mod old_checks {
+    use super::*;
+
+    /// A catalogue an older release made, without the count column, where a check that
+    /// found damage was saved as "3 damaged": opened, the column is there and the result
+    /// is the fixed word with its count; other results are left as they are.
+    #[test]
+    fn a_check_an_older_release_saved_in_words_is_read_as_damaged_with_its_count() {
+        let conn = Connection::open_in_memory().unwrap();
+        let old = SCHEMA.replace(",\n    last_recheck_damaged INTEGER", "");
+        assert_ne!(old, SCHEMA);
+        conn.execute_batch(&old).unwrap();
+        for (id, result) in [("a", Some("3 damaged")), ("b", Some("ok")), ("c", None)] {
+            conn.execute(
+                "INSERT INTO volumes VALUES (?1, 's', 1, 'Set - 001', 'ext4', 'u', 't', \
+                 'in_use', 't', NULL, 't', ?2, 1, 1)",
+                params![id, result],
+            )
+            .unwrap();
+        }
+        let store = Store::prepare(conn).unwrap();
+        let read = |id: &str| {
+            let v = store.volume(id).unwrap().unwrap();
+            (v.last_recheck_result, v.last_recheck_damaged)
+        };
+        assert_eq!(read("a"), (Some(RECHECK_DAMAGED.to_string()), Some(3)));
+        assert_eq!(read("b"), (Some(RECHECK_OK.to_string()), None));
+        assert_eq!(read("c"), (None, None));
+    }
+
+    #[test]
+    fn only_a_count_followed_by_the_old_word_is_an_old_result() {
+        assert_eq!(old_damaged_count("12 damaged"), Some(12));
+        for other in [
+            "damaged",
+            " damaged",
+            "x damaged",
+            "1 damaged.",
+            "ok",
+            "-1 damaged",
+        ] {
+            assert_eq!(old_damaged_count(other), None, "{other}");
+        }
+    }
+
+    /// The words every release's inventory reader accepts, pinned: they are a format.
+    #[test]
+    fn the_check_results_are_a_format_and_never_reworded() {
+        assert_eq!((RECHECK_OK, RECHECK_DAMAGED), ("ok", "damaged"));
     }
 }

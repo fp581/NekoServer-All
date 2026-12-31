@@ -1,5 +1,6 @@
 """Streamyfin's plugin for Jellyfin is installed and given Seerr's address for phones."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -40,7 +41,7 @@ class Jellyfin:
             return self.repositories
         if endpoint.startswith('/Packages/Installed/Streamyfin?'):
             if not self.builds:
-                raise RuntimeError('jellyfin: HTTP 404')
+                raise media_libraries.AppHTTPError('jellyfin', 404)
             self.plugins = [{'Id': ID, 'Name': 'Streamyfin', 'Status': 'Restart'}]
             return {}
         if endpoint == '/System/Restart':
@@ -78,13 +79,15 @@ class StreamyfinTests(unittest.TestCase):
         jellyfin = Jellyfin(installed=False)
         [row] = self.connect(jellyfin)
         self.assertEqual((row['check'], row['status']), ('jellyfin:streamyfin', 'pass'))
-        self.assertIn('once the private addresses are made', row['reason'])
+        self.assertIn('once the secure addresses are made', row['reason'])
         # The person's own repository is kept beside it.
         self.assertEqual(
             [r['Url'] for r in jellyfin.repositories], ['https://example.org/m.json', streamyfin_plugin.REPOSITORY]
         )
         self.assertIn(('POST', '/System/Restart'), jellyfin.calls)
-        self.assertEqual(self.said, ['jellyfin: Streamyfin installed; Jellyfin starts again for it (a minute)'])
+        self.assertEqual(
+            self.said, ['Jellyfin: Streamyfin is installed. Jellyfin restarts for it, which takes about a minute.']
+        )
 
     def test_a_check_alone_installs_and_changes_nothing(self):
         jellyfin = Jellyfin(installed=False)
@@ -122,10 +125,10 @@ class StreamyfinTests(unittest.TestCase):
                 Jellyfin(installed=False, builds=False), self.root, True, True, True
             )
         self.assertEqual(row['status'], 'needs_setup')
-        self.assertIn('found no Streamyfin for this Jellyfin version', row['reason'])
+        self.assertIn('could not find Streamyfin in the plugin list on GitHub', row['reason'])
         [row] = media_libraries.streamyfin_rows(Jellyfin(status='NotSupported'), self.root, True, True, True)
         self.assertEqual(row['status'], 'needs_setup')
-        self.assertIn('The Streamyfin plugin is NotSupported', row['reason'])
+        self.assertIn('Its state there: NotSupported.', row['reason'])
 
     def test_switched_off_or_without_seerr(self):
         jellyfin = Jellyfin(installed=False)
@@ -163,14 +166,14 @@ class StreamyfinTests(unittest.TestCase):
             broken = Jellyfin(keeps=False)
             broken.config['settings'] = {}
             self.assertIsNone(streamyfin_plugin.give_address(config, self.said.append, factory=lambda app: broken))
-        self.assertIn('could not be given to its plugin yet', self.said[-1])
+        self.assertIn("its plugin does not have Seerr's address yet", self.said[-1])
 
     def test_it_never_holds_setup_up(self):
         self.assertIn(streamyfin_plugin.CHECK, media_readiness.REPORTED_ONLY)
 
 
 class ExtrasSaidTests(unittest.TestCase):
-    """1.0.1: a search plugin that is not on was a line of a report nobody was shown."""
+    """A search plugin that is not on is said where the person sees it, not only in a report."""
 
     def test_an_extra_that_is_not_on_is_said_with_why(self):
         said = []
@@ -209,9 +212,37 @@ class ExtrasSaidTests(unittest.TestCase):
         ):
             rows = onboarding.extras_without_a_terminal(ctx, {})
         search.assert_called_once_with(client, '/nonexistent', True, True)
-        streaming.assert_called_once_with(client, '/nonexistent', True, True)  # P2P Stream too (1.2.0)
+        streaming.assert_called_once_with(client, '/nonexistent', True, True, False)  # P2P Stream too, no Prowlarr
         self.assertEqual([row['check'] for row in rows], ['a', 'jellyfin:streamyfin', 'b'])
         self.assertTrue(client.closed)
+
+    def test_without_a_terminal_a_seerr_whose_login_waits_is_left_out(self):
+        # Connected to a Seerr with no administrator yet, Jellyfin's search would offer requests that go nowhere.
+        ctx = SimpleNamespace(config={'data_mount': '/nonexistent'})
+        login = {'username': 'neko', 'password': 'p', 'state': 'verified'}
+        with (
+            mock.patch.object(account_store, 'get', return_value=login),
+            mock.patch.object(media_libraries, 'Client', return_value=Jellyfin()),
+            mock.patch.object(media_libraries, 'sign_in'),
+            mock.patch.object(media_libraries, 'search_and_request_rows') as search,
+            mock.patch.object(media_libraries, 'streamyfin_rows', return_value=[]) as streamyfin,
+            mock.patch.object(media_libraries, 'streaming_rows', return_value=[]),
+            mock.patch.object(onboarding, 'media_services', return_value=['jellyfin', 'seerr']),
+        ):
+            onboarding.extras_without_a_terminal(ctx, {}, ['seerr'])
+        search.assert_not_called()
+        self.assertIs(streamyfin.call_args.args[-1], False)  # no Seerr address for the phones
+
+    def test_a_refused_sign_in_names_only_the_extras_switched_on(self):
+        ctx = SimpleNamespace(config={'data_mount': '/nonexistent'})
+        with (
+            mock.patch.object(account_store, 'get', return_value={'username': 'neko', 'password': 'p'}),
+            mock.patch.object(media_libraries, 'Client', return_value=Jellyfin()),
+            mock.patch.object(media_libraries, 'sign_in', side_effect=RuntimeError('jellyfin: HTTP 401')),
+            mock.patch.object(onboarding, 'media_services', return_value=['jellyfin']),  # no Seerr
+        ):
+            rows = onboarding.extras_without_a_terminal(ctx, {'streaming': False})
+        self.assertEqual([row['check'] for row in rows], ['jellyfin:streamyfin'])
 
 
 if __name__ == '__main__':

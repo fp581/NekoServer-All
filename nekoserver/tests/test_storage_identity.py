@@ -3,6 +3,7 @@ whole drive (or a Btrfs subvolume) is taken as the SSD or HDD, setup asks the ru
 drive check (check-drives) instead of keeping its own, Docker's start guard must run on this
 Linux, the space check leaves a busy USB drive alone, and a failed restore says why."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import fcntl
 import hashlib
 import io
@@ -78,7 +79,7 @@ class SystemDiskTests(unittest.TestCase):
     def test_lsblk_is_asked_for_every_mountpoint(self):
         with mock.patch.object(storage, 'call', return_value='{"blockdevices": []}') as call:
             storage.inventory_now()
-        columns = call.call_args[0][0][3].split(',')
+        columns = call.call_args[0][0][-1].split(',')
         self.assertIn('MOUNTPOINTS', columns)
         self.assertIn('MOUNTPOINT', columns)
 
@@ -95,7 +96,7 @@ class FolderMountTests(unittest.TestCase):
             mock.patch.object(storage.Path, 'exists', return_value=True),
             mock.patch.object(storage.Path, 'resolve', lambda self, strict=False: self),
         ):
-            with self.assertRaisesRegex(RuntimeError, 'Only the folder /old-share of the drive is mounted'):
+            with self.assertRaisesRegex(RuntimeError, 'Only the folder /old-share of the drive is open'):
                 storage.mount_and_check('aaaa-1111', '/srv/nekoserver', None, 'ext4')
             # A Btrfs subvolume there is what it looks like, and is returned to be saved.
             self.assertEqual(storage.mount_and_check('aaaa-1111', '/srv/nekoserver', None, 'btrfs'), '/old-share')
@@ -130,11 +131,10 @@ class FolderMountTests(unittest.TestCase):
 
 
 class DrivesFolderTests(unittest.TestCase):
-    """T1-15 (1.0.1): /mnt/nekoserver-drives, the folder of the Extra drives' mount points,
-    was made 0700 by setup run inside a Drives job (the unit's UMask=0077), so neither the
-    apps' account nor Samba, NFS or the person's login could reach a folder on an Extra drive.
-    NekoServer's own folder, like /mnt: setup keeps it root's, 0755, and says so when it
-    opens a closed one."""
+    """/mnt/nekoserver-drives, the folder of the Extra drives' mount points, is root's and
+    0755 like /mnt, even when setup runs inside a Drives job (the unit's UMask=0077): a 0700
+    folder would shut out the apps' account, Samba, NFS and the person's login. Setup says
+    so when it opens a closed one."""
 
     # The folder it is in, /mnt, gives the mode and owner; here /usr, root's 0755 on
     # every Linux (SonarCloud S2612: no mode written in the code).
@@ -164,7 +164,9 @@ class DrivesFolderTests(unittest.TestCase):
                 seen_owner = (seen.st_uid, seen.st_gid)
                 self.assertEqual(seen_owner, owner)
             self.assertEqual(len(said), 1)
-            self.assertIn(f'{top} was closed (0700)', said[0])
+            self.assertIn(
+                f'{top}, where NekoServer opens your extra drives, was closed to other accounts (mode 0700)', said[0]
+            )
             storage.drives_folder_open(self.specs(top, 'd4'), said.append, top, self.LIKE)
             self.assertEqual(len(said), 1, 'said once: the next run finds it open')
 
@@ -213,8 +215,8 @@ class SubvolumeCheckTests(unittest.TestCase):
     """Setup's drive check is the runtime's (check-drives, backup.rs): the UUID, filesystem
     and Btrfs subvolume of each drive, the NAS disk's WWN and a copy left connected are
     checked there once, and tested there (startup.rs: LVM snapshots, Btrfs pools, RAID
-    members; backup.rs: the subvolume). Setup only asks (the review of 0.47.0: its own copy
-    of those rules already disagreed with the runtime's)."""
+    members; backup.rs: the subvolume). Setup only asks, so there is no second copy of those
+    rules to disagree with the runtime's."""
 
     CONFIG = SUBVOLUME_CONFIG
 
@@ -241,8 +243,26 @@ class SubvolumeCheckTests(unittest.TestCase):
         said = 'NekoServer runtime failed: Drive check failed: two drives look the same. No success recorded.'
         with self.assertRaisesRegex(RuntimeError, r'^Drive check failed: two drives look the same\.$'):
             neko_common.verify_storage(self.CONFIG, ask=lambda *a: (1, said))
-        with self.assertRaisesRegex(RuntimeError, 'exit 2'):
+        with self.assertRaisesRegex(RuntimeError, 'Exit code 2'):
             neko_common.verify_storage(self.CONFIG, ask=lambda *a: (2, ''))
+
+    def test_a_drive_not_connected_names_its_fix_by_its_id(self):
+        import known_fixes
+
+        said = 'NekoServer runtime reason id: drive_missing\nNekoServer runtime failed: Reworded. No success recorded.'
+        with self.assertRaises(known_fixes.KnownFailure) as refused:
+            neko_common.verify_storage(self.CONFIG, ask=lambda *a: (1, said))
+        self.assertEqual((str(refused.exception), refused.exception.reason_id), ('Reworded.', 'drive_missing'))
+        import native_runtime
+
+        self.assertEqual(native_runtime.REASON_ID_LINE, 'NekoServer runtime reason id: ')  # a format
+        # The USB drive not plugged in shares that fix.
+        self.assertEqual(known_fixes.fix_for('Reworded', 'usb_missing')['id'], 'drive_missing')
+        # An id setup does not know is no known fix: the words, as before.
+        unknown = said.replace('drive_missing', 'later_kind')
+        with self.assertRaises(RuntimeError) as plain:
+            neko_common.verify_storage(self.CONFIG, ask=lambda *a: (1, unknown))
+        self.assertNotIsInstance(plain.exception, known_fixes.KnownFailure)
 
     def test_the_tree_is_read_as_the_runtime_reads_it(self):
         with mock.patch.object(neko_common, 'findmnt', return_value='u btrfs /dev/sdb1[/]'):
@@ -278,7 +298,7 @@ class BusyUsbTests(unittest.TestCase):
             try:
                 with (
                     mock.patch.object(capacity.Path, 'exists', return_value=True),
-                    mock.patch.object(capacity, 'measure_usb') as measure,
+                    mock.patch.object(capacity, 'opened_usb') as measure,
                 ):
                     self.assertIsNone(capacity.usb_room('aaaa-1111', [], 'ext4', lock=lock))
                     measure.assert_not_called()
@@ -286,7 +306,7 @@ class BusyUsbTests(unittest.TestCase):
                 os.close(held)
             with (
                 mock.patch.object(capacity.Path, 'exists', return_value=True),
-                mock.patch.object(capacity, 'measure_usb', return_value=(1, 2)) as measure,
+                mock.patch.object(capacity, 'opened_usb', return_value=(1, 2)) as measure,
             ):
                 self.assertEqual(capacity.usb_room('aaaa-1111', [], 'ext4', lock=lock), (1, 2))
 
@@ -328,7 +348,7 @@ class RestoreReasonTests(unittest.TestCase):
             with mock.patch.object(snapshot_restore, 'ensure_room', side_effect=full):
                 code, said = self.run_main(['restore', '--snapshot', str(snap), '--destination', str(Path(d) / 'new')])
         self.assertEqual(code, 1)
-        self.assertIn('Live app data was not changed. Reason: not enough free space', said)
+        self.assertIn("Your apps' files were not changed. Reason: not enough free space", said)
         self.assertNotIn('kept in', said)
 
     def test_a_cut_off_restore_names_the_folder_it_leaves(self):
@@ -348,7 +368,9 @@ class RestoreReasonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             snap = self.snapshot(Path(d))
             _code, said = self.run_main(['restore', '--snapshot', str(snap), '--destination', d])
-        self.assertIn('Reason: Restore needs a new absolute directory', said)
+        self.assertIn(
+            'Reason: The folder to restore into must be new, and given as a full path (starting with /)', said
+        )
         self.assertNotIn('kept in', said)
 
 
@@ -361,8 +383,8 @@ POOL_MOUNT = {'TARGET': '/srv/nekoserver', 'SOURCE': '/dev/sdb', 'UUID,FSTYPE,SO
 
 class PoolMountTests(unittest.TestCase):
     """A Btrfs pool over two drives: findmnt names the member with the lowest device ID
-    as the mount's source, while /dev/disk/by-uuid may point at the other one. Setup
-    compared those two paths and refused the right pool; it now reads the UUID."""
+    as the mount's source, while /dev/disk/by-uuid may point at the other one. Setup reads
+    the UUID rather than comparing those two paths, which would refuse the right pool."""
 
     def findmnt(self, answers):
         return mock.patch.object(storage, 'findmnt', side_effect=lambda column, target, *a, **k: answers.get(column))
@@ -376,9 +398,9 @@ class PoolMountTests(unittest.TestCase):
             mock.patch.object(storage.Path, 'resolve', lambda self, strict=False: by_uuid.get(self.name, self)),
         ):
             self.assertIsNone(storage.mount_and_check('pool-uuid', '/srv/nekoserver', None, 'btrfs'))
-            with self.assertRaisesRegex(RuntimeError, 'Post-mount validation failed'):
+            with self.assertRaisesRegex(RuntimeError, 'is not the one your settings name'):
                 storage.mount_and_check('other-uuid', '/srv/nekoserver', None, 'btrfs')
-            with self.assertRaisesRegex(RuntimeError, 'Post-mount validation failed'):
+            with self.assertRaisesRegex(RuntimeError, 'is not the one your settings name'):
                 storage.mount_and_check('pool-uuid', '/srv/nekoserver', None, 'ext4')
 
     def test_an_empty_uuid_column_is_read_from_the_mounted_device(self):
@@ -418,7 +440,7 @@ class PoolMountTests(unittest.TestCase):
             storage.run(context)
             mount_all.assert_called_once()
             mounts['/srv/nekoserver'] = {'SOURCE': '/dev/sde', 'UUID,FSTYPE,SOURCE': 'else-uuid btrfs /dev/sde'}
-            with self.assertRaisesRegex(RuntimeError, 'Wrong filesystem already mounted at /srv/nekoserver: /dev/sde'):
+            with self.assertRaisesRegex(RuntimeError, r'Another drive \(/dev/sde\) is already open at /srv/nekoserver'):
                 storage.run(context)
 
     def test_the_second_device_of_a_btrfs_system_pool_is_the_system_disk(self):
@@ -439,7 +461,7 @@ class PoolMountTests(unittest.TestCase):
             self.findmnt(answers),
             mock.patch.object(storage, 'call', return_value='btrfs'),
             mock.patch.object(storage.Path, 'exists', return_value=True),
-            self.assertRaisesRegex(RuntimeError, 'belongs to the OS filesystem'),
+            self.assertRaisesRegex(RuntimeError, 'as if it were a drive of its own'),
         ):
             storage.validate_device('root-uuid-1', 'btrfs')
 

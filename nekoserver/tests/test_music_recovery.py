@@ -1,5 +1,6 @@
 """music-recovery.py: a music backup inventory checked, and restored into a new folder."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import errno
 import hashlib
 import io
@@ -51,13 +52,12 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(oct((out / 'Album').stat().st_mode & 0o777), '0o700')
         # Without a destination, the inventory is only checked.
         self.assertEqual(music.restore(self.backup, self.snapshot), 3)
-        with self.assertRaisesRegex(RuntimeError, 'new, separate restore directory'):
+        with self.assertRaisesRegex(RuntimeError, 'choose a new folder for the restore'):
             music.restore(self.backup, self.snapshot, out)
 
     def test_each_file_gets_back_the_date_its_list_recorded(self):
-        """Deep check 675: restored music was dated the day of the restore; the runtime's
-        lists record each file's date since 0.51.3 (music_backup.rs), and a list without
-        dates (an older one) still restores."""
+        """Restored music keeps each file's date from the runtime's lists (music_backup.rs); a list
+        without dates (an older one) still restores."""
         value = json.loads(self.snapshot.read_text())
         value['files'][0]['mtime'] = 1_600_000_000
         self.snapshot.write_text(json.dumps(value))
@@ -66,13 +66,12 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(int((out / value['files'][0]['path']).stat().st_mtime), 1_600_000_000)
         value['files'][0]['mtime'] = '2020-09-13'
         self.snapshot.write_text(json.dumps(value))
-        with self.assertRaisesRegex(RuntimeError, 'Invalid music date'):
+        with self.assertRaisesRegex(RuntimeError, 'file date that is not valid'):
             music.restore(self.backup, self.snapshot)
 
     def test_a_folder_swapped_in_between_two_files_is_a_failure_not_a_count(self):
-        """The review of 0.47.9: each file was written through a fresh lookup of its path,
-        so a folder swapped in mid-restore (its parent may be writable by others) got the
-        rest of the files while the count printed said all were restored."""
+        """Each file is written through the folder made once: a folder swapped in mid-restore (its
+        parent may be writable by others) gets none of them, and the count said is true."""
         out, moved = self.dir / 'restored', self.dir / 'moved-away'
         real = music.copy_checked_into
 
@@ -96,7 +95,7 @@ class RestoreTests(unittest.TestCase):
     def test_a_damaged_object_stops_the_restore(self):
         checksum = hashlib.sha256(b'x').hexdigest()
         (self.backup / 'objects' / checksum[:2] / checksum).write_bytes(b'y')
-        with self.assertRaisesRegex(RuntimeError, 'Music backup checksum mismatch'):
+        with self.assertRaisesRegex(RuntimeError, 'does not match its checksum'):
             music.restore(self.backup, self.snapshot, self.dir / 'restored')
         self.assertFalse((self.dir / 'restored').exists())
 
@@ -111,12 +110,12 @@ class RestoreTests(unittest.TestCase):
             return stream
 
         with mock.patch.object(music.os, 'fdopen', tamper):
-            with self.assertRaisesRegex(RuntimeError, 'does not match what was read'):
+            with self.assertRaisesRegex(RuntimeError, 'the file written does not match the backup'):
                 music.restore(self.backup, self.snapshot, out)
 
     def test_each_file_is_written_out_and_read_back_from_the_drive(self):
-        """Review of 0.51.2 (P2): the copy was read back straight after the write, with no
-        fsync, so Linux answered from its memory and not from the drive."""
+        """The copy is synced (fsync) before it is read back, so Linux answers from the drive, not
+        from its memory."""
         calls = []
         real_sync, real_advise = os.fsync, os.posix_fadvise
         with (
@@ -138,8 +137,8 @@ class RestoreTests(unittest.TestCase):
         return mock.patch.object(music.os, 'open', refuse)
 
     def test_names_the_drive_refuses_are_named_and_the_rest_is_restored(self):
-        """Seen on an exFAT loop drive in 0.51.2: 'a:b.mp3' stopped the restore half-way
-        with a Python traceback, leaving some files restored and nothing saying which."""
+        """A name the drive refuses (exFAT and 'a:b.mp3') is named, the rest is restored, and the
+        command line says it in plain words, never with a Python traceback."""
         payload = b'colon song'
         checksum = hashlib.sha256(payload).hexdigest()
         (self.backup / 'objects' / checksum[:2]).mkdir(exist_ok=True)
@@ -151,7 +150,7 @@ class RestoreTests(unittest.TestCase):
         for number in (errno.EINVAL, errno.ENOENT):  # Linux's exFAT driver; FUSE
             with self.subTest(errno=number), self.refusing_colons(number):
                 shutil.rmtree(out, ignore_errors=True)
-                with self.assertRaisesRegex(RuntimeError, r'1 of 4 music files were not restored.*Album/a:b\.mp3'):
+                with self.assertRaisesRegex(RuntimeError, r'1 of 4 music files was not restored.*Album/a:b\.mp3'):
                     music.restore(self.backup, self.snapshot, out)
                 for name, body in self.files.items():
                     self.assertEqual((out / name).read_bytes(), body)
@@ -179,10 +178,9 @@ class RestoreTests(unittest.TestCase):
 
 
 class MenuTests(unittest.TestCase):
-    """Deep check 675, on loop drives with the real nightly music backup: the recovery menu
-    said "Films, shows and music are not backed up" and had no line for the music backup
-    it had made, and no guide said how to get it back; music-recovery.py by hand left the
-    files root's private ones, which Navidrome (run as the media account) cannot read."""
+    """The music backup in the recovery menu: listed with a line of its own and a guide on how to
+    get it back, and the restored files given to the account the music apps run as (Navidrome
+    cannot read root's private files)."""
 
     def setUp(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))

@@ -1,7 +1,8 @@
 """A release folder counts as in use only when a unit names it as a whole path part:
-"/v2.0.0" is also the start of "/v2.0.0-beta.3/", and a plain text match kept the
-release's folders for good once a beta's units named theirs (2.0.0-beta.2 review)."""
+"/v2.0.0" is also the start of "/v2.0.0-beta.3/", and a plain text match would keep a
+release's folders for good once a beta's units named theirs."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import tempfile
 import unittest

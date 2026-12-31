@@ -7,7 +7,7 @@
 //! the real free space and allocation of ext4, recovery after the process was killed
 //! with `SIGKILL` (no destructor, no catalogue: the card alone), and a card unmounted
 //! while a file is being written. A killed process is not a power cut: the kernel still
-//! writes what it was given, and this report says so (archive format 1, section 11).
+//! writes what it was given, so these tests do not prove power-loss safety.
 //!
 //! The script sets:
 //! - `NEKO_LOOP_CARDS`: the mount folders of fresh cards, separated by commas;
@@ -171,7 +171,7 @@ fn assert_whole(card: &Path, src: &Source, count: usize) {
 #[test]
 #[ignore = "needs root and two loop cards: run cardset-loop-tests.sh"]
 fn loop_a_library_larger_than_one_card() {
-    // A01 on real ext4: the first card fills by its real free space, the second takes
+    // On real ext4: the first card fills by its real free space, the second takes
     // the rest, nothing is copied twice.
     let cards = cards();
     let src = source("a01", 6, 12);
@@ -230,7 +230,7 @@ fn loop_recover_after_kill() {
 #[test]
 #[ignore = "started by cardset-loop-tests.sh, which unmounts the card while a file is written"]
 fn loop_card_pulled_mid_copy() {
-    // A11 with a real unmount: the copy stops at its next identity check, nothing is
+    // With a real unmount: the copy stops at its next identity check, nothing is
     // counted, and nothing is written into the bare mount folder.
     let src = source("pulled", 2, 32);
     let card_path = cards()[0].clone();
@@ -255,7 +255,7 @@ fn loop_card_pulled_mid_copy() {
 #[test]
 #[ignore = "started by cardset-loop-tests.sh after the pulled card is mounted again"]
 fn loop_card_returns() {
-    // A14: the card comes back and is reconciled: the interrupted file is copied again,
+    // The card comes back and is reconciled: the interrupted file is copied again,
     // or, when its verified intent reached the card before the copy stopped (the kernel
     // still writes to an unmounted filesystem that a file holds open), finished from it.
     // Either way nothing is lost and nothing is there twice.
@@ -273,10 +273,10 @@ fn loop_card_returns() {
 #[test]
 #[ignore = "needs root and a loop card: run cardset-loop-tests.sh (NEKO_LOOP_IMAGE)"]
 fn loop_a_card_that_does_not_keep_the_bytes_is_caught() {
-    // The review of 0.51.0: the readback after D3 read the kernel's page cache, not the
-    // card, so a fake-capacity or failing card that keeps other bytes passed the check
-    // and the copy was committed. Here the card's bytes are changed under the mounted
-    // filesystem (in the image file) at each PayloadWritten: no copy may be committed.
+    // The readback after D3 must read the card, not the kernel's page cache, or a
+    // fake-capacity or failing card that keeps other bytes passes the check. Here the
+    // card's bytes are changed under the mounted filesystem (in the image file) at each
+    // PayloadWritten: no copy may be committed.
     let card_path = cards()[0].clone();
     let image = env("NEKO_LOOP_IMAGE");
     let src = source("lying", 1, 2);

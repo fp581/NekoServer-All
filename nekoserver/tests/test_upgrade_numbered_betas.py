@@ -1,7 +1,8 @@
-"""1.2.4: the upgrade reads the numbered betas of 2.0.0. 1.2.3 and older read
-"v2.0.0-beta.2" as no release at all and said "is not newer than this release", so no
-1.x server could move to a beta from the dashboard (CI's upgrade jobs, 2026-11-30)."""
+"""The upgrade reads numbered betas such as "v2.0.0-beta.2" as releases, ranked after the
+1.x ones. Read as no release at all, a beta "is not newer than this release", and no 1.x
+server could move to it from the dashboard."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path

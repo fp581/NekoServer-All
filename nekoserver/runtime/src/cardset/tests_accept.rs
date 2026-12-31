@@ -1,6 +1,6 @@
-//! The acceptance cases of the plan and of V2 section 16 that a unit test can show.
+//! The card engine's acceptance cases that a unit test can show.
 //! Cards are folders here (`MountRule::TestFolder`) and their size is chosen by the test;
-//! real mounts and loop devices are the filesystem gate's work.
+//! real mounts and loop devices are tested in `tests_loop`.
 use super::catalogue::{Catalogue, CopyState, Memory};
 use super::commit::{self, Point};
 use super::error::{CardError, Kind};
@@ -19,7 +19,7 @@ fn names(paths: &[String]) -> Vec<&str> {
 
 #[test]
 fn a_library_larger_than_one_card_continues_on_the_next() {
-    // A01: card 1 fills, the run asks for the next card, card 2 takes the rest, and
+    // Card 1 fills, the run asks for the next card, card 2 takes the rest, and
     // nothing committed on card 1 is copied again.
     let s = Scratch::new("a01");
     let src = source(&s, "photos", 1);
@@ -63,7 +63,7 @@ fn a_library_larger_than_one_card_continues_on_the_next() {
 
 #[test]
 fn a_large_file_that_does_not_fit_lets_smaller_ones_through() {
-    // A02: whole files only; the large one waits for a fresh card, the small ones go on.
+    // Whole files only; the large one waits for a fresh card, the small ones go on.
     let s = Scratch::new("a02");
     let src = source(&s, "photos", 1);
     put(&src, "a-big.mov", &bytes(9, 700 * 1024));
@@ -101,7 +101,7 @@ fn a_large_file_that_does_not_fit_lets_smaller_ones_through() {
 
 #[test]
 fn a_file_too_large_for_this_kind_of_card_is_named_not_waited_for() {
-    // A03: a clear "needs larger media", and no card is asked for because of it alone.
+    // A clear "needs larger media", and no card is asked for because of it alone.
     let s = Scratch::new("a03");
     let src = source(&s, "videos", 1);
     put(&src, "huge.mov", &bytes(3, 600 * 1024));
@@ -126,7 +126,7 @@ fn a_file_too_large_for_this_kind_of_card_is_named_not_waited_for() {
 
 #[test]
 fn a_deleted_source_keeps_its_archived_copy() {
-    // A05: append-only; the next run is complete and the card copy stays.
+    // Append-only; the next run is complete and the card copy stays.
     let s = Scratch::new("a05");
     let src = source(&s, "photos", 1);
     put(&src, "gone.jpg", &bytes(1, 5000));
@@ -143,9 +143,9 @@ fn a_deleted_source_keeps_its_archived_copy() {
 
 #[test]
 fn a_normal_run_trusts_size_and_dates() {
-    // A06 as decided: the same size and dates with other content are not caught by a
-    // normal run (the deep recheck, a later step, catches it); other dates are, and make
-    // a new version while the old one stays.
+    // The same size and dates with other content are not caught by a normal run (by
+    // design: it does not read files that look unchanged); other dates are, and make a
+    // new version while the old one stays.
     let s = Scratch::new("a06");
     let src = source(&s, "photos", 1);
     put(&src, "edit.jpg", &bytes(1, 4000));
@@ -198,7 +198,7 @@ fn filetime(src: &Source, rel: &str) -> i64 {
 
 #[test]
 fn an_unchanged_file_on_an_offline_card_is_not_copied_again() {
-    // A07: card 1 is away; card 2 receives nothing for the unchanged file.
+    // Card 1 is away; card 2 receives nothing for the unchanged file.
     let s = Scratch::new("a07");
     let src = source(&s, "photos", 1);
     put(&src, "kept.jpg", &bytes(1, 5000));
@@ -215,7 +215,7 @@ fn an_unchanged_file_on_an_offline_card_is_not_copied_again() {
 
 #[test]
 fn a_lost_copy_is_replaced_with_the_same_version() {
-    // A08: unchanged content whose only copy is lost gets a new copy of that version.
+    // Unchanged content whose only copy is lost gets a new copy of that version.
     let s = Scratch::new("a08");
     let src = source(&s, "photos", 1);
     put(&src, "only.jpg", &bytes(1, 5000));
@@ -239,7 +239,7 @@ fn a_lost_copy_is_replaced_with_the_same_version() {
 
 #[test]
 fn a_source_that_changes_during_the_copy_is_retried_then_deferred() {
-    // A09: never accepted while it changes; a change that stops is copied as it is now.
+    // Never accepted while it changes; a change that stops is copied as it is now.
     let s = Scratch::new("a09");
     let src = source(&s, "photos", 1);
     put(&src, "busy.jpg", &bytes(1, 200_000));
@@ -292,7 +292,7 @@ fn a_source_file_that_vanished_after_the_scan_is_deferred() {
 
 #[test]
 fn a_missing_source_is_not_an_empty_library() {
-    // A10: a source that is not there stops the run; it is never a successful empty scan.
+    // A source that is not there stops the run; it is never a successful empty scan.
     let s = Scratch::new("a10");
     let src = source(&s, "nas", 1);
     put(&src, "a.jpg", &bytes(1, 1000));
@@ -308,7 +308,7 @@ fn a_missing_source_is_not_an_empty_library() {
 
 #[test]
 fn a_card_removed_mid_copy_stops_and_writes_nothing_into_the_folder() {
-    // A11: the card's folder is swapped for an empty one in the middle of the payload,
+    // The card's folder is swapped for an empty one in the middle of the payload,
     // as an unmount leaves it. The run stops, nothing is counted, the empty folder stays
     // empty, and the card recovers the file when it comes back.
     let s = Scratch::new("a11");
@@ -346,7 +346,7 @@ fn a_card_removed_mid_copy_stops_and_writes_nothing_into_the_folder() {
 
 #[test]
 fn a_card_replaced_before_the_copy_is_never_written() {
-    // A12: attached, then the folder leads elsewhere before any write.
+    // Attached, then the folder leads elsewhere before any write.
     let s = Scratch::new("a12");
     let src = source(&s, "photos", 1);
     put(&src, "a.jpg", &bytes(1, 1000));
@@ -362,7 +362,7 @@ fn a_card_replaced_before_the_copy_is_never_written() {
 
 #[test]
 fn the_same_card_returning_is_recognised() {
-    // A14: attached again, reconciled, nothing copied twice.
+    // Attached again, reconciled, nothing copied twice.
     let s = Scratch::new("a14");
     let src = source(&s, "photos", 1);
     put(&src, "a.jpg", &bytes(1, 1000));
@@ -379,7 +379,7 @@ fn the_same_card_returning_is_recognised() {
 
 #[test]
 fn a_source_overlapping_the_card_is_refused() {
-    // A16: the card inside a source, or a source inside the card.
+    // The card inside a source, or a source inside the card.
     let s = Scratch::new("a16");
     let (p, v) = card(&s, 1);
     let inside = Source {
@@ -411,7 +411,7 @@ fn a_source_overlapping_the_card_is_refused() {
 
 #[test]
 fn names_that_collide_elsewhere_are_all_kept() {
-    // A26: the same name in two sources, case-only differences, Unicode in both forms,
+    // The same name in two sources, case-only differences, Unicode in both forms,
     // characters exFAT forbids: each its own record, names kept byte for byte.
     let s = Scratch::new("a26");
     let photos = source(&s, "photos", 1);

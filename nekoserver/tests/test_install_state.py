@@ -1,10 +1,11 @@
-"""0.50.0, page P00 ("NekoServer was found on this PC"): install_state tells apart, from
+"""The first page ("NekoServer was found on this server"): install_state tells apart, from
 what is really on the PC, a PC with nothing, a settings file alone, a setup that was cut
 off (and where), a working server (and its release) and an earlier release's folder, and
-returns only the choices that apply. Wizard checks T01 (a fresh PC is asked nothing about
-an existing server), T02 (a cut-off setup goes on at the step that did not finish) and
-T06 (changing a setting is offered where there are settings to change)."""
+returns only the choices that apply: a fresh PC is asked nothing about an existing server,
+a cut-off setup goes on at the step that did not finish, and changing a setting is offered
+where there are settings to change."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import tempfile
@@ -336,3 +337,28 @@ class JudgeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ReadObjectTests(unittest.TestCase):
+    """install_state.read_object, which the finish page reads its reports with too: only a
+    .json object on the real path, and nothing for a missing, odd or refused file."""
+
+    def test_what_is_read_and_what_is_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder).resolve()
+            report = data / 'reports' / 'r.json'
+            report.parent.mkdir()
+            self.assertEqual(install_state.read_object(install_state.below(data, 'reports', 'r.json')), {})
+            report.write_text('{"status": "ok"}')
+            self.assertEqual(
+                install_state.read_object(install_state.below(data, 'reports', 'r.json')), {'status': 'ok'}
+            )
+            self.assertIsNone(install_state.below(data, '..', 'elsewhere.json'))
+            self.assertEqual(install_state.read_object(None), {})
+            for text in ('', '{cut', '[1]'):
+                report.write_text(text)
+                self.assertEqual(install_state.read_object(report), {}, text)
+            (data / 'r.txt').write_text('{"status": "ok"}')
+            self.assertEqual(install_state.read_object(data / 'r.txt'), {})
+            (data / 'link.json').symlink_to(report)
+            self.assertEqual(install_state.read_object(data / 'link.json'), {})

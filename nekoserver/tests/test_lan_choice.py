@@ -1,6 +1,8 @@
 """LAN folder sharing (Samba) and the LAN HTTPS gateway share one home-network choice,
 so a fresh setup with automatic LAN settings finishes Samba on the first pass."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
 import os
 import sys
 import tempfile
@@ -13,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import network_access  # noqa: E402
+import recovery_tools  # noqa: E402
 from modules import samba  # noqa: E402
 
 ROWS = [
@@ -26,8 +29,8 @@ class HomeBridgeTests(unittest.TestCase):
     network card; Docker's, libvirt's and the tunnels never are (startup.rs agrees)."""
 
     def test_a_restore_tests_own_network_is_never_a_home_network(self):
-        """The audit of 0.46.2: the restore test's bridge (neko-rt-<port>) has a private
-        address and was offered as the home network."""
+        """The restore test's bridge (neko-rt-<port>) has a private address but is never
+        offered as the home network."""
         self.assertTrue(network_access.internal_interface('neko-rt-2284'))
         self.assertFalse(network_access.internal_interface('enp3s0'))
 
@@ -63,8 +66,8 @@ class LanChoiceTests(unittest.TestCase):
         ctx.persist_config = lambda: saved.append(dict(ctx.config['gateway']))
         return ctx, saved
 
-    # The user, 2026-11-11: "There is no reason for the local home pc to not use the local
-    # network so I don't get the question." Setup chooses by itself and says which.
+    # A home PC always uses its home network: setup chooses the connection by itself, without
+    # a question, and says which.
     CABLE = {'interface': 'enp3s0', 'ip': '192.168.1.50', 'cidr': '192.168.1.0/24'}
     CABLE_2 = {'interface': 'enp4s0', 'ip': '192.168.7.9', 'cidr': '192.168.7.0/24'}
     WIFI = {'interface': 'wlp2s0', 'ip': '192.168.1.73', 'cidr': '192.168.1.0/24'}
@@ -131,7 +134,7 @@ class LanChoiceTests(unittest.TestCase):
         self.assertNotIn('def pick(', source)
 
     def test_a_pc_on_an_ipv6_only_home_network_is_not_told_to_plug_in_a_cable(self):
-        # Deep check 171, with the address list of an IPv6-only LAN (a stand-in for ip -j).
+        # The address list of an IPv6-only LAN (a stand-in for ip -j).
         import json
 
         rows = [
@@ -159,15 +162,15 @@ class LanChoiceTests(unittest.TestCase):
         with (
             mock.patch.object(network_access, 'command', return_value='[]'),
             self.assertRaisesRegex(
-                RuntimeError, 'This PC is not connected to your home network. Plug in a network cable'
+                RuntimeError, 'This server is not connected to your home network. Plug in a network cable'
             ),
         ):
             network_access.choose_lan(ctx, output=lambda *_: None)
         routes = '[{"dst": "default", "gateway": "192.168.1.1", "dev": "enp3s0"}]'
         self.assertEqual(network_access.default_route(lambda argv: routes), 'enp3s0')
         self.assertIsNone(network_access.default_route(lambda argv: '[]'))
-        # No check of its own before the first download (the user: setup cannot start
-        # without the internet anyway): a download that fails says so, with Retry.
+        # No check of its own before the first download (setup cannot start without the
+        # internet anyway): a download that fails says so, with Retry.
         self.assertNotIn('network_access', (ROOT / 'modules/system.py').read_text())
 
     def test_samba_chooses_the_lan_itself_instead_of_waiting_for_the_gateway(self):
@@ -191,7 +194,7 @@ class LanChoiceTests(unittest.TestCase):
             mock.patch.object(samba.network_access, 'choose_lan', side_effect=choose),
             mock.patch.object(samba.network_access, 'verify_lan') as verified,
             mock.patch.dict(samba.os.environ, {'SUDO_USER': 'root'}),
-            self.assertRaisesRegex(RuntimeError, 'real desktop account'),
+            self.assertRaisesRegex(RuntimeError, 'cannot tell whose account opens the shared folders'),
         ):
             samba.run(ctx)  # gets past the LAN step, to the next check
         self.assertEqual(asked, [ctx])
@@ -272,7 +275,7 @@ class SambaWaitsForItsFoldersTests(unittest.TestCase):
         self.assertIn('made by the photos (Immich) step', result['reason'])
 
     def test_a_folder_you_named_must_exist(self):
-        with self.assertRaisesRegex(RuntimeError, 'Share directory missing: .*Scans'):
+        with self.assertRaisesRegex(RuntimeError, 'The folder of the share "Scans" is missing'):
             self.run_with({'Media': 'library', 'Scans': 'scans'}, made=['library'])
 
 
@@ -287,7 +290,7 @@ class SambaCommandMessageTests(unittest.TestCase):
         with mock.patch.object(samba.subprocess, 'run', return_value=mock.Mock(returncode=1, stderr=stderr, stdout='')):
             with self.assertRaises(RuntimeError) as caught:
                 samba.call(['systemctl', 'enable', '--now', 'smb.service'])
-        self.assertIn('systemctl enable --now failed: Job for smb.service failed', str(caught.exception))
+        self.assertIn('systemctl said: Job for smb.service failed', str(caught.exception))
         self.assertNotIn('Created symlink', str(caught.exception))
 
 
@@ -378,7 +381,7 @@ class SambaPasswordTests(unittest.TestCase):
         chosen = 'chosen-' + 'x' * 9  # made here, not a literal
         done, calls, said = self.password(['one', 'other', chosen, chosen])
         self.assertTrue(done)
-        self.assertEqual(said, ['The two did not match (or were empty). Try again.'])
+        self.assertEqual(said, ["The passwords didn't match, or were empty. Try again."])
         # Given to smbpasswd on its input, twice, never on its command line.
         self.assertEqual(calls, [(['smbpasswd', '-s', '-a', 'neko'], f'{chosen}\n{chosen}\n')])
 
@@ -399,11 +402,11 @@ class SambaPasswordTests(unittest.TestCase):
         typed = iter([chosen, chosen])
         done = samba.samba_password('neko', run=run, ask=lambda prompt: next(typed), output=said.append)
         self.assertFalse(done)
-        self.assertEqual(said, ['Samba did not take that password: smbpasswd gave no answer within a minute'])
+        self.assertEqual(said, ['Samba did not take that password. smbpasswd said: no answer within a minute'])
 
     def test_a_password_too_long_for_smbpasswd_is_said_before_it_runs(self):
-        # Deep check 172 with the real smbpasswd: 254 bytes are taken, 255 (or 128
-        # letters with accents) end in "Mismatch - password unchanged".
+        # The real smbpasswd takes 254 bytes; 255 (or 128 letters with accents) end in
+        # "Mismatch - password unchanged", so setup says so before running it.
         import account_store
 
         fits = 'a' * 254
@@ -416,14 +419,14 @@ class SambaPasswordTests(unittest.TestCase):
                 self.assertEqual(calls, [])
                 self.assertIn('too long', said[-1])
         # The accounts page refuses it at once (128 letters, but 256 bytes).
-        with self.assertRaisesRegex(ValueError, 'too long for Samba'):
+        with self.assertRaisesRegex(ValueError, 'too long for the shared folders'):
             account_store.validate_other('shared_folders', 'é' * 128)
         account_store.validate_other('shared_folders', 'é' * 127)
 
     def test_a_password_samba_refuses_is_said_and_sets_nothing(self):
         done, calls, said = self.password(['same', 'same'], code=1)
         self.assertFalse(done)
-        self.assertEqual(said, ['Samba did not take that password: Failed to add entry'])
+        self.assertEqual(said, ['Samba did not take that password. smbpasswd said: Failed to add entry'])
         self.assertEqual(len(calls), 1)
 
 
@@ -455,9 +458,9 @@ class SambaExampleTests(unittest.TestCase):
             samba.unmanaged_config(main, mock.Mock(packaged_example=lambda path: True), logged.append)
             self.assertFalse(main.exists())
             self.assertEqual((Path(d) / 'smb.conf.packaged').read_text(), '# Sample configuration file\n[global]\n')
-            self.assertIn("the package's unchanged example", logged[0])
+            self.assertIn("was only the example that comes with Samba", logged[0])
             main.write_text('[global]\n   workgroup = HOME\n')
-            with self.assertRaisesRegex(RuntimeError, 'not written by NekoServer'):
+            with self.assertRaisesRegex(RuntimeError, 'already has settings of its own'):
                 samba.unmanaged_config(main, mock.Mock(packaged_example=lambda path: False), logged.append)
             self.assertTrue(main.exists())
 
@@ -483,9 +486,9 @@ class SambaSharesTests(unittest.TestCase):
 
 
 class SambaMusicShareTests(unittest.TestCase):
-    """Deep check 736: the music is on the SSD by default, and the Media share is the
-    media drive's library, so no share held the folder Navidrome plays. README said
-    *Media* had the music; an album copied into it never reached Navidrome."""
+    """The music is on the SSD by default, while the Media share is the media drive's
+    library: a share must hold the folder Navidrome plays, so an album copied into it
+    reaches Navidrome."""
 
     def config(self, **more):
         import json
@@ -558,10 +561,9 @@ class SambaMusicShareTests(unittest.TestCase):
 
 
 class SambaHowToOpenTests(unittest.TestCase):
-    """Deep check 558-560: Windows never lists the shares under "Network" by itself
-    (Windows finds servers there through WS-Discovery or NetBIOS, both of which this Samba
-    leaves out), and no guide or line of setup said what to type instead, on Windows, a
-    Mac or Linux: a person who looked under Network found nothing."""
+    """Windows never lists the shares under "Network" by itself (it finds servers there
+    through WS-Discovery or NetBIOS, both of which this Samba leaves out), so setup says
+    what to type instead, on Windows, a Mac and Linux."""
 
     def run_to_the_end(self, mode='lan', write=False, **more):
         """What setup said; the share file it wrote is kept in self.written. `write`:
@@ -592,7 +594,21 @@ class SambaHowToOpenTests(unittest.TestCase):
                 apply=True,
             )
             pdbedit = mock.Mock(returncode=0, stdout='neko:1000:\n')
+            # What setup ran, and whether it held the backups' shared lock then.
+            held, self.ran = [], []
+
+            @contextlib.contextmanager
+            def lock(config, changes_apps=True):
+                held.append(changes_apps)
+                yield
+                held.pop()
+
+            def call(argv, timeout=180):
+                self.ran.append((argv, bool(held)))
+                return 'mnt-media.mount'
+
             with (
+                mock.patch.object(recovery_tools, 'lock', lock),
                 mock.patch.object(samba.os, 'geteuid', return_value=0),
                 mock.patch.object(samba.host, 'current') as family,
                 mock.patch.object(samba.network_access, 'choose_lan', return_value=True),
@@ -608,7 +624,7 @@ class SambaHowToOpenTests(unittest.TestCase):
                 mock.patch.object(samba, 'SYSTEMD_UNITS', Path(d, 'units')),
                 mock.patch.object(samba, 'remember_service'),
                 mock.patch.object(samba, 'switch_off_unused', return_value=[]),
-                mock.patch.object(samba, 'call', return_value='mnt-media.mount'),
+                mock.patch.object(samba, 'call', call),
                 mock.patch.object(samba.subprocess, 'run', return_value=pdbedit),
             ):
                 family.return_value.service.side_effect = lambda name: name + '.service'
@@ -623,13 +639,19 @@ class SambaHowToOpenTests(unittest.TestCase):
         self.assertIn('\\\\192.168.1.20\\Media', said)  # Windows
         self.assertEqual(said.count('smb://192.168.1.20/Media'), 2)  # Mac, Linux
         self.assertIn('Sign in as neko', said)
-        self.assertIn('"SMB file share"', said)  # deep check 567: a Chromebook
+        self.assertIn('"SMB file share"', said)  # a Chromebook
+
+    def test_samba_is_restarted_only_under_the_lock_the_settings_backup_holds(self):
+        """The nightly settings backup stops and starts Samba while it copies Samba's
+        accounts: setup never restarts Samba in the middle of it."""
+        self.run_to_the_end()
+        self.assertIn((['systemctl', 'restart', 'samba.service'], True), self.ran)
 
     def test_a_whole_run_shares_the_music_navidrome_plays(self):
-        """Deep check 736, through the whole step: the music on the SSD (the default)."""
+        """Through the whole step: the music on the SSD (the default)."""
         said = self.run_to_the_end(media_apps={'movies': True, 'music': True})
         self.assertIn('[Music]\n   path = <tmp>/ssd/library/music\n', self.written)
-        self.assertIn('Shares: Media, Music.', said)
+        self.assertIn('Shares: Media and Music.', said)
         self.assertIn('RequiresMountsFor=<tmp>/media <tmp>/ssd/library/music\n', self.guard)
         # The music on the media drive: it is in the Media share already.
         said = self.run_to_the_end(media_apps={'music': True}, locations={'music': 'media'})
@@ -648,10 +670,9 @@ class SambaHowToOpenTests(unittest.TestCase):
 
 
 class SambaFilmsElsewhereTests(unittest.TestCase):
-    """Deep check 763: setup asks where the films and shows go (the SSD, the media drive
-    or a drive of their own), but the Media share was always the media drive's library.
-    With the films on the SSD it showed an empty folder, and a film copied into its
-    movies folder landed on the media drive, where Jellyfin never looked."""
+    """Setup asks where the films and shows go (the SSD, the media drive or a drive of
+    their own), and the Media share follows: a film copied into its movies folder lands
+    where Jellyfin looks, not in an empty folder on the media drive."""
 
     config = SambaMusicShareTests.config
     shared = SambaMusicShareTests.shared
@@ -687,11 +708,10 @@ class SambaFilmsElsewhereTests(unittest.TestCase):
 
 
 class SambaFilesOfTheAppsTests(unittest.TestCase):
-    """Deep check 794, seen with a real smbd: with the shares another account's than the
-    apps' ("samba_user"), a film copied into the writable Media share was that account's,
-    0744 in a 2755 folder (Samba's own masks), and Radarr, as the apps' user, got
-    "Permission denied" renaming it; without that account in the apps' group the copy
-    itself was refused. Files that come in now belong to the apps' account."""
+    """Files copied into the writable Media share belong to the apps' account, even when
+    the shares are another account's ("samba_user"). Otherwise a film would be that
+    account's, 0744 in a 2755 folder (Samba's own masks), and Radarr, as the apps' user,
+    would get "Permission denied" renaming it."""
 
     run_to_the_end = SambaHowToOpenTests.run_to_the_end
 
@@ -714,8 +734,8 @@ if __name__ == '__main__':
 
 
 class SambaTailnetStartTests(unittest.TestCase):
-    """With "bind interfaces only", smbd started before tailscale0 had its address never
-    listened on the tailnet until it was restarted (Samba after a reboot)."""
+    """With "bind interfaces only", smbd started before tailscale0 has its address never
+    listens on the tailnet until it is restarted, so Samba waits for it after a reboot."""
 
     def test_tailnet_mode_waits_for_the_address_and_never_fails_the_start(self):
         from modules import samba

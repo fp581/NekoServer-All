@@ -6,6 +6,7 @@ tag to the site alone: every other site is still reached directly. A source adde
 (an upgrade) that Prowlarr marks as failing for the same reason gets the tag too.
 """
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import sys
 import tempfile
@@ -36,8 +37,9 @@ class Prowlarr:
     def __init__(self, guarded=(), proxies=(), sources=(), failing=(), stubborn=()):
         self.guarded, self.proxies, self.sources = set(guarded), list(proxies), [dict(s) for s in sources]
         self.failing, self.tags, self.calls = set(failing), [], []
-        # Sites Cloudflare turns away through Byparr too (it did on GitHub's computers).
+        # Sites Cloudflare turns away through Byparr too (it does from some networks).
         self.stubborn = set(stubborn)
+        self.stubborn_reason = 'prowlarr /indexer: HTTP 400: Empty cookies returned by FlareSolverr.'
 
     def through_byparr(self, entry):
         ours = [t['id'] for t in self.tags if t['label'] == 'cloudflare']
@@ -63,16 +65,21 @@ class Prowlarr:
             return self.tags[-1]
         if (method, endpoint) == ('GET', '/indexerstatus'):
             return [{'indexerId': i} for i in self.failing]
-        if endpoint in ('/indexer', '/indexer/test') and method == 'POST':
-            if payload['name'] in self.guarded and not self.through_byparr(payload) and not forced:
+        # As Prowlarr does: a source switched on is tested before it is created, forceSave
+        # or not; one created switched off is not, nor one switched on by a forced PUT.
+        tested = payload is not None and payload.get('enable') is not False and not (method == 'PUT' and forced)
+        if tested and endpoint.split('/')[1] == 'indexer' and method in ('POST', 'PUT'):
+            if payload['name'] in self.guarded and not self.through_byparr(payload):
                 raise RuntimeError(BLOCKED)
-            if payload['name'] in self.stubborn and not forced:
-                raise RuntimeError('prowlarr /indexer: HTTP 400: Empty cookies returned by FlareSolverr.')
+            if payload['name'] in self.stubborn:
+                raise RuntimeError(self.stubborn_reason)
+        if endpoint in ('/indexer', '/indexer/test') and method == 'POST':
             if endpoint == '/indexer':
+                payload = {**payload, 'id': len(self.sources) + 1}
                 self.sources.append(payload)
             return payload
         if method == 'PUT' and endpoint.startswith('/indexer/'):
-            self.sources = [payload if s['id'] == payload['id'] else s for s in self.sources]
+            self.sources = [payload if s.get('id') == payload['id'] else s for s in self.sources]
             return payload
         raise AssertionError((method, endpoint))
 
@@ -93,25 +100,25 @@ class NewSourceTests(unittest.TestCase):
         self.assertIn({'name': 'host', 'value': 'http://byparr:8191/'}, proxy['fields'])
 
     def test_one_cloudflare_turns_away_through_byparr_too_is_added_all_the_same(self):
-        # The real-apps run of 2026-11-29: on GitHub's computers Cloudflare refused 1337x,
-        # EZTV and The Pirate Bay through Byparr too, and they were left to be added by hand.
+        # Cloudflare may refuse a site through Byparr too (1337x, EZTV, The Pirate Bay from
+        # some networks): it is still added, not left to be added by hand.
         prowlarr = Prowlarr(guarded={'EZTV'}, stubborn={'EZTV'})
         with mock.patch.object(connect, 'request', prowlarr), quiet():
             made = connect.created_indexer({'name': 'EZTV', 'tags': []}, 'EZTV', 'k')
         self.assertEqual(made['tags'], [7])  # through Byparr, which Prowlarr tries at each search
-        self.assertEqual([s['name'] for s in prowlarr.sources], ['EZTV'])
-        self.assertIn(('POST', '/indexer?forceSave=true'), prowlarr.calls)
+        self.assertEqual([(s['name'], s['enable']) for s in prowlarr.sources], [('EZTV', True)])
+        self.assertIn(('PUT', '/indexer/1?forceSave=true'), prowlarr.calls)
         # The proxy itself is saved without Prowlarr's test (Byparr may still be starting).
         self.assertIn(('POST', '/indexerproxy?forceSave=true'), prowlarr.calls)
 
     def test_a_site_prowlarr_sent_to_byparr_by_itself_is_added_all_the_same(self):
-        # The Pirate Bay in the real-apps run of 2026-11-29: refused at once with
-        # "Empty cookies returned by FlareSolverr", and left to be added by hand.
+        # A site refused at once with "Empty cookies returned by FlareSolverr" (The Pirate
+        # Bay, say) is still added, not left to be added by hand.
         prowlarr = Prowlarr(stubborn={'The Pirate Bay'})
         with mock.patch.object(connect, 'request', prowlarr), quiet():
             made = connect.created_indexer({'name': 'The Pirate Bay', 'tags': []}, 'The Pirate Bay', 'k')
-        self.assertEqual(made['tags'], [7])
-        self.assertIn(('POST', '/indexer?forceSave=true'), prowlarr.calls)
+        self.assertEqual((made['tags'], made['enable']), ([7], True))
+        self.assertIn(('PUT', '/indexer/1?forceSave=true'), prowlarr.calls)
 
     def test_a_site_already_sent_through_byparr_is_added_without_a_second_try(self):
         prowlarr = Prowlarr(stubborn={'EZTV'})
@@ -119,7 +126,26 @@ class NewSourceTests(unittest.TestCase):
             connect.cloudflare_tag('k')
             made = connect.created_indexer({'name': 'EZTV', 'tags': [7]}, 'EZTV', 'k')
         self.assertEqual(made['tags'], [7])
-        self.assertEqual(len([c for c in prowlarr.calls if c == ('POST', '/indexer')]), 1)
+        # Its one try, then it is created switched off and switched on: no second try.
+        self.assertEqual(len([c for c in prowlarr.calls if c == ('POST', '/indexer')]), 2)
+
+    def test_a_site_that_does_not_answer_now_is_added_all_the_same(self):
+        # Torrentio down or limiting requests: added, as the sites behind Cloudflare are.
+        down = 'prowlarr /indexer: HTTP 400: Unable to connect to indexer, check the log for more details'
+        prowlarr = Prowlarr(stubborn={'Torrentio'})
+        prowlarr.stubborn_reason = down
+        with mock.patch.object(connect, 'request', prowlarr), quiet() as said:
+            made = connect.created_indexer({'name': 'Torrentio', 'tags': []}, 'Torrentio', 'k')
+        self.assertEqual(made['tags'], [])  # reached directly, not through Byparr
+        self.assertEqual([s['name'] for s in prowlarr.sources], ['Torrentio'])
+        self.assertIn('Torrentio: not reached yet', str(said.call_args_list))
+        # One with a login of its own may have a wrong key: refused, so it is asked again.
+        login = {'name': 'Private', 'tags': [], 'fields': [{'name': 'apiKey', 'required': True}]}
+        prowlarr = Prowlarr(stubborn={'Private'})
+        prowlarr.stubborn_reason = down
+        with mock.patch.object(connect, 'request', prowlarr), quiet(), self.assertRaises(RuntimeError):
+            connect.created_indexer(login, 'Private', 'k')
+        self.assertEqual(prowlarr.sources, [])
 
     def test_other_sites_are_reached_directly(self):
         prowlarr = Prowlarr(guarded={'EZTV'})
@@ -218,8 +244,8 @@ class EarlierSourceTests(unittest.TestCase):
         self.assertEqual(prowlarr.proxies, [])
 
     def test_an_upgrade_tries_each_earlier_source_once(self):
-        # 1.1.0, the user's server: sites added by hand that had not failed a search yet
-        # were never tried, and Cloudflare still turned them away after the upgrade.
+        # Sites added by hand that have not failed a search yet are tried once at an upgrade,
+        # so one Cloudflare turns away gets the proxy's tag too.
         sources = [{'id': 1, 'name': '1337x', 'tags': []}, {'id': 2, 'name': 'YTS', 'tags': []}]
         prowlarr = Prowlarr(guarded={'1337x'}, sources=sources, failing=())
         with tempfile.TemporaryDirectory() as root:
@@ -252,8 +278,9 @@ class ComposeTests(unittest.TestCase):
         byparr = text[text.index('  byparr:') : text.index('\nnetworks:')]
         self.assertIn('image: ghcr.io/thephaseless/byparr:latest', byparr)
         self.assertNotIn('ports:', byparr)
-        self.assertIn('no-new-privileges:true', byparr)
-        self.assertIn('- neko-media', byparr)
+        self.assertIn('no-new-privileges=true', byparr)
+        # Not on the apps' shared network: only Prowlarr, on a network of their own, reaches it.
+        self.assertNotIn('- neko-media', byparr)
 
     def test_byparr_says_it_is_healthy_soon_after_a_start(self):
         # Its image looks every 15 minutes: the monthly check and the update night, which
@@ -262,7 +289,14 @@ class ComposeTests(unittest.TestCase):
         byparr = text[text.index('  byparr:') : text.index('\nnetworks:')]
         self.assertIn('healthcheck:', byparr)
         self.assertIn('interval: 30s', byparr)
-        self.assertIn('http://127.0.0.1:8191/health', byparr)
+        self.assertIn('"http://127.0.0.1:8191/"', byparr)
+
+    def test_byparrs_health_check_never_opens_a_browser(self):
+        # Byparr's /health and /v1 each start a browser and load a page (its src/endpoints.py):
+        # every 30 seconds, that keeps a slow server busy all the time.
+        text = (ROOT / 'compose' / 'prowlarr.yaml').read_text()
+        test = next(line for line in text.splitlines() if 'http://127.0.0.1:8191' in line)
+        self.assertNotRegex(test, '8191/(health|v1)')
 
 
 if __name__ == '__main__':

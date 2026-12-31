@@ -2,6 +2,7 @@
 what a person is told when that program is missing, hangs or fails (its output is never
 shown). Also the fixed names the steps use: Docker's own socket and Immich's services."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import subprocess
 import sys
@@ -22,13 +23,13 @@ class ProblemWordsTests(unittest.TestCase):
     def test_a_missing_program_is_named_and_docker_says_how_to_install_it(self):
         self.assertEqual(
             recovery_tools.command_problem('docker', 'missing'),
-            'The program "docker" is not installed on this PC, so this step cannot run yet. '
+            'The program "docker" is not installed on this server, so this step cannot run yet. '
             'Setup installs Docker:  sudo bash install.sh  (after replacing Linux, install it with '
             'recover.py install-docker --apply instead: RECOVERY.md, step 4). Then run this command again.',
         )
         self.assertEqual(
             recovery_tools.command_problem('rsync', 'missing'),
-            'The program "rsync" is not installed on this PC, so this step cannot run yet. '
+            'The program "rsync" is not installed on this server, so this step cannot run yet. '
             'Then run this command again.',
         )
 

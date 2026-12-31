@@ -1,37 +1,43 @@
 //! Cheap native startup guards use the same stored filesystem identities as jobs.
 use crate::{
     backup,
-    common::{self, Error, Result},
+    common::{self, Error, ErrorKind, Result},
+    words::{counted, filled, listed, How, Technical},
     Args,
 };
 use serde_json::Value;
-use std::{net::Ipv4Addr, time::Duration};
+use std::{
+    net::Ipv4Addr,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 fn private(ip: u32) -> bool {
     ip >> 24 == 10 || ip >> 20 == 0xac1 || ip >> 16 == 0xc0a8
 }
 fn mask(prefix: u32) -> u32 {
     u32::MAX << (32 - prefix)
 }
+/// Said when setup's saved home network cannot be used.
+const LAN_DAMAGED: &str =
+    "The saved address of your home network is not valid. Run setup again: sudo bash install.sh";
 pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
     let address = cfg["gateway"]["lan_ip"].as_str().unwrap_or("");
     let ip = u32::from(
         address
             .parse::<Ipv4Addr>()
-            .map_err(|_| Error::new("LAN IPv4 required"))?,
+            .map_err(|_| Error::new(LAN_DAMAGED))?,
     );
     let (network, prefix) = cfg["gateway"]["lan_cidr"]
         .as_str()
         .unwrap_or("")
         .split_once('/')
-        .ok_or_else(|| Error::new("LAN CIDR required"))?;
+        .ok_or_else(|| Error::new(LAN_DAMAGED))?;
     let net = u32::from(
         network
             .parse::<Ipv4Addr>()
-            .map_err(|_| Error::new("Invalid LAN network"))?,
+            .map_err(|_| Error::new(LAN_DAMAGED))?,
     );
-    let prefix = prefix
-        .parse::<u32>()
-        .map_err(|_| Error::new("Invalid LAN prefix"))?;
+    let prefix = prefix.parse::<u32>().map_err(|_| Error::new(LAN_DAMAGED))?;
     if !(16..=30).contains(&prefix)
         || !private(ip)
         || !private(net)
@@ -40,19 +46,13 @@ pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
         || ip == net
         || ip == net | !mask(prefix)
     {
-        return Err(Error::new("Restricted canonical LAN network required"));
+        return Err(Error::new(LAN_DAMAGED));
     }
     let rows = rows
         .as_array()
-        .ok_or_else(|| Error::new("Invalid interface inventory"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't read your server's network addresses"))?;
     for row in rows {
-        let name = row["ifname"].as_str().unwrap_or("");
-        if name.is_empty()
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            || internal_interface(name)
-        {
+        if !home_interface(row["ifname"].as_str().unwrap_or("")) {
             continue;
         }
         for info in row["addr_info"].as_array().into_iter().flatten() {
@@ -68,11 +68,19 @@ pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
             }
         }
     }
-    Err(Error::new(LAN_GONE))
+    Err(Error::of(ErrorKind::LanGone, LAN_GONE))
 }
 /// The saved home-network address is on none of this PC's connections (a new router, or
 /// one that gave the PC another address): the dashboard says so (collect.rs home_network).
-pub(crate) const LAN_GONE: &str = "Configured LAN interface is not active";
+pub(crate) const LAN_GONE: &str = "Your server doesn't have its home network address right now";
+/// A connection that may carry the home network: a plain name, not an internal one.
+pub(crate) fn home_interface(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        && !internal_interface(name)
+}
 /// Interfaces that are never the home network: the loopback, Docker's (docker0, and
 /// br-<12 hex> for each Docker network), Podman's, libvirt's virtual networks, container
 /// veths, Tailscale and VPN tunnels. A bridge of your own that carries the home network
@@ -246,9 +254,13 @@ fn look_alikes(
         .collect()
 }
 fn copy_message(drive: &str, uuid: &str, copies: &[String]) -> String {
-    format!(
-        "Two drives look the same (one is probably a copy); unplug the copy and try again. {} carry the same filesystem as the {drive} (UUID {uuid}), so Linux could use either one.",
-        copies.join(" and ")
+    filled(
+        "Two drives look the same, so one is probably a copy of the other: {drives} have the same filesystem as the {drive} (UUID {uuid}), and Linux could use either one. Unplug the copy and try again.",
+        &[
+            ("drives", &Technical(listed(copies.iter(), How::And))),
+            ("drive", &drive),
+            ("uuid", &uuid),
+        ],
     )
 }
 /// A copy of the SSD or HDD (dd, Clonezilla) left connected carries its UUID, type and
@@ -259,7 +271,7 @@ pub fn copies(cfg: &Value) -> Result<()> {
 }
 /// `copies` for the drives named in `keys` (data_ssd, media_hdd).
 pub fn copies_of(cfg: &Value, keys: &[&str]) -> Result<()> {
-    for (key, drive) in [("data_ssd", "SSD"), ("media_hdd", "HDD")]
+    for (key, drive) in [("data_ssd", "apps drive"), ("media_hdd", "media drive")]
         .into_iter()
         .filter(|(key, _)| keys.contains(key))
     {
@@ -275,26 +287,18 @@ pub fn copies_of(cfg: &Value, keys: &[&str]) -> Result<()> {
 }
 /// Why a start of Docker, Samba or the gateway is refused now, or None: the NAS check holds
 /// the apps while an app drive on the NAS fails writes, and it starts them itself once every
-/// drive takes writes. Before, any job that needs Docker (an update, a retry at :17, "Update
-/// now") started it again on the failing drive (the review of 0.47.0).
+/// drive takes writes. Without this, any job that needs Docker (an update, a retry at :17,
+/// "Update now") would start it again on the failing drive.
 fn held_back(cfg: &serde_json::Value, held: bool) -> Option<String> {
     let on_a_nas = ["data_ssd", "media_hdd"]
         .iter()
         .any(|key| cfg["storage"][*key]["network"].is_object());
     (held && on_a_nas).then(|| {
-        format!(
-            "The apps are held: a drive on the network storage box does not take writes. The NAS check starts them by itself once every drive does (journalctl -u {})",
-            common::shared("nas_watch", "service")
+        filled(
+            "Your apps are paused, because a drive on the network storage box stopped saving files. NekoServer starts them again on its own when every drive saves files again. The log of this check: journalctl -u {service}",
+            &[("service", &Technical(common::shared("nas_watch", "service")))],
         )
     })
-}
-/// This PC's connections and their addresses (`ip -j address show up`).
-fn interfaces() -> Result<Value> {
-    let (code, text) = common::command(&["ip", "-j", "address", "show", "up"], 10)?;
-    if code != 0 {
-        return Err(Error::new("LAN inspection failed"));
-    }
-    Ok(serde_json::from_str(&text)?)
 }
 /// How often the start check looks again for the home-network address.
 const LAN_POLL: Duration = Duration::from_secs(5);
@@ -308,9 +312,10 @@ fn lan_wait() -> Duration {
 }
 /// `lan`, waiting up to `wait` for the saved home-network address to appear. After a
 /// power cut the PC is up before the router: the address comes a few minutes later.
-/// Refused at once, the gateway used up its six tries in about a minute, gave up, and the
-/// apps' home addresses stayed down until someone started it by hand. Any other refusal
-/// (settings that name no usable address, the connections unreadable) is at once.
+/// Refused at once, the gateway would use up its six tries in about a minute and give up,
+/// and the apps' home addresses would stay down until someone started it by hand. Any
+/// other refusal (settings that name no usable address, the connections unreadable) is at
+/// once.
 fn wait_for_lan(
     cfg: &Value,
     wait: Duration,
@@ -320,13 +325,15 @@ fn wait_for_lan(
     let tries = wait.as_secs() / LAN_POLL.as_secs();
     for done in 0..tries {
         match rows().and_then(|rows| lan(cfg, &rows)) {
-            Err(e) if e.to_string() == LAN_GONE => {
+            Err(e) if e.is(ErrorKind::LanGone) => {
                 if done == 0 {
-                    println!(
-                        "Waiting up to {} s for this server's home-network address {} (after a power cut the router may still be starting)",
-                        wait.as_secs(),
-                        cfg["gateway"]["lan_ip"].as_str().unwrap_or("")
-                    );
+                    println!("{}", filled(
+                        "Waiting up to {wait} for your server's home network address {address}. After a power cut, the router may still be starting.",
+                        &[
+                            ("wait", &counted(wait.as_secs(), &common::SECONDS, &[])),
+                            ("address", &Technical(cfg["gateway"]["lan_ip"].as_str().unwrap_or(""))),
+                        ],
+                    ));
                 }
                 sleep(LAN_POLL);
             }
@@ -341,11 +348,59 @@ pub fn run(a: &Args, gateway: bool) -> Result<()> {
         return Err(Error::new(&reason));
     }
     if gateway {
-        wait_for_lan(&cfg, lan_wait(), interfaces, std::thread::sleep)?;
+        wait_for_lan(
+            &cfg,
+            lan_wait(),
+            crate::home_address::interfaces,
+            std::thread::sleep,
+        )?;
     } else {
         copies(&cfg)?;
     }
     Ok(())
+}
+/// How long the control service's start waits for its drives (seconds): a drive that is
+/// connected may still be spinning up or being checked; one that is not connected gets
+/// only the time Linux needs to find it. modules/dashboard.py CONTROL_START_SECONDS is longer.
+const LONGEST_WAIT: u64 = 75;
+const NOT_FOUND_WAIT: u64 = 15;
+/// Before the control service opens the drives' folders it may write in: waits until the
+/// apps drive and the media drive are mounted, for a limited time. Never a failure: with a
+/// drive missing the service starts without it, for the Drives page is needed then.
+pub fn await_drives(cfg: &Value) {
+    let drives: Vec<(PathBuf, PathBuf)> =
+        [("data_mount", "data_ssd"), ("media_mount", "media_hdd")]
+            .iter()
+            .filter_map(|(mount, key)| {
+                let folder = common::unlooked_mount_path(cfg[mount].as_str()?).ok()?;
+                let uuid = cfg["storage"][key]["uuid"].as_str()?;
+                Some((folder, Path::new("/dev/disk/by-uuid").join(uuid)))
+            })
+            .collect();
+    let began = Instant::now();
+    while drives.iter().any(|(folder, device)| {
+        let mounted = common::mount_table_entry(folder).is_some();
+        still_coming(mounted, device.exists(), began.elapsed().as_secs())
+    }) {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+/// A drive not `mounted` after `waited` seconds may still come: longer while its device is
+/// connected (`found`).
+fn still_coming(mounted: bool, found: bool, waited: u64) -> bool {
+    !mounted && waited < if found { LONGEST_WAIT } else { NOT_FOUND_WAIT }
+}
+#[cfg(test)]
+mod await_drives_tests {
+    #[test]
+    fn a_start_waits_for_a_drive_that_is_coming_and_never_for_one_that_is_away() {
+        use super::{await_drives, still_coming};
+        assert!(!still_coming(true, true, 0));
+        assert!(still_coming(false, false, 14) && !still_coming(false, false, 15));
+        assert!(still_coming(false, true, 60) && !still_coming(false, true, 75));
+        // Settings that name no drives: no wait at all.
+        await_drives(&serde_json::json!({}));
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -383,8 +438,20 @@ mod tests {
         // Never there: refused as gone (what the dashboard's own check says), after the wait.
         slept.set(0);
         let gone = wait_for_lan(&cfg, wait, || Ok(json!([])), |_| slept.set(slept.get() + 1));
-        assert_eq!(gone.unwrap_err().to_string(), LAN_GONE);
+        let gone = gone.unwrap_err();
+        assert_eq!(gone.to_string(), LAN_GONE);
+        assert!(gone.is(ErrorKind::LanGone));
         assert_eq!(slept.get() as u64, wait.as_secs() / LAN_POLL.as_secs());
+        // Waited for by its kind, whatever its words.
+        slept.set(0);
+        let reworded = || Err(Error::of(ErrorKind::LanGone, "Reworded"));
+        assert!(wait_for_lan(&cfg, wait, reworded, |_| slept.set(slept.get() + 1)).is_err());
+        assert_eq!(slept.get() as u64, wait.as_secs() / LAN_POLL.as_secs());
+        // The words alone are not waited for.
+        slept.set(0);
+        let words = || Err(Error::new(LAN_GONE));
+        assert!(wait_for_lan(&cfg, wait, words, |_| slept.set(1)).is_err());
+        assert_eq!(slept.get(), 0);
         // Settings that name no usable address are refused at once.
         slept.set(0);
         let bad = json!({"gateway":{"lan_ip":"8.8.8.8","lan_cidr":"8.8.0.0/16"}});
@@ -452,10 +519,10 @@ mod tests {
         assert!(look_alikes("btrfs", &two, ids(&pool)).is_empty());
         let copy = [("/dev/sdb1", "d-1"), ("/dev/sdc1", "d-1")];
         assert_eq!(look_alikes("btrfs", &two, ids(&copy)), two);
-        // A device ID that can't be read: today's behaviour, nothing is refused.
+        // A device ID that can't be read: nothing is refused.
         assert!(look_alikes("btrfs", &two, ids(&pool[..1])).is_empty());
-        let text = copy_message("HDD", "u-1", &two);
-        assert!(text.contains("Two drives look the same (one is probably a copy); unplug the copy"));
+        let text = copy_message("media drive", "u-1", &two);
+        assert!(text.contains("Two drives look the same, so one is probably a copy of the other"));
         assert!(text.contains("/dev/sdb1 and /dev/sdc1"));
     }
     #[test]

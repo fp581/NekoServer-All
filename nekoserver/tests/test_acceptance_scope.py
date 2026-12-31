@@ -3,6 +3,7 @@ folder or the USB copy's schedule changes. Setup works the fingerprint out and w
 into the dashboard's settings; the collector only compares it (collect.rs
 the_profiles_and_the_scope_are_the_ones_setup_wrote)."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import sys
 import unittest
@@ -55,8 +56,8 @@ class ScopeTests(unittest.TestCase):
 
 class MovedDataTests(unittest.TestCase):
     def test_moving_an_apps_files_to_the_other_drive_makes_earlier_runs_outdated(self):
-        """The review of 0.47.2: moving the photos from the SSD to the HDD changed neither
-        fingerprint, so a restore witnessed before still passed."""
+        """Moving the photos from the SSD to the HDD changes the fingerprint, so a restore
+        witnessed before the move no longer passes."""
         import acceptance
 
         cfg = json.loads((ROOT / 'config.json').read_text())
