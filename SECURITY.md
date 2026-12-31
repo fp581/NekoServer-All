@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | --- | --- |
-| 2.0.x (release candidates now, then stable) | Yes |
+| 2.0.x | Yes |
 | 1.2.x | Security fixes until 2.0.0 has been out for three months |
 | Older releases | No: upgrade from the dashboard |
 

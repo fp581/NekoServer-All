@@ -2,7 +2,25 @@
 
 ## [Unreleased]
 
-Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
+Changes merged after the newest tag below go here, one plain line each, until the next tag.
+
+## v2.0.0
+
+The first stable release of 2.0. It is 2.0.0-rc.19 with its version number changed: nothing else differs. A server on 1.2 should update to 1.2.10 first, which makes the upgrade safer.
+
+What is new since 1.2, in short (each release candidate's section below has the details):
+
+- **Family Nest**: your server backs up to a family member's NekoServer in another home, privately over Tailscale and encrypted before it leaves. It takes your photos in Immich, your Nextcloud files and what the apps need to come back, with up to four nests, single files to bring back, and a Recovery Kit for the day the server is lost.
+- **The family library**: share chosen films, shows and music with relatives, each with their own login.
+- **Add apps**: a dashboard page that installs any app or extra you did not choose at setup, connected to the others as setup would do it.
+- **Automatic subtitles** for Jellyfin (Bazarr), installed by the upgrade.
+- **Linux updates**: security fixes every week, the rest every month, never a new Linux version by itself.
+- **Downloads through a VPN** (optional), with a kill switch.
+- **An upgrade that goes back by itself** when the new release does not come up, and release channels: stable, or betas after **Join the beta**.
+- **A server that holds on a bad day**: a lost drive, a power cut in the middle of a change and a server built again from its backups were tested on real machines, and what they found was fixed over the release candidates.
+- **A rebuilt server**: computers that sync with Nextcloud keep their files, and the list of your app passwords comes back from the USB backup drive or a Family Nest.
+- **Plain words** everywhere: setup, the dashboard, the alerts and the guides were rewritten for people who are not programmers.
+- **Underneath**: the background program is written in Rust, every app runs with the fewest rights it needs, SELinux stays on, and shared folders use SMB3 with signing.
 
 ## v2.0.0-rc.19
 
