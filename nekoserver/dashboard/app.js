@@ -15568,15 +15568,19 @@ function backupChoices(row) {
       : [];
   });
 }
-/* The room the new drive needs: what may come back, with 5% to spare, and what setup asks of a
- * media drive (lost_drive.py works it out again from the backups themselves). */
-const ROOM_TO_SPARE = 1.05;
+/* The size the new drive needs: what may come back, 5 GB or 5% of the drive that stays free, and
+ * what a filesystem takes for itself; or what setup asks of a media drive (lost_drive.py works it
+ * out again from the backups themselves, disk_for and smallest). */
+const KEPT_FREE = 5.4e9;
+const KEPT_SHARE = 0.05;
+const FILESYSTEM_TAKES = 1.07;
 const LEAST_MEDIA_DRIVE = 58e9;
 function roomNeeded(row) {
   const back = lostFileKinds(row)
     .filter(k => list(k.copies).length || copyOptions(k).length)
     .reduce((sum, k) => sum + (Number(k.bytes) || 0), 0);
-  return Math.max(back * ROOM_TO_SPARE, row.id === 'media_hdd' ? LEAST_MEDIA_DRIVE : 0);
+  const disk = back ? Math.max(back + KEPT_FREE, back / (1 - KEPT_SHARE)) * FILESYSTEM_TAKES : 0;
+  return Math.max(disk, row.id === 'media_hdd' ? LEAST_MEDIA_DRIVE : 0);
 }
 function newDriveHere(row) {
   const room = roomNeeded(row),

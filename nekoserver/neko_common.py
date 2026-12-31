@@ -3570,10 +3570,15 @@ def compose_image_override(manifest):
 GIB = 1024**3
 
 
+# What a drive keeps free after a restore or a copy onto it: this much, or this share of it.
+LEAST_KEPT_FREE = 5 * GIB
+SHARE_KEPT_FREE = 0.05
+
+
 def room_to_keep(usage):
     """What a drive keeps free after a restore or a copy onto it (`usage`: its
     shutil.disk_usage): 5 GB or 5% of it, so the apps that write there go on working."""
-    return max(5 * GIB, usage.total // 20)
+    return max(LEAST_KEPT_FREE, int(usage.total * SHARE_KEPT_FREE))
 
 
 def ensure_room(folder, need, what='This restore'):

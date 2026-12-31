@@ -87,7 +87,7 @@ class LostMediaDriveTests(unittest.TestCase):
             'What was on it, and what can come back',
             'Put in a new drive',
             'Only do this when the old drive is broken or lost for good.',
-            'Connect a new drive with at least 1.3 TB of room, then press Scan for drives.',
+            'Connect a new drive with at least 1.4 TB of room, then press Scan for drives.',
         )
         places = [said.index(words) for words in order]
         self.assertEqual(places, sorted(places))

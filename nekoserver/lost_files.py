@@ -16,6 +16,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import neko_common
 import recovery_wizard as wizard
 import restore_page
 import restoring_list
@@ -45,7 +46,6 @@ HDD, USB = restore_page.HDD, restore_page.USB
 NEWEST = 'newest'  # a copy's id for the newest backup of its place, whatever its date is
 # Copies on this server's own drives and the USB backup drive, and in a Family Nest.
 ON_BACKUP, ON_NEST = 'backup', 'nest'
-SPARE = 1.05  # the room a restore needs, for each byte that comes back
 WWW_DATA = 33
 # The folders of a backup that hold the files themselves. Its other folders (what a later
 # version replaced) stay in the backup.
@@ -266,9 +266,10 @@ class Shown:
 
 
 def room(job, place, size):
-    """Stop before a copy the new drive has no room for: asked again, as time went by since the
-    drive was chosen."""
-    if jobs.free_bytes(jobs.root_of(job.config, place)) < size * SPARE:
+    """Stop before a copy that would not leave the new drive the room every restore leaves: asked
+    again, as time went by since the drive was chosen (lost_drive.disk_for)."""
+    root = jobs.root_of(job.config, place)
+    if jobs.free_bytes(root) < size + neko_common.room_to_keep(shutil.disk_usage(root)):
         kind = jobs.KIND_NAMES[job.request['kind']]
         words = jobs.full_words(job.config, place, size, filled('the restore of {kind}', kind=kind))
         raise NotRestored(words, 'Make room on that drive. ' + RETRY)

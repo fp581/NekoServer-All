@@ -159,6 +159,8 @@ class LostMediaDrive(OnLoops):
             mock.patch.object(wizard, 'USB_LOCK', self.work / 'usb.lock'),
             mock.patch.object(lost_drive, 'NOTES', self.work / 'notes'),
             mock.patch.object(lost_drive, 'smallest', return_value=16 * MIB),
+            # A drive keeps 5 GB free after a restore: more than these loop devices have.
+            mock.patch('neko_common.LEAST_KEPT_FREE', 16 * MIB),
             mock.patch.object(lost_files, 'docker'),
             mock.patch('modules.storage.containers_of', lambda app: []),
         ):

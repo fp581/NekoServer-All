@@ -14,6 +14,7 @@ from pathlib import Path
 
 import disk_contents
 import lost_files
+import neko_common
 import restoring_list
 import storage_jobs as jobs
 from neko_common import (
@@ -132,6 +133,15 @@ def smallest(place):
     return jobs.FACTS['min_bytes']
 
 
+def disk_for(size):
+    """The smallest disk whose new filesystem holds `size` bytes and still has free what a restore
+    must leave (neko_common.room_to_keep: 5% of it at least)."""
+    from modules import storage
+
+    room = max(size + neko_common.LEAST_KEPT_FREE, size / (1 - neko_common.SHARE_KEPT_FREE))
+    return int(room * storage.OVERHEAD) if size else 0
+
+
 def new_disk(job, minimum):
     """The disk the page showed, as it is now, once it may be the new drive."""
     disk = jobs.chosen_disk(job, minimum)
@@ -199,7 +209,7 @@ def replace_lost(job):
     if noted(place, record['uuid']).get('encrypted') and job.request.get('plain_ok') is not True:
         raise refused(NOT_ENCRYPTED)
     lines, size = lines_and_size(job, place)
-    needed = max(smallest(place), int(size * lost_files.SPARE))
+    needed = max(smallest(place), disk_for(size))
     disk = new_disk(job, needed)
     plan = {
         'place': place,

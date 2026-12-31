@@ -84,12 +84,14 @@ class RefusedTests(LostDrive):
         self.refused('It is in use')
 
     def test_a_disk_too_small_for_what_comes_back(self):
-        """The room is known before the erase, with 5% to spare."""
-        size = self.new['size']
-        self.note('lost.json', {'drives': [self.kinds(cloud=int(size / 1.05) + 10**6)]})
+        """The room is known before the erase: the files, the 5% that stays free, and what the
+        filesystem takes for itself. So the restore never finds the drive too small."""
+        most = int(self.new['size'] * 0.95 / 1.07)
+        self.note('lost.json', {'drives': [self.kinds(cloud=most + 10**6)]})
         self.refused('It is too small.')
-        self.note('lost.json', {'drives': [self.kinds(cloud=int(size / 1.05) - 10**6)]})
+        self.note('lost.json', {'drives': [self.kinds(cloud=most - 10**6)]})
         self.assertEqual(self.replace(), 0)
+        self.assertEqual((lost_drive.disk_for(0), lost_drive.disk_for(10**9) > 6 * 10**9), (0, True))
 
     def kinds(self, **sizes):
         kinds = [{'kind': kind, 'bytes': size} for kind, size in sizes.items()]
