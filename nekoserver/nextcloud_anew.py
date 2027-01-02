@@ -290,7 +290,7 @@ def restore(ctx, journal, copy, app):
         # Backups made here since hold the files of the Nextcloud that was replaced.
         made = copy['made'] if app_replace.replaces(journal, NEXTCLOUD) else None
         try:
-            restore_files(config, files_restore.last_list(journal, made), ctx.log, journal.fact(WITHOUT_FILES))
+            restore_files(config, files_restore.last_list(journal, made), ctx.log, journal)
         except files_restore.DriveFailing as failing:
             bring_back.go_on_with_losses(ctx, journal, NEXTCLOUD, str(failing), LIST_FILE)
         ctx.log(filled(LOADING, date=date))
@@ -399,10 +399,9 @@ def upgraded(base, run):
 # ---- The files ----------------------------------------------------------------------------
 
 
-def restore_files(config, until, log, given_up=False):
+def restore_files(config, until, log, journal):
     """Everyone's files put back from the USB backup drive, the only backup that holds them:
-    the ones there were at the last backup (`until`: as for files_restore.files_at_last_backup).
-    `given_up`: the person said that they are gone, so the drive need not be there."""
+    the ones there were at the last backup (`until`: as for files_restore.files_at_last_backup)."""
     target = cloud_files(config)
 
     def from_usb(root):
@@ -414,11 +413,13 @@ def restore_files(config, until, log, given_up=False):
         if not people:
             return NOBODY
         sources = [(f'{person}/files', root / USB_FILES / person / 'files') for person in people]
-        work = files_restore.bring_from(root / USB_FILES, sources, target, FILES, log, until)
+        work = files_restore.bring_from(
+            root / USB_FILES, sources, target, FILES, log, until, files_restore.Drops(journal, NEXTCLOUD)
+        )
         return people, work
 
     found = bring_back.on_usb(config, from_usb)
-    if found is None and not given_up:
+    if found is None and not journal.fact(WITHOUT_FILES):
         raise RuntimeError(bring_back.UNREADABLE_USB)  # it was there a moment ago
     if found in (None, NOBODY):
         log(NO_FILES)

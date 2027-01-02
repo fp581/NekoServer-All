@@ -75,7 +75,11 @@ class PhotoRestoreTests(unittest.TestCase):
     def restore(self, until=float('inf')):
         with self.server.in_place():
             photo_restore.restore(
-                self.config, self.server.said.append, lambda look: bring_back.on_usb(self.config, look), until
+                self.config,
+                self.server.said.append,
+                lambda look: bring_back.on_usb(self.config, look),
+                until,
+                steps.Journal(self.config),
             )
 
     def restored(self):
@@ -226,10 +230,51 @@ class PhotoRestoreTests(unittest.TestCase):
         connected = drives / f'{os.major(device)}:{os.minor(device)}'
         connected.mkdir(parents=True)
         source = files_restore.Source(self.server.media, drives)
-        self.assertIsNone(source.unreadable([]))  # a bad spot: the drive is still there
+        self.assertFalse(source.gone())
         connected.rmdir()
-        gone = source.unreadable([])
-        self.assertEqual((type(gone), str(gone)), (RuntimeError, files_restore.DRIVE_GONE))
+        self.assertTrue(source.gone())
+
+    def dropping(self, *names):
+        """Reading one of these files makes the drive go away, for the rest of the run."""
+        real, went = files_restore.put, []
+
+        def put(copy, *rest):
+            if went or copy.name in names:
+                went.append(copy.name)
+                raise files_restore.Unreadable
+            return real(copy, *rest)
+
+        return mock.patch.multiple(files_restore, put=put), mock.patch.object(
+            files_restore.Source, 'gone', lambda source: bool(went)
+        )
+
+    def try_with(self, *names):
+        """What a try says that it stopped for ('' when it did not)."""
+        put, gone = self.dropping(*names)
+        with put, gone:
+            try:
+                self.restore()
+            except RuntimeError as exc:
+                return str(exc)
+        return ''
+
+    def test_a_drive_that_goes_at_the_same_file_again_costs_that_file_only(self):
+        photos = self.many(self.archive)
+        self.assertEqual(self.try_with('03.jpg'), files_restore.DRIVE_GONE)
+        self.assertEqual(len(self.restored()), 3)
+        self.assertEqual(self.try_with('03.jpg'), '')  # read last, after all the others
+        self.assertEqual(set(photos) - set(self.restored()), {'upload/ana/03.jpg'})
+        self.assertEqual(self.names.read_text(), 'upload/ana/03.jpg\n')
+        self.assertEqual(self.try_with('03.jpg'), '')  # left alone: the drive stays for what comes next
+
+    def test_a_drive_that_goes_at_several_files_offers_the_choices(self):
+        photos = self.many(self.archive)
+        said = [self.try_with('03.jpg', '07.jpg') for _ in range(3)]
+        self.assertEqual(said, [files_restore.DRIVE_GONE, files_restore.DRIVE_GONE, files_restore.DRIVE_DROPS])
+        self.assertEqual(len(self.restored()), len(photos) - 2)
+        files_restore.try_all_again(steps.Journal(self.config))  # a cloned drive
+        self.restore()
+        self.assertEqual(self.restored(), photos)
 
     def many(self, root, count=40):
         photos = {f'upload/ana/{number:02}.jpg': b'photo %d' % number for number in range(count)}

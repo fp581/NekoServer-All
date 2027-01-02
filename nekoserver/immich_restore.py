@@ -133,7 +133,7 @@ def photos_back(ctx, journal, upload):
     made = immich_copies.made_at(journal.fact(COPY)['name']).timestamp() if replacing else None
     until = files_restore.last_list(journal, made)
     try:
-        photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look), until)
+        photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look), until, journal)
     except files_restore.DriveFailing as failing:
         bring_back.go_on_with_losses(ctx, journal, IMMICH, str(failing), photo_restore.LIST_FILE)
     journal.set(PHOTOS, BACK)

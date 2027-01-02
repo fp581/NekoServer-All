@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 import saved_files
-from files_restore import DRIVE_GONE, Words, bring_from, must_be_whole, write_names
+from files_restore import DRIVE_GONE, Drops, Words, bring_from, must_be_whole, write_names
 from neko_common import file_count, photo_library, relative_path
 from translatable import counted, filled, technical
 
@@ -40,24 +40,26 @@ def sources(config, on_usb):
     return [*found, USB] if on_usb(saved_files.holds_photos) else found
 
 
-def photos_from(root, library, log, place, until):
+def photos_from(root, library, log, place, until, journal):
     """What the photo backup at `root` can give the library (files_restore.bring_from)."""
-    words = Words(NO_ROOM_FOR, filled(STARTED, place=place), STILL)
-    return bring_from(root, [(name, root / name) for name in FOLDERS], library, words, log, until)
+    words = Words(NO_ROOM_FOR, filled(STARTED, place=PLACES[place]), STILL)
+    return bring_from(
+        root, [(name, root / name) for name in FOLDERS], library, words, log, until, Drops(journal, place)
+    )
 
 
-def restore(config, log, on_usb, until):
+def restore(config, log, on_usb, until, journal):
     """The photos brought back into Immich's library from the backups that are here: the media
     drive's copy first, the USB backup drive's for what is still missing then. `until`: as for
-    files_restore.files_at_last_backup."""
+    files_restore.files_at_last_backup; `journal`: setup's record (bring_back_journal.py)."""
     library = photo_library(config)
     library.mkdir(mode=0o755, parents=True, exist_ok=True)
     here = sources(config, on_usb)
     done = []
     if MEDIA in here:
-        done.append(photos_from(media_copy(config), library, log, PLACES[MEDIA], until))
+        done.append(photos_from(media_copy(config), library, log, MEDIA, until, journal))
     if USB in here and (not done or done[0].lost or done[0].unlisted):
-        work = on_usb(lambda root: photos_from(root, library, log, PLACES[USB], until))
+        work = on_usb(lambda root: photos_from(root, library, log, USB, until, journal))
         if work is None:
             raise RuntimeError(DRIVE_GONE)  # it was there a moment ago
         done.append(work)

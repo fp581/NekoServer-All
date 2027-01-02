@@ -27,6 +27,7 @@ import app_restore
 import backup_origin
 import backup_secrets
 import download_vpn
+import files_restore
 import guided_setup
 import immich_copies
 import nextcloud_restore
@@ -791,6 +792,7 @@ def go_on_with_losses(ctx, journal, part, why, names):
         variant='kept' if app_replace.replaces(journal, part) else 'empty',
     )
     if answer == RETRY:
+        files_restore.try_all_again(journal)
         raise StoppedHere(filled(STOPPED_HERE, parts=app))
     if answer == WITHOUT_IT:
         raise WithoutIt(why)

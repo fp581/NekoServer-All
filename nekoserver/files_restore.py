@@ -50,6 +50,14 @@ DRIVE_UNLISTED = (
     'missing. All that could be read is back and stays. Connect another backup of these files if you have one. Otherwise '
     'clone the whole drive to a new one soon, before more is lost. Then try again'
 )
+DRIVE_DROPS = (
+    'the drive with the backup switches itself off each time setup reads certain files. All the others that could be read '
+    'are back and stay. Connect another backup of these files if you have one. Otherwise clone the whole drive to a new '
+    'one. Then try again'
+)
+# In the journal, for each backup (its `place`): the files at which its drive went once, which are
+# read last from then on, and those at which it went a second time, which are left alone.
+DROPPED_AT, NOT_TRIED = 'dropped_at', 'not_tried'
 
 
 class Unreadable(Exception):
@@ -119,11 +127,9 @@ class Source:
         return self.seen and not self.connected.exists()
 
     def unreadable(self, left):
-        """A file could not be read. Why the restore stops, when it is the drive; None for a bad
-        spot. `left`: the saved copies still to be read."""
+        """A file of a drive that is there could not be read. Why the restore stops, when the whole
+        drive fails; None for a bad spot. `left`: the saved copies still to be read."""
         self.failed += 1
-        if self.gone():
-            return RuntimeError(DRIVE_GONE)
         if self.failed < UNREADABLE_IN_A_ROW:
             return None
         if not any(map(can_be_read, spread(left, UNREADABLE_IN_A_ROW))):
@@ -148,6 +154,44 @@ def can_be_read(copy):
     except Unreadable:
         return False
     return True
+
+
+class Drops:
+    """The files at which a backup's drive went away while they were read, as some USB enclosures do
+    at a bad spot: without this, every try would stop at the same file."""
+
+    def __init__(self, journal, place):
+        self.journal, self.place = journal, place
+
+    def of(self, name):
+        return list((self.journal.fact(name) or {}).get(self.place, ()))
+
+    def keep(self, name, paths):
+        self.journal.note(**{name: {**(self.journal.fact(name) or {}), self.place: paths}})
+
+    def in_order(self, rows):
+        """(the files to read, the ones to leave alone): the ones it went at once come last, as the
+        drive may go again there."""
+        once, left_alone = self.of(DROPPED_AT), set(self.of(NOT_TRIED))
+        rows = [(str(row[1]), row) for row in rows]
+        wanted = [(path, row) for path, row in rows if path not in left_alone]
+        wanted.sort(key=lambda pair: once.index(pair[0]) + 1 if pair[0] in once else 0)
+        return [row for _, row in wanted], [path for path, _ in rows if path in left_alone]
+
+    def went_at(self, path, more):
+        """The drive went at `path`. Why the restore stops, or None when it went there before and
+        nothing else is left to read (`more`: whether there is)."""
+        once = self.of(DROPPED_AT)
+        self.keep(DROPPED_AT, [*(other for other in once if other != path), path])
+        if path not in once:
+            return RuntimeError(DRIVE_GONE)
+        self.keep(NOT_TRIED, [*self.of(NOT_TRIED), path])
+        return DriveFailing(DRIVE_DROPS) if more else None
+
+
+def try_all_again(journal):
+    """Another drive may be connected for the next try: no file is left alone there."""
+    journal.note(**{NOT_TRIED: {}})
 
 
 class Reading:
@@ -217,9 +261,9 @@ def files_at_last_backup(root, sources, until):
     return rows, [], [path.relative_to(root).as_posix() for path in unread]
 
 
-def bring_from(root, sources, folder, words, log, until):
+def bring_from(root, sources, folder, words, log, until, drops):
     """Every file of the backup at `root` that `folder` lacks, copied into it (`sources`, `until`:
-    as for files_at_last_backup). Returns the Copying, with what this backup could not give: all that
+    as for files_at_last_backup; `drops`: Drops). Returns the Copying, with what this backup could not give: all that
     was left, when its drive gave nothing more (`stopped`)."""
     try:
         source = Source(root)
@@ -227,10 +271,11 @@ def bring_from(root, sources, folder, words, log, until):
         return Copying(unlisted=DriveFailing(DRIVE_UNLISTED))
     found, missing, unread = files_at_last_backup(root, sources, until)
     clear_parts(folder, {path.parent for _, path, _ in found})
-    left = [row for row in found if not os.path.lexists(folder / row[1])]
+    left, left_alone = drops.in_order(row for row in found if not os.path.lexists(folder / row[1]))
     sizes = [size_of(copy) for copy, _, _ in left]
     work = Copying(total=len(left), whole=sum(sizes))
-    work.lost += [path for path in missing if not os.path.lexists(folder / path)] + unread
+    work.lost += [path for path in missing if not os.path.lexists(folder / path)] + unread + left_alone
+    work.unreadable += left_alone
     if unread:
         work.unlisted = DriveFailing(DRIVE_UNLISTED)
     if source.gone():
@@ -255,9 +300,13 @@ def bring_from(root, sources, folder, words, log, until):
                 except Unreadable:
                     work.lost.append(str(path))
                     work.unreadable.append(str(path))
-                    work.stopped = source.unreadable([row[0] for row in left[place:]])
+                    rest = left[place:]
+                    if source.gone():
+                        work.stopped = drops.went_at(str(path), bool(rest))
+                    else:
+                        work.stopped = source.unreadable([row[0] for row in rest])
                     if work.stopped:
-                        work.lost += [str(row[1]) for row in left[place:]]
+                        work.lost += [str(row[1]) for row in rest]
                         break
                 work.done, work.size = work.done + 1, work.size + size
     finally:
