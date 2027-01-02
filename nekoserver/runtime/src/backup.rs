@@ -5434,6 +5434,10 @@ pub(crate) trait Containers {
     /// container), the one container of `service` there now. One already started again
     /// since the pause (`stopped_at`) is left running.
     fn start(&self, service: &str, id: &str, stopped_at: SystemTime) -> Result<()>;
+    /// Whether the app, started again, answers on its page.
+    fn answers(&self) -> bool {
+        true
+    }
 }
 /// The app's containers in Docker.
 pub(crate) struct AppDocker(pub(crate) &'static Paused);
@@ -5454,6 +5458,11 @@ fn container_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
 impl Containers for AppDocker {
+    fn answers(&self) -> bool {
+        common::app_port(self.0.job)
+            .and_then(crate::media::answers)
+            .is_some()
+    }
     fn running_writers(&self) -> Result<Vec<(String, String)>> {
         let listed = immich_docker(&[
             "ps",
@@ -5617,20 +5626,52 @@ pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> 
             ],
         )));
     }
+    // Before the wait below: the app runs, and nothing is left to do for the next try.
+    finish_journal(journal)?;
     if let Some(at) = saved["stopped_at"].as_f64() {
-        let seconds = (common::now() - at).max(0.0).round() as u64;
+        let paused = common::now() - at;
+        let answered = answers_within(ctl, READY_LIMIT, &|| thread::sleep(READY_EVERY));
         println!(
             "{}",
-            filled(
-                "{app} runs again. It was paused for {seconds} for its backup.",
-                &[
-                    ("app", &app.name),
-                    ("seconds", &counted(seconds, &common::SECONDS, &[]))
-                ],
-            )
+            runs_again(app, paused, answered.then(|| common::now() - at))
         );
     }
-    finish_journal(journal)
+    Ok(())
+}
+/// How long an app started again may take to answer before the log goes on without it, and how
+/// often it is asked.
+const READY_LIMIT: Duration = Duration::from_secs(120);
+const READY_EVERY: Duration = Duration::from_secs(1);
+/// Whether the app answers within `limit`. `pause`: the wait between two looks.
+fn answers_within(ctl: &dyn Containers, limit: Duration, pause: &dyn Fn()) -> bool {
+    let started = Instant::now();
+    loop {
+        if ctl.answers() {
+            return true;
+        }
+        if started.elapsed() >= limit {
+            return false;
+        }
+        pause();
+    }
+}
+/// What the log says of the pause: how long the app was stopped (`paused`, seconds), and how long
+/// it was away for the people who use it (`away`; None when it does not answer yet).
+fn runs_again(app: &Paused, paused: f64, away: Option<f64>) -> String {
+    let said = |seconds: f64| counted(seconds.max(0.0).round() as u64, &common::SECONDS, &[]);
+    let named: &crate::words::Named = &[
+        ("app", &app.name),
+        ("paused", &said(paused)),
+        ("away", &said(away.unwrap_or(0.0))),
+    ];
+    filled(
+        if away.is_some() {
+            "{app} runs again. It was paused for {paused} for its backup, and ready to use again after {away} in all."
+        } else {
+            "{app} runs again. It was paused for {paused} for its backup. It is still starting."
+        },
+        named,
+    )
 }
 /// What the pause says it stopped.
 pub(crate) fn say_paused(app: &Paused, stopped: &[(String, String)]) {
@@ -11531,6 +11572,8 @@ mod tests {
         stubborn: bool,
         /// The pause's time the resume gave the last start.
         stopped_at: std::cell::RefCell<Option<SystemTime>>,
+        /// How often it is asked before it answers.
+        silent: std::cell::Cell<u32>,
     }
     impl FakeImmich {
         fn up() -> FakeImmich {
@@ -11546,6 +11589,9 @@ mod tests {
         }
     }
     impl Containers for FakeImmich {
+        fn answers(&self) -> bool {
+            self.silent.replace(self.silent.get().saturating_sub(1)) == 0
+        }
         fn running_writers(&self) -> Result<Vec<(String, String)>> {
             Ok(self.running.borrow().clone())
         }
@@ -11564,6 +11610,22 @@ mod tests {
                 .push((service.to_string(), id.to_string()));
             Ok(())
         }
+    }
+    #[test]
+    fn the_log_counts_the_pause_until_the_app_answers_again() {
+        let fake = FakeImmich::up();
+        fake.silent.set(20);
+        let waited = std::cell::Cell::new(0);
+        let pause = || waited.set(waited.get() + 1);
+        assert!(answers_within(&fake, Duration::from_secs(600), &pause));
+        assert_eq!(waited.get(), 20);
+        fake.silent.set(u32::MAX);
+        assert!(!answers_within(&fake, Duration::ZERO, &pause));
+        assert_eq!(
+            runs_again(&IMMICH, 4.2, Some(24.4)),
+            "Immich runs again. It was paused for 4 seconds for its backup, and ready to use again after 24 seconds in all."
+        );
+        assert!(runs_again(&IMMICH, 4.0, None).ends_with("It is still starting."));
     }
     #[test]
     fn an_upload_just_before_the_weekly_run_is_in_the_archive_and_the_dump() {
