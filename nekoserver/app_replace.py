@@ -67,10 +67,10 @@ class Older:
 
 
 def found(config, journal):
-    """Older, for the apps this journal has not brought back already."""
+    """Older, for the apps this journal has not brought back already and is not about to."""
     if backup_origin.apps_now(config) is None and journal.answer is None:
         return Older()  # no backup job has marked this drive yet: which backups are older isn't known
-    done = bring_back.apps_back(config)
+    done = bring_back.apps_back(config) | set(journal.unfinished())
     night = bring_back.older_night(config, journal.answer is not None)
     held = bring_back.apps_in(night) if night else set()
     apps = tuple(
@@ -162,7 +162,8 @@ def offer(ctx, journal):
             FILES_TOO: older.nextcloud_copy is not None,
             NEW_ID: current_id(ctx.config),
         },
-        **bring_back.sources(older),
+        # Only what this question is about: a part that waits from an earlier answer keeps its source.
+        **{name: source for name, source in bring_back.sources(older).items() if source is not None},
     )
 
 

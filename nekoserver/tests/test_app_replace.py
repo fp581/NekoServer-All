@@ -162,6 +162,24 @@ class ReplaceTests(unittest.TestCase):
         self.assertEqual(self.stopped, ['sonarr'])
         self.assertEqual(self.server.settings('sonarr')['sonarr.db'], b'shows')
 
+    def test_what_waits_from_the_first_question_keeps_where_it_comes_from(self):
+        """Immich and Nextcloud still wait, for their photos and files, when the second question
+        is answered yes for the other apps."""
+        waiting = {'immich_copy': {'version': 'v3.4.3'}, 'nextcloud_copy': {'version': '31.0.8'}}
+        steps.Journal(self.config).begin(True, [steps.IMMICH, steps.NEXTCLOUD], done=True, **waiting)
+        self.answers['bring_back_replace'] = True
+        self.run_step()
+        self.assert_replaced()
+        journal = steps.Journal(self.config)
+        self.assertEqual({name: journal.fact(name) for name in waiting}, waiting)
+        self.assertEqual(journal.state(steps.IMMICH), steps.WAITING)
+
+    def test_a_part_that_still_waits_is_not_offered_to_be_replaced(self):
+        self.config['nextcloud']['enabled'] = True
+        steps.Journal(self.config).begin(True, [steps.NEXTCLOUD], done=True)
+        with self.server.in_place(), mock.patch.object(app_replace, 'older_nextcloud', return_value=(5.0, {'x': 1})):
+            self.assertIsNone(app_replace.found(self.config, steps.Journal(self.config)).nextcloud)
+
     def test_a_server_that_never_changed_drives_is_asked_nothing(self):
         self.server.drive_id(OLD, since=0.0)
         newer = next(self.server.media.glob(f'backups/media-applications/*{LAST_NIGHT + 2 * DAY}*/manifest.json'))
