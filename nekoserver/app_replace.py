@@ -33,10 +33,12 @@ REPLACING = 'replacing'  # the parts that take the place of data here
 STAMP = 'aside'  # when: it ends the names of the folders the data is set aside in
 FILES_TOO = 'nextcloud_files_aside'  # Nextcloud's files folder is set aside as well
 NEW_ID = 'nextcloud_new_id'  # the instance id of the Nextcloud that was set aside
+QBITTORRENT = 'qbittorrent'
 STOP_GRACE, STOP_SECONDS, LIST_SECONDS = 60, 600, 60
 
 SET_ASIDE = '{app}: what it had on this server is set aside in {folder} .'
 PUT_BACK = '{app}: it was not brought back, and it has what it had before again. {why}'
+NOT_REMOVED = 'the old container of {app} could not be removed, so its data was not touched'
 STILL_RUNS = '{app} did not stop, so its data was not touched'
 
 
@@ -196,6 +198,18 @@ def stopped(app, run=subprocess.run):
             raise RuntimeError(filled(STILL_RUNS, app=app_named(app)))
 
 
+def containers_removed(app, run=subprocess.run):
+    """The stopped app's containers removed: a restart from the dashboard would start the old one,
+    with the network it had. Setup makes them anew from the app's Compose file."""
+    listing = ['docker', 'ps', '-aq', '--filter', f'label=com.docker.compose.project=neko-{app}']
+    ids = run(listing, capture_output=True, text=True, timeout=LIST_SECONDS, check=True).stdout.split()
+    if (
+        ids
+        and run(['docker', 'rm', *ids], capture_output=True, text=True, timeout=STOP_SECONDS, check=False).returncode
+    ):
+        raise RuntimeError(filled(NOT_REMOVED, app=app_named(app)))
+
+
 def moved(folder, to):
     """Everything in `folder` moved into `to`, beside it and on the same drive: for an app installed
     on a drive of its own, `folder` is the one on that drive (app_restore.folders), not the apps
@@ -217,6 +231,8 @@ def moved(folder, to):
 def set_aside(app, folder, journal, log):
     """A media app's data here set aside, once its old settings are checked and ready."""
     stopped(app)
+    if app == QBITTORRENT:
+        containers_removed(app)  # the old downloads may run only inside the VPN they ran in
     moved(folder, aside_of(folder, journal))
     log(filled(SET_ASIDE, app=app_named(app), folder=technical(str(aside_of(folder, journal)))))
 

@@ -397,6 +397,31 @@ class WholeAppTests(unittest.TestCase):
 
 
 class StoppedTests(unittest.TestCase):
+    def test_the_old_qbittorrent_is_gone_before_its_old_downloads_are_back(self):
+        """Left there, it could be started from the dashboard outside the VPN."""
+        with tempfile.TemporaryDirectory() as folder:
+            here = Path(folder) / 'qbittorrent'
+            here.mkdir()
+            (here / 'downloads').write_text('new')
+            commands, refused = [], [1]
+
+            def run(argv, **how):
+                commands.append((argv[1], (here / 'downloads').exists()))
+                listed = 'abc\ndef\n' if '-aq' in argv else ''
+                return SimpleNamespace(stdout=listed, returncode=refused.pop() if argv[1] == 'rm' and refused else 0)
+
+            journal = mock.Mock(fact=lambda name: 'S')
+            with (
+                mock.patch.object(app_replace.stopped, '__defaults__', (run,)),
+                mock.patch.object(app_replace.containers_removed, '__defaults__', (run,)),
+            ):
+                with self.assertRaisesRegex(RuntimeError, 'could not be removed'):
+                    app_replace.set_aside('qbittorrent', here, journal, lambda line: None)
+                self.assertTrue((here / 'downloads').exists())
+                app_replace.set_aside('qbittorrent', here, journal, lambda line: None)
+                self.assertEqual(commands[-1], ('rm', True))
+                self.assertFalse((here / 'downloads').exists())
+
     def test_an_app_that_does_not_stop_is_not_touched(self):
         for still, raises in (('', False), ('abc\n', True)):
             shown = iter(['abc\n', still])
