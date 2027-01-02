@@ -3,6 +3,7 @@ of the last backup, checked, from whichever backup has a good copy, never over a
 there, and finished by the next run wherever a run was cut off."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import errno
 import gzip
 import json
 import os
@@ -165,6 +166,51 @@ class PhotoRestoreTests(unittest.TestCase):
                     self.restore()
                 self.assertEqual(self.restored(), PHOTOS, (point, cut))
                 self.assertEqual({str(call.args[2]) for call in put.call_args_list}, set(PHOTOS) - whole)
+
+    def bad_spots(self, *names, number=errno.EIO):
+        """Reading these saved copies fails, as on a drive with a bad spot."""
+        real = Path.open
+
+        def opened(path, *args, **kwargs):
+            raw = real(path, *args, **kwargs)
+            if path.name in names and str(path).startswith(str(self.server.media)):
+                raw = mock.MagicMock(wraps=raw)
+                raw.__enter__.return_value = raw
+                raw.read.side_effect = OSError(number, 'Input/output error')
+            return raw
+
+        return mock.patch.object(Path, 'open', opened)
+
+    def test_a_file_the_drive_cannot_read_costs_that_file_only(self):
+        self.backup(self.archive, PHOTOS)
+        with self.bad_spots('beach.jpg'):
+            self.restore()
+        self.assertEqual(set(self.restored()), set(PHOTOS) - {'upload/ana/ab/beach.jpg'})
+        self.assertEqual(self.names.read_text(), 'upload/ana/ab/beach.jpg\n')
+
+    def test_another_read_error_or_a_write_error_still_stops_the_restore(self):
+        self.backup(self.archive, PHOTOS)
+        with self.bad_spots('beach.jpg', number=errno.ENODEV), self.assertRaises(OSError):
+            self.restore()
+        failing = mock.patch.object(files_restore, 'copy_checked_into', side_effect=OSError(errno.EIO, 'write'))
+        with failing, self.assertRaises(OSError):
+            self.restore()
+
+    def test_a_drive_that_has_gone_stops_the_restore(self):
+        device = os.stat(self.server.media).st_dev
+        drives = self.server.root / 'drives'
+        connected = drives / f'{os.major(device)}:{os.minor(device)}'
+        connected.mkdir(parents=True)
+        source = files_restore.Source(self.server.media, drives)
+        source.unreadable()  # a bad spot: the drive is still there
+        connected.rmdir()
+        with self.assertRaisesRegex(RuntimeError, 'connected'):
+            source.unreadable()
+        unnamed = files_restore.Source(self.server.media, drives)  # a pool: told by file after file
+        for _ in range(files_restore.UNREADABLE_IN_A_ROW - 1):
+            unnamed.unreadable()
+        with self.assertRaises(RuntimeError):
+            unnamed.unreadable()
 
     def cut_off(self, point, count):
         """The power goes right before the `count`th call of os.<point>."""

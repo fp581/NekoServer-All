@@ -7,7 +7,9 @@ after hours is finished by the next one without copying anything twice."""
 
 import contextlib
 from dataclasses import dataclass, field
+import errno
 import os
+from pathlib import Path
 from typing import NamedTuple
 
 import saved_files
@@ -19,6 +21,19 @@ PART_FILE = '.nekoserver-part'  # the file being copied, in its folder, until it
 # The files' list and the database copy of one weekly backup are made within this many seconds.
 SAME_RUN = 86400
 CHECK_EVERY = 200  # files between two looks at whether the drive they go to is still the same one
+
+
+# This many files in a row that can't be read: the whole drive fails or has gone, not a file of it.
+UNREADABLE_IN_A_ROW = 10
+DRIVES = Path('/sys/dev/block')  # a name here for every drive that is connected (Linux)
+DRIVE_GONE = (
+    "the drive with the backup can't be read any more. Check that it is connected. What was brought back so far stays, "
+    'and the next try goes on from there'
+)
+
+
+class Unreadable(Exception):
+    """A saved copy the backup's drive can't read: a bad spot on it."""
 
 
 class Words(NamedTuple):
@@ -52,6 +67,56 @@ def checksums(root):
         return {}
 
 
+class Source:
+    """The backup's drive as the files are read from it: it tells a bad spot, which costs one file,
+    from a drive that has gone, which stops the restore."""
+
+    def __init__(self, root, drives=DRIVES):
+        device = os.stat(root).st_dev
+        self.connected = drives / f'{os.major(device)}:{os.minor(device)}'
+        self.seen = self.connected.exists()  # a pool or a share has no name of its own there
+        self.failed = 0
+
+    def read(self):
+        self.failed = 0
+
+    def unreadable(self):
+        """A file could not be read: RuntimeError when it is the drive."""
+        self.failed += 1
+        if self.failed >= UNREADABLE_IN_A_ROW or (self.seen and not self.connected.exists()):
+            raise RuntimeError(DRIVE_GONE)
+
+
+class Reading:
+    """An open saved copy, whose read errors are Unreadable: an error in writing stays an OSError."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def read(self, size):
+        with readable():
+            return self.raw.read(size)
+
+
+@contextlib.contextmanager
+def readable():
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno != errno.EIO:
+            raise
+        raise Unreadable from exc
+
+
+def size_of(copy):
+    """The saved copy's size; 0 when even that can't be read (its copying then says so)."""
+    try:
+        with readable():
+            return copy.stat().st_size
+    except Unreadable:
+        return 0
+
+
 def files_at_last_backup(root, sources, made=None):
     """([(saved copy, its path where it goes, checksum or None)], [paths no saved copy holds]) of
     the backup at `root`: the files its newest list names. When the last backup has no list that
@@ -78,14 +143,14 @@ def bring_from(root, sources, folder, words, log, made=None):
     found, missing = files_at_last_backup(root, sources, made)
     clear_parts(folder, {path.parent for _, path, _ in found})
     left = [row for row in found if not os.path.lexists(folder / row[1])]
-    sizes = [copy.stat().st_size for copy, _, _ in left]
+    sizes = [size_of(copy) for copy, _, _ in left]
     work = Copying(total=len(left), whole=sum(sizes))
     work.lost += [path for path in missing if not os.path.lexists(folder / path)]
     if not left:
         return work
     ensure_room(folder, work.whole, words.what)
     log(words.started)
-    dates, target = ledger_dates(root), Destination(folder)
+    dates, target, source = ledger_dates(root), Destination(folder), Source(root)
     try:
         with said_while(log, lambda: work.said(words.still)):
             for (copy, path, expected), size in zip(left, sizes):
@@ -93,7 +158,12 @@ def bring_from(root, sources, folder, words, log, made=None):
                     target.check(work.done)
                 try:
                     put(copy, target, path, expected, dates.get(copy.relative_to(root).as_posix()))
+                    source.read()
                 except BackupDamaged:
+                    source.read()
+                    work.lost.append(str(path))
+                except Unreadable:
+                    source.unreadable()
                     work.lost.append(str(path))
                 work.done, work.size = work.done + 1, work.size + size
     finally:
@@ -115,8 +185,10 @@ def put(copy, target, path, expected, changed):
     folder = target.folder(path.parent.parts)
     try:
         try:
-            with copy.open('rb') as source:
-                copy_checked_into(source, folder, PART_FILE, expected, copy)
+            with readable():
+                raw = copy.open('rb')
+            with raw:
+                copy_checked_into(Reading(raw), folder, PART_FILE, expected, copy)
             saved_files.original_date(PART_FILE, folder, changed)
             # Never over a file that came there meanwhile: a link fails where a name exists.
             with contextlib.suppress(FileExistsError):
