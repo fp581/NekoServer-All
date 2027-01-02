@@ -5725,8 +5725,8 @@ pub fn monthly_archive_check(
     guard(cfg, data, media)?;
     let _drives = (common::expect_drive(media)?, common::expect_drive(data)?);
     // Said in the month's result, which goes on without this check.
-    if let Err(wait) = waiting_apps::all_files_back(data, true, false) {
-        return Ok(Some(wait.to_string()));
+    if let Some(wait) = waiting_apps::photos_wait(data) {
+        return Ok(Some(wait));
     }
     let settings = common::json(cfg, 64000);
     let library = common::photo_library(&settings)?;
@@ -5869,7 +5869,10 @@ pub fn preservation(a: &Args) -> Result<()> {
         guard(&cfg, &data, &media)?;
         // A drive that drops out mid-run stops the run (see common::expect_drive).
         let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
-        waiting_apps::all_files_back(&data, true, false)?;
+        // Immich does not run meanwhile either, so there is no database to copy.
+        if let Some(wait) = waiting_apps::photos_wait(&data) {
+            return Ok(listed_outcome(Some(wait)));
+        }
         let archive_dir = common::relative(&a.value("archive-dir", "photos/archive"))?;
         let archive = media.join(archive_dir);
         let min_age = a.number("min-age", 600)?;
@@ -6519,7 +6522,6 @@ fn usb_copy(a: &Args, check: Check, weekly: bool) -> Result<()> {
         if check == Check::Quick {
             monthly_admission(&unit_state, Path::new(*crate::maintenance::JOURNAL))?;
         }
-        waiting_apps::all_files_back(&run.data, run.source.is_some(), run.cloud.is_some())?;
         // What it copies and keeps on the drive follows the apps drive's origin.
         origin::working_for_apps(&run.data)?;
         let already = run.usb_ready()?;
@@ -6581,7 +6583,13 @@ fn copy_to_usb(run: &UsbRun) -> Result<Option<Value>> {
 fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     let dest = &run.dest;
     let mut photos = None;
-    if let Some(source) = &run.source {
+    // A part that setup still brings back is left out, and said: the rest is copied.
+    let photos_wait = run
+        .source
+        .as_ref()
+        .and_then(|_| waiting_apps::photos_wait(&run.data));
+    let source = run.source.as_ref().filter(|_| photos_wait.is_none());
+    if let Some(source) = source {
         common::stage("copying photos and videos to the USB backup drive");
         photos = Some(
             mirror_on(
@@ -6597,14 +6605,18 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
         run.still()?;
     }
     let mut database_problem: Option<String> = None;
-    if wants_database(run.source.is_some(), &run.data) {
+    if wants_database(source.is_some(), &run.data) {
         common::stage("copying the Immich database to the USB backup drive");
         database_problem = copy_newest_dump(&run.media.join("backups/immich-database"), dest)?;
     }
     run.still()?;
-    let cloud = match &run.cloud {
-        Some(cloud) => cloud_to_usb(run, cloud)?,
-        None => CloudPart::default(),
+    let cloud = match (&run.cloud, waiting_apps::cloud_waits(&run.data)) {
+        (Some(_), Some(wait)) => CloudPart {
+            problem: Some(wait),
+            ..CloudPart::default()
+        },
+        (Some(cloud), None) => cloud_to_usb(run, cloud)?,
+        (None, _) => CloudPart::default(),
     };
     let database_problem = joined([database_problem, cloud.database].into_iter().flatten());
     common::stage("copying the password list to the USB backup drive");
@@ -6676,6 +6688,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     // A list of files that could not be written makes the backup incomplete too.
     let source_problem = joined(
         [
+            photos_wait,
             cloud.problem,
             too_long,
             no_room,

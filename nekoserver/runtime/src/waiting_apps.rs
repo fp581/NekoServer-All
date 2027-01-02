@@ -5,9 +5,8 @@
 //! each waits for instead of "stopped". Setup's record of what came back says which they are
 //! (bring_back_journal.py).
 use crate::{
-    common::{self, Error, ErrorKind, Result},
-    download_vpn,
-    words::{filled, Technical},
+    common, download_vpn,
+    words::{filled, sentences, Technical},
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -22,6 +21,9 @@ const TO_BRING_BACK: [&str; 2] = ["waiting", "placing"];
 const DOWN: [&str; 4] = ["exited", "created", "dead", "missing"];
 /// The field of an app's row that says what it waits for.
 pub(crate) const WAITS_FOR: &str = "waits_for";
+const SETUP_COMMAND: &str = "sudo bash install.sh";
+/// Said with each app whose photos or files the backups leave out meanwhile.
+const BACKUPS_WAIT: &str = "Its backups wait too.";
 const FOR_VPN: &str = "vpn";
 const FOR_PHOTOS: &str = "photos";
 const FOR_FILES: &str = "files";
@@ -68,36 +70,39 @@ fn waits_for(app: &str, record: &Value, data: &Path) -> Option<&'static str> {
         _ => None,
     }
 }
-/// Postpones a backup of files that are not all back yet, as setup's record says (`photos`:
-/// Immich's, `cloud`: Nextcloud's). Its list of the files there are would take the place of the
-/// old server's, which says what is still to come. An Immich that is to be replaced and still
-/// works (its part is "aside") is backed up as always, and an app that was switched off since
-/// waits for nothing.
-pub(crate) fn all_files_back(data: &Path, photos: bool, cloud: bool) -> Result<()> {
+/// Why a backup leaves Immich's photos out for now, in words; None when they are all back, as
+/// setup's record says. A list of the files there are now would take the place of the old
+/// server's in the backup, which says what is still to come. An Immich that is to be replaced and
+/// still works (its part is "aside") is backed up as always.
+pub(crate) fn photos_wait(data: &Path) -> Option<String> {
     let record = common::json(&data.join(RECORD), RECORD_LIMIT);
-    let unfinished = |part: &str| {
-        let state = record["parts"][part]["state"].as_str().unwrap_or("");
-        record["format"] == FORMAT && TO_BRING_BACK.contains(&state)
-    };
-    let off = |app: &str| {
-        let apps = record["switched_off"].as_array();
-        apps.into_iter().flatten().any(|off| off == app)
-    };
-    let photos = photos
-        && unfinished("photos")
-        && record["parts"]["immich"]["state"] != "aside"
-        && !off("immich");
-    let cloud = cloud && unfinished("nextcloud") && !off("nextcloud");
-    if !photos && !cloud {
-        return Ok(());
-    }
-    Err(Error::of(
-        ErrorKind::Postponed,
-        &filled(
-            "Postponed: setup has not finished bringing your old files back from this backup. The backup goes on once it has. Run setup again in the NekoServer folder: {command}",
-            &[("command", &Technical("sudo bash install.sh"))],
-        ),
-    ))
+    let waits = coming_back(&record, "photos", "immich") && state_of(&record, "immich") != "aside";
+    waits.then(|| {
+        filled(
+            "Immich's photos are left out until setup has brought the old ones back. Run setup again in the NekoServer folder: {command}",
+            &[("command", &Technical(SETUP_COMMAND))],
+        )
+    })
+}
+/// The same for Nextcloud's files.
+pub(crate) fn cloud_waits(data: &Path) -> Option<String> {
+    let record = common::json(&data.join(RECORD), RECORD_LIMIT);
+    coming_back(&record, "nextcloud", "nextcloud").then(|| {
+        filled(
+            "Nextcloud's files are left out until setup has brought the old ones back. Run setup again in the NekoServer folder: {command}",
+            &[("command", &Technical(SETUP_COMMAND))],
+        )
+    })
+}
+fn state_of<'a>(record: &'a Value, part: &str) -> &'a str {
+    record["parts"][part]["state"].as_str().unwrap_or("")
+}
+/// `part` of `app` is still to come back. Nobody waits for an app that was switched off since.
+fn coming_back(record: &Value, part: &str, app: &str) -> bool {
+    let off = record["switched_off"].as_array();
+    record["format"] == FORMAT
+        && TO_BRING_BACK.contains(&state_of(record, part))
+        && !off.into_iter().flatten().any(|off| off == app)
 }
 /// Whether qBittorrent waits for its VPN: its alert then speaks for the VPN's own.
 pub(crate) fn for_the_vpn(apps: &Value) -> bool {
@@ -125,11 +130,12 @@ pub(crate) fn said(app: &Value) -> Option<(String, String)> {
         ),
     };
     let name = app["name"].as_str().unwrap_or("");
-    let command = Technical("sudo bash install.sh");
-    Some((
-        filled(title, &[("name", &name)]),
-        filled(detail, &[("name", &name), ("command", &command)]),
-    ))
+    let command = Technical(SETUP_COMMAND);
+    let mut detail = filled(detail, &[("name", &name), ("command", &command)]);
+    if app[WAITS_FOR] != FOR_VPN {
+        detail = sentences([detail, BACKUPS_WAIT.to_string()]);
+    }
+    Some((filled(title, &[("name", &name)]), detail))
 }
 
 #[cfg(test)]
@@ -188,6 +194,11 @@ mod tests {
             let detail = about[0]["detail"].as_str().unwrap();
             assert!(!detail.contains("Restart app"), "{detail}");
             assert!(!detail.contains('{'), "{detail}");
+            assert_eq!(
+                detail.contains(BACKUPS_WAIT),
+                app != "qbittorrent",
+                "{detail}"
+            );
         }
         fs::remove_dir_all(&data).unwrap();
     }
@@ -210,18 +221,14 @@ mod tests {
             (parts("back", "back", "placing"), true, false),
         ] {
             let data = apps_drive("lists", &record);
-            assert_eq!(
-                all_files_back(&data, true, false).is_ok(),
-                photos_go,
-                "{record}"
-            );
-            assert_eq!(
-                all_files_back(&data, false, true).is_ok(),
-                cloud_goes,
-                "{record}"
-            );
-            if let Err(e) = all_files_back(&data, true, true) {
-                assert!(common::postponed(&e), "{e}");
+            assert_eq!(photos_wait(&data).is_none(), photos_go, "{record}");
+            assert_eq!(cloud_waits(&data).is_none(), cloud_goes, "{record}");
+            for said in [photos_wait(&data), cloud_waits(&data)]
+                .into_iter()
+                .flatten()
+            {
+                // Both are whole on the Backups page, which cuts a reason at 300 characters.
+                assert!(said.len() < 149 && said.contains(SETUP_COMMAND), "{said}");
             }
             fs::remove_dir_all(&data).unwrap();
         }
@@ -229,16 +236,39 @@ mod tests {
     #[test]
     fn every_job_that_lists_the_files_looks_first() {
         let source = include_str!("backup.rs");
-        for (job, lists) in [
-            ("pub fn preservation(", "quick_archive_step("),
-            ("pub fn monthly_archive_check(", "archive_step("),
-            ("fn usb_copy(", "copy_to_usb("),
+        for (job, look, lists) in [
+            (
+                "pub fn preservation(",
+                "waiting_apps::photos_wait(",
+                "quick_archive_step(",
+            ),
+            (
+                "pub fn monthly_archive_check(",
+                "waiting_apps::photos_wait(",
+                "archive_step(",
+            ),
+            (
+                "fn copy_onto_usb(",
+                "waiting_apps::photos_wait(",
+                "mirror_on(",
+            ),
+            (
+                "fn copy_onto_usb(",
+                "waiting_apps::cloud_waits(",
+                "cloud_to_usb(",
+            ),
         ] {
             let body = &source[source.find(job).unwrap()..];
             let body = &body[..body.find("\n}\n").unwrap()];
-            let looked = body.find("waiting_apps::all_files_back(").expect(job);
+            let looked = body.find(look).expect(job);
             assert!(looked < body.find(lists).unwrap(), "{job}");
         }
+        // Only the part that waits is left out of the USB copy: the rest of it goes on.
+        let copy = &source[source.find("fn copy_onto_usb(").unwrap()..];
+        let copy = &copy[..copy.find("\n}\n").unwrap()];
+        let looked = copy.find("waiting_apps::cloud_waits(").unwrap();
+        assert!(looked < copy.find("copy_newest_secrets(").unwrap());
+        assert!(!copy.contains("waiting_apps::photos_wait(&run.data)?"));
     }
     #[test]
     fn an_app_that_waits_for_nothing_is_an_alert_as_before() {
