@@ -192,6 +192,17 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(self.settled(), {})
         self.assertFalse(steps.Journal(self.config).fact(bring_back.SETTLED))
 
+    def test_lost_files_come_with_the_way_to_get_them_from_another_backup(self):
+        guide = (ROOT / 'RECOVERY.md').read_text()
+        section = 'Get the missing files from another backup'
+        self.assertIn(f'### {section}\n', guide)
+        self.journal({steps.PHOTOS: [steps.BACK], steps.IMMICH: [steps.BACK], steps.NEXTCLOUD: [steps.BACK]})
+        for module in (bring_back_summary.photo_restore, bring_back_summary.nextcloud_anew):
+            bring_back_summary.files_restore.write_names(self.server.data / module.LIST_FILE, ['a.jpg'])
+            self.assertIn(module.LIST_FILE, guide)
+        told = [todo for why, todo in bring_back_summary.said(self.config)[1] if 'could not be brought back' in why]
+        self.assertEqual([section in todo for todo in told], [True, True])
+
     def test_files_nobody_could_read_keep_the_old_backups(self):
         self.everything_back()
         journal = steps.Journal(self.config)

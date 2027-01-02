@@ -85,7 +85,7 @@ Setup says how far it is while it works. The last screen says what came back, an
 - **Immich needs its photos first.** A big library can take hours to come back. If setup finds no backup of the photos, it does not start Immich: connect your USB backup drive and run setup again. To load an older database copy by hand, see [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive).
 - **Nextcloud needs its files too** when they were lost. If the USB backup drive is not connected, setup waits for it. At the next run you can say that the files are gone.
 - **A photo that no backup has a good copy of** is counted at the end, and its name is in a list that setup names.
-- **The drive with the backup fails**: a few files it can't read are only counted. When there are more than 20, or it gives no more files at all, or it switches itself off at the same file again, setup keeps what came back, says so, and doesn't call the restore finished. Connect another backup of these files if you have one (the USB backup drive for photos, say), or clone the whole drive to a new one. Then run setup again: it copies only what is still missing. Without another backup, setup can also bring everything else back without these files: Immich with its albums and people, Nextcloud with its accounts and shares. It names the missing files in a list, and the old backups stay until you delete them.
+- **The drive with the backup fails**: a few files it can't read are only counted. When there are more than 20, or it gives no more files at all, or it switches itself off at the same file again, setup keeps what came back, says so, and doesn't call the restore finished. Connect another backup of these files if you have one (the USB backup drive for photos, say), or clone the whole drive to a new one. Then run setup again: it copies only what is still missing. Without another backup, setup can also bring everything else back without these files: Immich with its albums and people, Nextcloud with its accounts and shares. It names the missing files in a list, and the old backups stay until you delete them. To add them later, see [Get the missing files from another backup](#get-the-missing-files-from-another-backup).
 - **Start with empty apps** is remembered, and the backup stays. If it was a mistake, run `sudo bash install.sh` again after the first nightly backup: once the apps have data, setup asks *Put your old apps in the place of the ones here?*
 - Setup asks this only when you run it yourself, never in an update from the dashboard.
 
@@ -108,6 +108,23 @@ Setup says how far it is while it works. The last screen says what came back, an
 - **After a new media drive, music** is gone too, unless it is in a backup of yours. Navidrome keeps the lost songs in its lists and marks them as missing, also after it has looked at its folders again. If you will put the same music back, leave them: Navidrome then finds the songs again. To clear them for good, sign in to Navidrome as its administrator, open the settings menu at the top right, choose *Missing Files*, then *Remove All*. This also deletes the ratings and play counts of these songs.
 
 **Files moved to an Extra drive** on the Drives page are not on the broken drive and stay where they are: see [Data on an Extra drive](#data-on-an-extra-drive).
+
+### Get the missing files from another backup
+
+Setup brought your apps back without some photos or files, because no backup that was connected had a good copy. If you find a better backup later, or had the failing drive cloned, get them from there. Setup itself does not look for them again.
+
+1. Look at the names of the missing files: `sudo cat /srv/nekoserver/reports/photos-not-restored.txt` for Immich, `sudo cat /srv/nekoserver/reports/nextcloud-files-not-restored.txt` for Nextcloud.
+2. Connect the other backup and run `sudo bash install.sh --recover`. Choose **1. Restore something from a backup**, then **Photos and videos (Immich)** or **Nextcloud files**, and that backup. At "Which files?" choose **As of the last backup** before the rebuild. Use the folder the menu suggests, and answer **yes** under "Review this restore".
+3. **Photos:** put them where Immich looks for them. Use the folder that the menu named in place of `photos-DATE-TIME`:
+
+   ```bash
+   sudo cp -a -n /mnt/nekoserver-media/restored/photos-DATE-TIME/upload /mnt/nekoserver-media/restored/photos-DATE-TIME/library /srv/nekoserver/photos/immich-library/
+   ```
+
+   `-n` leaves every photo that is there as it is. If setup put the photos on the media drive, copy them to `/mnt/nekoserver-media/photos/immich-library/` instead. Immich shows them again in their albums. If one still has no preview, open **Administration** → **Jobs** in Immich and start **Generate Thumbnails** for the missing ones.
+
+   **Nextcloud:** each person uploads their files from the list again, signed in with their own login. Links they had shared to those files have to be made again.
+4. When everything is there, delete the restore folder.
 
 ## Rebuilding from a Family Nest
 

@@ -44,8 +44,14 @@ ADD_IT_FIRST = 'If you want it, add it on the Add apps page of the dashboard, th
 IMMICH_HAS_NO_COPY = 'The backups hold no copy of its database that setup can use, so it starts empty.'
 LOGINS_NOT_HELD = 'The backups hold no encrypted list of app passwords.'
 LOGINS_BY_HAND = 'When setup asks for the login of an app, type the one it had before.'
-PHOTOS_ELSEWHERE = 'If you have them on a phone or another drive, add them to Immich again from there.'
-FILES_ELSEWHERE = 'A computer that synced them uploads the ones it still has.'
+PHOTOS_ELSEWHERE = (
+    'If you have them on a phone, add them to Immich again from there. If another backup has them, RECOVERY.md says how to '
+    'get them back: see "Get the missing files from another backup".'
+)
+FILES_ELSEWHERE = (
+    'A computer that synced them uploads the ones it still has. If another backup has them, RECOVERY.md says how to get them '
+    'back: see "Get the missing files from another backup".'
+)
 VPN_NOT_HELD = 'The backups do not hold its file.'
 QBITTORRENT_HELD = (
     'qBittorrent is stopped: your old server downloaded through a VPN, and its VPN file did not come back.'
