@@ -4,6 +4,7 @@ be brought back keeps what it has."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
+import datetime as dt
 import inspect
 import json
 import sys
@@ -36,6 +37,10 @@ from roomy import roomy_drive  # noqa: E402
 
 HELD = {'sonarr/sonarr.db': b'shows', 'sonarr/config.xml': b'<x/>', 'radarr/radarr.db': b'films'}
 HERE = {'sonarr.db': b'empty', 'logs/new.txt': b'log'}
+
+
+def bring_back_time(seconds):
+    return dt.datetime.fromtimestamp(seconds, dt.timezone.utc)
 
 
 class ReplaceTests(unittest.TestCase):
@@ -113,6 +118,17 @@ class ReplaceTests(unittest.TestCase):
         self.answers['bring_back_replace'] = True
         self.run_step()
         self.assertEqual(steps.Journal(self.config).fact('not_chosen'), ['lidarr'])
+
+    def test_losses_accepted_before_are_not_accepted_of_this_backup(self):
+        """Nor are those of an app this question is not about forgotten."""
+        journal = steps.Journal(self.config)
+        journal.begin(False)
+        journal.note(**{bring_back.LOSSES: [steps.NEXTCLOUD, steps.IMMICH]})
+        self.answers['bring_back_replace'] = True
+        older = app_replace.Older(immich=immich_copies.Copy('v3.4.3', bring_back_time(LAST_NIGHT), Path('/c.sql')))
+        with mock.patch.object(app_replace, 'found', return_value=older):
+            app_replace.offer(self.server.ctx, journal)
+        self.assertEqual(steps.Journal(self.config).fact(bring_back.LOSSES), [steps.NEXTCLOUD])
 
     def test_no_is_the_main_answer_and_is_remembered(self):
         self.assertEqual(questions.window('bring_back_replace', date='d', apps='a')['main'], 'no')

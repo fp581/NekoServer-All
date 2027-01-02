@@ -147,6 +147,7 @@ def offer(ctx, journal):
     if not answer:
         journal.note(**{ASKED: True})
         return
+    accepted = [part for part in journal.fact(bring_back.LOSSES) or () if part not in older.parts]
     states = {part: WAITING for part in ((LOGINS, VPN) if older.password_list else ())}
     states.update(dict.fromkeys(older.apps, WAITING))
     if older.immich:
@@ -162,6 +163,7 @@ def offer(ctx, journal):
             'made': older.made,
             ASKED: True,
             REPLACING: older.parts,
+            bring_back.LOSSES: accepted,  # what was accepted of an earlier backup says nothing of this one
             STAMP: time.strftime('%Y-%m-%d-%H%M%S'),
             FILES_TOO: older.nextcloud_copy is not None,
             NEW_ID: current_id(ctx.config),
