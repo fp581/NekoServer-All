@@ -21,6 +21,7 @@ import app_replace  # noqa: E402
 import bring_back  # noqa: E402
 import bring_back_journal as steps  # noqa: E402
 import bring_back_summary  # noqa: E402
+import neko_common  # noqa: E402
 import nextcloud_restore  # noqa: E402
 import questions  # noqa: E402
 import recovery_tools  # noqa: E402
@@ -340,6 +341,29 @@ class WholeAppTests(unittest.TestCase):
             after = source[source.index('make_room(') :]
             self.assertIn('or_put_back(', after)
             self.assertNotIn('compose_up(', after)
+
+    def test_an_app_on_a_drive_of_its_own_is_set_aside_on_that_drive(self):
+        """Its folder on the apps drive is only where that drive's is mounted: everything is moved
+        beside the folder on the drive itself, so nothing crosses from one drive to another."""
+        drives = self.server.root / 'drives'
+        self.config['storage'] = {'big': {'uuid': 'u-1', 'fstype': 'ext4'}}
+        self.config['install'] = {'photos': 'big', 'cloud': 'big'}
+        with mock.patch.object(neko_common, 'EXTRA_MOUNTS', drives):
+            for part, held in ((steps.IMMICH, 'postgres/PG_VERSION'), (steps.NEXTCLOUD, 'html/version.php')):
+                own = drives / 'big/nekoserver/appdata' / part
+                (own / held).parent.mkdir(parents=True)
+                (own / held).write_text('in use')
+                mounted = own.stat().st_ino
+                self.replacing(part)
+                app_replace.make_room(self.server.ctx, part)
+                aside = own.with_name(f'{part}.before-S')
+                self.assertEqual((aside / held).read_text(), 'in use')
+                self.assertEqual((list(own.iterdir()), own.stat().st_ino), ([], mounted))
+                self.assertIn(aside, app_replace.set_aside_folders(self.config))
+                (own / 'half').write_text('made meanwhile')
+                app_replace.put_back(self.server.ctx, part, 'why')
+                self.assertEqual((own / held).read_text(), 'in use')
+                self.assertTrue((own.with_name(f'{part}.failed-S') / 'half').is_file())
 
     def test_an_app_that_was_not_here_is_not_put_back(self):
         steps.Journal(self.config).begin(True, [steps.IMMICH])

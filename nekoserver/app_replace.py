@@ -196,8 +196,9 @@ def stopped(app, run=subprocess.run):
 
 
 def moved(folder, to):
-    """Everything in `folder` moved into `to`, beside it. The folder itself stays, empty, as it may
-    be a drive's mount. Run again after a power cut, it moves what is left; never over anything."""
+    """Everything in `folder` moved into `to`, beside it and on the same drive: for an app installed
+    on a drive of its own, `folder` is the one on that drive (app_restore.folders), not the apps
+    drive's, where it is mounted. It stays, empty, as what is mounted. Run again after a power cut, it moves what is left; never over anything."""
     if not folder.is_dir():
         return
     was = folder.lstat()
