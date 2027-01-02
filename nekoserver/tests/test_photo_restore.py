@@ -243,6 +243,22 @@ class PhotoRestoreTests(unittest.TestCase):
             self.restore()
         self.assertEqual(set(self.restored()), {path for path in photos if path[-6:] not in bad})
 
+    def test_read_errors_all_over_the_drive_leave_the_photos_unfinished(self):
+        photos = self.many(self.archive, 60)
+        bad = [f'{number:02}.jpg' for number in range(1, 60, 2)]  # never two in a row
+        few = bad[: files_restore.MOST_UNREADABLE]
+        journal = steps.Journal(self.config)
+        journal.begin(True, [steps.PHOTOS, steps.IMMICH])
+        with self.server.in_place(), self.bad_spots(*bad), self.assertRaises(RuntimeError) as failing:
+            immich_restore.photos_back(self.server.ctx, journal, self.library)
+        self.assertIn(f"{len(bad)} files on it can't be read", str(failing.exception))
+        self.assertEqual(journal.state(steps.PHOTOS), steps.PLACING)
+        self.assertEqual(len(self.restored()), len(photos) - len(bad))  # all the others are back
+        self.assertEqual(files_restore.names_in(self.names), len(bad))
+        with self.server.in_place(), self.bad_spots(*few):
+            self.assertTrue(immich_restore.photos_back(self.server.ctx, journal, self.library))
+        self.assertEqual(journal.state(steps.PHOTOS), steps.BACK)
+
     def test_a_drive_that_gives_nothing_further_on_either_stops_the_restore(self):
         photos = self.many(self.archive)
         bad = [path[-6:] for path in photos if path[-6:] >= '03.jpg']

@@ -22,6 +22,8 @@ from translatable import filled, size_words
 PART_FILE = '.nekoserver-part'  # the file being copied, in its folder, until it is whole
 # The files' list and the database copy of one weekly backup are made within this many seconds.
 SAME_RUN = 86400
+# More files than this that can't be read, anywhere on the drive: it is failing, not only worn in a spot.
+MOST_UNREADABLE = 20
 PROBE = 4096  # bytes read to see whether a file can be
 CHECK_EVERY = 200  # files between two looks at whether the drive they go to is still the same one
 
@@ -38,6 +40,11 @@ DRIVE_FAILED = (
     'the drive with the backup gives no file any more. Check its cable and that it is connected. What was brought back so '
     'far stays, and the next try goes on from there. If that does not help, connect another backup of these files, or '
     'clone the whole drive to a new one, then try again'
+)
+DRIVE_FAILING = (
+    "the drive with the backup is failing: {count} files on it can't be read. All the others are back and stay. Connect "
+    'another backup of these files if you have one. Otherwise clone the whole drive to a new one soon, before more is '
+    'lost. Then try again'
 )
 
 
@@ -62,6 +69,7 @@ class Copying:
     done: int = 0
     size: int = 0
     lost: list = field(default_factory=list)  # paths in the folder they go to
+    unreadable: list = field(default_factory=list)  # those of them the drive could not read
     stopped: str = ''  # why the drive could give nothing more, in words
 
     def said(self, still):
@@ -211,6 +219,7 @@ def bring_from(root, sources, folder, words, log, until):
                     work.lost.append(str(path))
                 except Unreadable:
                     work.lost.append(str(path))
+                    work.unreadable.append(str(path))
                     work.stopped = source.unreadable([row[0] for row in left[place:]])
                     if work.stopped:
                         work.lost += [str(row[1]) for row in left[place:]]
@@ -223,11 +232,19 @@ def bring_from(root, sources, folder, words, log, until):
 
 
 def must_be_whole(folder, works):
-    """RuntimeError when a backup's drive stopped giving files and `folder` still lacks one that no
-    other backup gave (`works`: what bring_from returned for each)."""
+    """RuntimeError when a backup's drive stopped giving files, or could not read too many, and
+    `folder` still lacks them as no other backup gave them (`works`: what bring_from returned for
+    each)."""
+
+    def still_missing(paths):
+        return [path for path in paths if not os.path.lexists(folder / path)]
+
     for work in works:
-        if work.stopped and any(not os.path.lexists(folder / path) for path in work.lost):
+        if work.stopped and still_missing(work.lost):
             raise RuntimeError(work.stopped)
+        unreadable = still_missing(work.unreadable)
+        if len(unreadable) > MOST_UNREADABLE:
+            raise RuntimeError(filled(DRIVE_FAILING, count=len(unreadable)))
 
 
 def clear_parts(folder, inside):
