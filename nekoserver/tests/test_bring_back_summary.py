@@ -154,6 +154,7 @@ class SummaryTests(unittest.TestCase):
         return {path.stem: json.loads(path.read_text())['released'] for path in folder.glob('*.json')}
 
     def test_the_old_backups_may_go_only_once_everything_is_back_and_works(self):
+        self.server.plugged_in = True
         source = {'folder': str(self.server.night(SHOWS)), 'made': LAST_NIGHT, 'on_usb': False, 'origin': OLD}
         journal = self.journal({'sonarr': [steps.PLACING]}, night=source, password_list=source)
         self.server.drive_id(NEW, since=float(LAST_NIGHT + DAY))
@@ -167,6 +168,7 @@ class SummaryTests(unittest.TestCase):
 
     def everything_back(self):
         """The step done and its one app back, with the nights there are on the drives."""
+        self.server.plugged_in = True
         night = self.server.night(SHOWS)
         source = {'folder': str(night), 'name': night.name, 'made': LAST_NIGHT, 'on_usb': False, 'origin': OLD}
         self.journal({'sonarr': [steps.BACK], 'bazarr': [steps.NOT_HELD]}, night=source, password_list=None, done=True)
@@ -189,6 +191,19 @@ class SummaryTests(unittest.TestCase):
         self.server.plugged_in = True
         self.assertEqual(self.settled(), {})
         self.assertFalse(steps.Journal(self.config).fact(bring_back.SETTLED))
+
+    def test_a_usb_drive_that_is_not_connected_keeps_them_until_it_was_looked_at(self):
+        self.everything_back()
+        self.server.plugged_in = False
+        self.assertEqual(self.settled(), {})
+        self.server.plugged_in = True
+        self.assertEqual(self.settled(), {'apps': [OLD]})
+
+    def test_a_server_without_a_usb_drive_does_not_wait_for_one(self):
+        self.everything_back()
+        self.server.plugged_in = False
+        self.config['photos']['external_backup_uuid'] = ''
+        self.assertEqual(self.settled(), {'apps': [OLD]})
 
     def test_nothing_is_let_go_before_this_drive_has_its_own_id(self):
         source = {'folder': str(self.server.night(SHOWS)), 'made': LAST_NIGHT, 'on_usb': False, 'origin': OLD}

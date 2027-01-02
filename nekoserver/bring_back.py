@@ -648,7 +648,8 @@ def settle(config):
 def still_in_older_nights(config, journal):
     """Whether a kept night of an earlier apps drive holds an app that is not back. Releasing the
     old backups lets every one of them go, not only the night that was brought back. A night on
-    the USB backup drive that was not opened can't be told, so it counts."""
+    the USB backup drive that was not opened can't be told, so it counts, and so does a USB
+    backup drive that is not connected."""
     nights = from_the_old_drive(
         config, APPS_KIND, runs_in(Path(config['media_mount']) / NIGHTS, NIGHT, backup_origin.MANIFEST)
     )
@@ -660,8 +661,10 @@ def still_in_older_nights(config, journal):
         sealed = runs_in(root / backup_secrets.USB_APP_SETTINGS, NIGHT, backup_secrets.APP_ARCHIVE)
         return any(night.path.name not in known for night in from_the_old_drive(config, APPS_KIND, sealed))
 
+    if not (config.get('photos') or {}).get('external_backup_uuid'):
+        return False  # this server has no USB backup drive
     try:
-        return bool(on_usb(config, unopened))
+        return on_usb(config, unopened) is not False
     except OSError:
         return True
 
