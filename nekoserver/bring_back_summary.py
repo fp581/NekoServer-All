@@ -20,7 +20,9 @@ from bring_back_journal import (
     NEXTCLOUD,
     NOT_HELD,
     PHOTOS,
-    UNFINISHED,
+    MADE,
+    NOT_CHOSEN,
+    STILL_TO_COME,
     VPN,
     WITHOUT,
     WORKED_ON,
@@ -69,6 +71,7 @@ NEXTCLOUD_KEYS_NEXT = (
     'Sign in again on each device. Someone who used an authenticator app signs in with a backup code, then sets the app up '
     'again in Nextcloud.'
 )
+NOT_BROUGHT_BACK = 'It was not brought back, because {why}.'
 NEXTCLOUD_WAITS = 'Its own step says why.'
 
 # Apps with data of their own on a server that also has the backups of an earlier one, as when the
@@ -109,7 +112,7 @@ def said(config):
         return '', still_waiting(config, journal)
     parts = journal.parts()
     back = [SAID_BACK.get(part) or app_named(part) for part, state in parts.items() if state == BACK]
-    date = bring_back.shown(journal.fact('made'))
+    date = bring_back.shown(journal.fact(MADE))
     missing = [row for part, state in parts.items() for row in [not_back(config, journal, part, state)] if row]
     if LOGINS not in parts:
         missing.append(row_of(LOGINS, LOGINS_NOT_HELD, LOGINS_BY_HAND))
@@ -120,7 +123,7 @@ def said(config):
     aside = [technical(str(folder)) for folder in app_replace.set_aside_folders(config)]
     if aside:
         missing.append((counted(len(aside), SET_ASIDE, folders=listed(aside)), DELETE_ASIDE))
-    missing += [row_of(app, APP_NOT_CHOSEN, ADD_IT_FIRST) for app in journal.fact('not_chosen') or ()]
+    missing += [row_of(app, APP_NOT_CHOSEN, ADD_IT_FIRST) for app in journal.fact(NOT_CHOSEN) or ()]
     return filled(BACK_FROM, date=date, parts=listed(back)) if back else '', missing
 
 
@@ -160,10 +163,10 @@ def not_back(config, journal, part, state):
         return vpn_row(config, journal, state)
     if state == WITHOUT:
         todo = {LOGINS: LOGINS_BY_HAND, IMMICH: IMMICH_BY_HAND}.get(part, BY_HAND)
-        return row_of(part, filled('It was not brought back, because {why}.', why=journal.why(part).rstrip('.')), todo)
+        return row_of(part, filled(NOT_BROUGHT_BACK, why=journal.why(part).rstrip('.')), todo)
     if state == ASIDE and part in GOES_ON:
         return GOES_ON[part], ''
-    if state in UNFINISHED or state == ASIDE:
+    if state in STILL_TO_COME:
         return unfinished_row(config, part)
     if part == IMMICH:
         return row_of(IMMICH, APP_HAS_DATA if state == HAS_DATA else IMMICH_HAS_NO_COPY, IMMICH_BY_HAND)
@@ -188,9 +191,7 @@ def vpn_row(config, journal, state):
     if download_vpn.held(config):
         return None
     if state == WITHOUT:
-        return row_of(
-            VPN, filled('It was not brought back, because {why}.', why=journal.why(VPN).rstrip('.')), VPN_AGAIN
-        )
+        return row_of(VPN, filled(NOT_BROUGHT_BACK, why=journal.why(VPN).rstrip('.')), VPN_AGAIN)
     if state == NOT_HELD and download_vpn.wanted(config, config['data_mount']):
         return row_of(VPN, VPN_NOT_HELD, VPN_AGAIN)
     return None

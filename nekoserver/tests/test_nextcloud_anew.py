@@ -174,7 +174,7 @@ class NextcloudAnewTests(unittest.TestCase):
                 self.run_once()
             self.assertEqual(self.run_once(), steps.BACK)
         self.assertEqual(len(asked), 1)  # remembered over the power cut
-        self.assertEqual(steps.Journal(self.config).fact(bring_back.LOSSES), [steps.NEXTCLOUD])
+        self.assertEqual(steps.Journal(self.config).fact(steps.LOSSES), [steps.NEXTCLOUD])
         self.assertTrue((cloud_files(self.config) / 'ana/files/letter.odt').exists())
         self.assertIn('ana/files/trip/map.pdf', (self.server.data / nextcloud_anew.LIST_FILE).read_text())
         self.assertEqual(self.postgres.databases, {'postgres': 0, 'nextcloud': 3})

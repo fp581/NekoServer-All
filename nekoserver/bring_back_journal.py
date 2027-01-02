@@ -11,39 +11,46 @@ from neko_common import atomic_json, read_journal, safe_path
 FILE = 'installer/bring-back.json'  # on the apps drive
 FORMAT = 'neko-bring-back-v1'
 
-# How far one part (an app, the logins, the download VPN, Immich's database) is.
+# How far one part (an app, the logins, the download VPN, the photos, Immich's database, Nextcloud) is.
 WAITING = 'waiting'  # to be brought back; nothing of it is in its place yet
-ASIDE = 'aside'  # to be brought back; what the app has here is to be set aside first (app_replace.py)
+# To be brought back, and what the app has here is to be set aside first (app_replace.py). Of a media
+# app, the old settings are checked and complete in the staging folder by then.
+ASIDE = 'aside'
 PLACING = 'placing'  # checked and complete in the staging folder, being put in its place
 BACK = 'back'  # in its place
 HAS_DATA = 'has-data'  # the app has data on this server already, so it was left as it is
 NOT_HELD = 'not-held'  # the backup does not hold it
 WITHOUT = 'without'  # it could not be brought back, and the person went on without it
 UNFINISHED = frozenset({WAITING, PLACING})
+STILL_TO_COME = UNFINISHED | {ASIDE}
 
 LOGINS, VPN = 'logins', 'vpn'  # the parts beside the media apps ...
 # ... and what comes back in the apps' own steps: Immich's photos, its database, and Nextcloud.
 PHOTOS, IMMICH, NEXTCLOUD = 'photos', 'immich', 'nextcloud'
 
-
-# In the journal: the old server downloaded through a VPN whose file is not here (download_vpn.held).
-VPN_NEEDED = 'vpn_needed'
-
-
+# What else the journal keeps.
+MADE = 'made'  # when the newest thing brought back was saved (seconds)
+NIGHT_USED, LIST_USED = 'night', 'password_list'  # where the apps' settings and the logins come from
+NOT_CHOSEN = 'not_chosen'  # the apps the backup holds that are not among the ones chosen now
+DONE = 'done'  # the step of bring_back.py has nothing left to do
+TAKEN = 'logins_taken'  # the apps that were given their old logins
+SETTLED = 'settled'  # every login works, and the old backups may go
+LOSSES = 'losses'  # the parts that are back without files nobody could read
+VPN_NEEDED = 'vpn_needed'  # the old server downloaded through a VPN whose file is not here (download_vpn.held)
 REPLACE_ASKED = 'replace_asked'  # the question of app_replace.py was answered, and is not asked again
-# What setup does about an older Immich or Nextcloud beside a new one (left_aside).
+# When the person's first answer came (seconds). A backup's list of files made later may be this
+# server's own, of the files restored so far (files_restore.last_list).
+BEGAN = 'began'
+# The apps that are switched off now, which the backup jobs do not wait for (waiting_apps.rs).
+# Switched on again, they come back from where they were.
+SWITCHED_OFF = 'switched_off'
+
+# What setup does about an older Immich or Nextcloud beside a new one (about_earlier).
 ASKS_ABOUT_IT = (
     'Setup asks whether to put the earlier one in the place of the new one, once this server has made its first nightly '
     'backup. Run  sudo bash install.sh  in a terminal on the server then.'
 )
 ASKED_ALREADY = 'Setup asked about your old apps once, and does not ask again.'
-
-# In the journal: when the person's first answer came (seconds). A backup's list of files made later
-# may be this server's own, of the files restored so far (files_restore.last_list).
-BEGAN = 'began'
-# In the journal: the apps that are switched off now, which the backup jobs do not wait for
-# (waiting_apps.rs). Switched on again, they come back from where they were.
-SWITCHED_OFF = 'switched_off'
 
 # The records a part was brought back, or tried, in by this run: its last screen sums that up.
 WORKED_ON = set()
@@ -114,7 +121,7 @@ class Journal:
         self.save()
 
     def unfinished(self):
-        return [part for part, state in self.parts().items() if state in UNFINISHED or state == ASIDE]
+        return [part for part, state in self.parts().items() if state in STILL_TO_COME]
 
     def save(self):
         atomic_json(self.path, self.saved)
@@ -124,6 +131,6 @@ def about_earlier(config, part):
     """What setup does about the earlier Immich or Nextcloud a backup holds, beside the one that
     runs here. None while setup is bringing it back: that is said then."""
     journal = Journal(config)
-    if journal.state(part) in UNFINISHED | {ASIDE}:
+    if journal.state(part) in STILL_TO_COME:
         return None
     return ASKED_ALREADY if journal.fact(REPLACE_ASKED) else ASKS_ABOUT_IT

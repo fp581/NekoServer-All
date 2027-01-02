@@ -16,6 +16,7 @@ SERVICE = 'database'  # its name in both Compose files
 EVERYWHERE = 'postgres'  # the database every Postgres has: where the others are made and renamed
 START_SECONDS, ASK_SECONDS, LOAD_SECONDS = 1800, 300, 6 * 3600
 NOT_LOADED = 'the copy of its database did not load. What the database said: {said}'
+COPY_CHANGED = 'the copy of its database does not match its checksum, so it is damaged or was changed'
 EMPTY_COPY = 'the copy of its database holds nothing'
 
 

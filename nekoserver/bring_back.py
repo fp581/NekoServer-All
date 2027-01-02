@@ -7,7 +7,8 @@ this, every app would start empty beside its own backup (#199).
 
 `found` looks for them. It reads only: whether a backup is from before the apps drive was
 replaced (backup_origin.py), and which apps have nothing on this drive yet
-(account_store.fresh). An app that has data already is never among them.
+(account_store.fresh). An app that has data already is never among them: whether
+old apps take the place of those is a question of its own (app_replace.py).
 
 `run` is the step (modules/bring_back.py), after the Family Nest's restore and before the apps
 first start: the question, the old server's logins and download VPN (old_logins.py), then the
@@ -35,14 +36,22 @@ import questions
 import saved_files
 import snapshot_restore
 from bring_back_journal import (
-    BEGAN,
-    SWITCHED_OFF,
     BACK,
+    BEGAN,
+    DONE,
     IMMICH,
+    LIST_USED,
     LOGINS,
+    LOSSES,
+    MADE,
     NEXTCLOUD,
+    NIGHT_USED,
+    NOT_CHOSEN,
     NOT_HELD,
     PHOTOS,
+    SETTLED,
+    SWITCHED_OFF,
+    TAKEN,
     UNFINISHED,
     VPN,
     VPN_NEEDED,
@@ -75,17 +84,12 @@ UNREADABLE_USB = (
 )
 OWN_STEP = (PHOTOS, IMMICH, NEXTCLOUD)  # brought back by their own steps, later in the run
 NOT_APPS = (LOGINS, VPN, *OWN_STEP)
-DONE = 'done'  # in the journal: this step has nothing left to do
-TAKEN = 'logins_taken'  # in the journal: the apps that were given their old logins
-SETTLED = 'settled'  # in the journal: every login works, and the old backups may go
-LOSSES = 'losses'  # in the journal: the parts that are back without files nobody could read
 RETRY, WITH_LOSSES, WITHOUT_IT = '1', '2', '3'  # the answers to 'bring_back_with_losses'
 PASSWORD_TRIES = 3
 # The old server's backup password, once it opened something in this run: kept in memory only,
 # for the other backups it opens. Never written anywhere.
 GIVEN = {}
 
-ON_THE_MEDIA_DRIVE, ON_THE_USB_DRIVE = 'the media drive', 'the USB backup drive'
 HELD_APPS = 'the settings and lists of {apps}'
 HELD_USB = 'the settings and lists of your apps'
 HELD_PHOTOS = 'your photos and videos'
@@ -448,7 +452,7 @@ def begin(ctx, journal):
         journal.begin(False)
         ctx.log(STARTS_EMPTY)
         return None
-    journal.begin(True, parts_of(held), made=held.made, not_chosen=list(held.not_chosen), **sources(held))
+    journal.begin(True, parts_of(held), **{MADE: held.made, NOT_CHOSEN: list(held.not_chosen)}, **sources(held))
     for part in (*held.not_in_night, *((IMMICH,) if held.immich_starts_empty else ())):
         journal.set(part, NOT_HELD)
     return None
@@ -458,7 +462,7 @@ def place(held):
     """Where the backup is, in the question's words."""
     first = held.night or held.immich
     on_the_usb_drive = first.on_usb if first else bool(held.nextcloud_copy and held.nextcloud_copy['on_usb'])
-    return ON_THE_USB_DRIVE if on_the_usb_drive else ON_THE_MEDIA_DRIVE
+    return saved_files.USB_DRIVE if on_the_usb_drive else saved_files.MEDIA_DRIVE
 
 
 def contents(held):
@@ -501,8 +505,8 @@ def sources(held):
         }
 
     return {
-        'night': source(held.night),
-        'password_list': source(held.password_list),
+        NIGHT_USED: source(held.night),
+        LIST_USED: source(held.password_list),
         immich_restore.COPY: held.immich and immich_restore.to_load(held.immich),
         nextcloud_anew.COPY: held.nextcloud_copy,
     }
@@ -559,7 +563,7 @@ def note_not_chosen(config, journal, night):
     which apps a night on the USB backup drive holds shows only once it is opened."""
     held = apps_in(Run(Path(night), 0.0)) & set(account_store.APPS)
     unchosen = held - set(media_services(config))
-    journal.note(not_chosen=sorted(unchosen | set(journal.fact('not_chosen') or ())))
+    journal.note(**{NOT_CHOSEN: sorted(unchosen | set(journal.fact(NOT_CHOSEN) or ()))})
 
 
 def need_the_vpn(config, journal, night):
@@ -575,7 +579,7 @@ def bring_logins(ctx, journal):
     """The old server's logins, once its backup password opens their list."""
     if journal.state(LOGINS) != WAITING:
         return
-    run = source_run(journal, 'password_list')
+    run = source_run(journal, LIST_USED)
 
     def unpack(password):
         read_from(ctx.config, run, lambda folder: old_logins.unpack(journal, folder, password, ctx.log))
@@ -620,7 +624,7 @@ def opened_night(ctx, journal):
     """The folder of the night to restore from. One on the USB backup drive is opened first, and
     the journal then names the opened copy, so the drive and the password are needed once. None
     without the password."""
-    night = source_run(journal, 'night')
+    night = source_run(journal, NIGHT_USED)
     if not night.on_usb:
         return night.path
     into = opened_folder(ctx.config)
@@ -637,7 +641,7 @@ def opened_night(ctx, journal):
 
     if with_old_password(ctx, open_it, variant='usb') is None:
         return None
-    journal.note(night={**journal.fact('night'), 'folder': str(into), 'on_usb': False})
+    journal.note(**{NIGHT_USED: {**journal.fact(NIGHT_USED), 'folder': str(into), 'on_usb': False}})
     return into
 
 
@@ -704,14 +708,14 @@ def settle(config):
     )
     whole = (
         set(journal.parts().values()) <= {BACK, NOT_HELD}
-        and not journal.fact('not_chosen')
+        and not journal.fact(NOT_CHOSEN)
         and not journal.fact(LOSSES)  # a later try may read what this one could not
         and not still_in_older_nights(config, journal)
     )
     # This drive's id is written by the first backup job: without it nothing is let go yet.
     if not logins_work or not whole or backup_origin.apps_now(config) is None:
         return
-    for name, kind in (('night', APPS_KIND), ('password_list', LISTS_KIND)):
+    for name, kind in ((NIGHT_USED, APPS_KIND), (LIST_USED, LISTS_KIND)):
         source = source_run(journal, name)
         if source:
             backup_origin.release_origin(config, kind, source.origin, source.made)
@@ -728,7 +732,7 @@ def still_in_older_nights(config, journal):
     )
     if any((apps_in(night) & set(account_store.APPS)) - apps_back(config) for night in nights):
         return True
-    known = {night.path.name for night in nights} | {(journal.fact('night') or {}).get('name')}
+    known = {night.path.name for night in nights} | {(journal.fact(NIGHT_USED) or {}).get('name')}
 
     def unopened(root):
         sealed = runs_in(root / backup_secrets.USB_APP_SETTINGS, NIGHT, backup_secrets.APP_ARCHIVE)

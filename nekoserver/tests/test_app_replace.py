@@ -123,12 +123,12 @@ class ReplaceTests(unittest.TestCase):
         """Nor are those of an app this question is not about forgotten."""
         journal = steps.Journal(self.config)
         journal.begin(False)
-        journal.note(**{bring_back.LOSSES: [steps.NEXTCLOUD, steps.IMMICH]})
+        journal.note(**{steps.LOSSES: [steps.NEXTCLOUD, steps.IMMICH]})
         self.answers['bring_back_replace'] = True
         older = app_replace.Older(immich=immich_copies.Copy('v3.4.3', bring_back_time(LAST_NIGHT), Path('/c.sql')))
         with mock.patch.object(app_replace, 'found', return_value=older):
             app_replace.offer(self.server.ctx, journal)
-        self.assertEqual(steps.Journal(self.config).fact(bring_back.LOSSES), [steps.NEXTCLOUD])
+        self.assertEqual(steps.Journal(self.config).fact(steps.LOSSES), [steps.NEXTCLOUD])
 
     def test_no_is_the_main_answer_and_is_remembered(self):
         self.assertEqual(questions.window('bring_back_replace', date='d', apps='a')['main'], 'no')

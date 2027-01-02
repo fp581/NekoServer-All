@@ -12,11 +12,10 @@ from files_restore import DRIVE_GONE, Stops, Words, bring_from, must_be_whole, w
 from neko_common import file_count, photo_library, relative_path
 from translatable import counted, filled, technical
 
-FOLDERS = ('upload', 'library')  # Immich's own folders that hold the originals
 LIST_FILE = 'reports/photos-not-restored.txt'  # on the apps drive
 
 MEDIA, USB = 'media', 'usb'
-PLACES = {MEDIA: 'the media drive', USB: 'the USB backup drive'}
+PLACES = {MEDIA: saved_files.MEDIA_DRIVE, USB: saved_files.USB_DRIVE}
 NO_ROOM_FOR = "Immich's photos"
 STARTED = "Immich: bringing back your photos and videos from {place}. A big library can take hours."
 STILL = 'Immich: still bringing back your photos and videos, {done} of {total} ({size} of {whole}).'
@@ -44,7 +43,13 @@ def photos_from(root, library, log, place, until, journal):
     """What the photo backup at `root` can give the library (files_restore.bring_from)."""
     words = Words(NO_ROOM_FOR, filled(STARTED, place=PLACES[place]), STILL)
     return bring_from(
-        root, [(name, root / name) for name in FOLDERS], library, words, log, until, Stops(journal, place, root)
+        root,
+        [(name, root / name) for name in saved_files.ORIGINALS],
+        library,
+        words,
+        log,
+        until,
+        Stops(journal, place, root),
     )
 
 

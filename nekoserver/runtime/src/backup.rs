@@ -11628,7 +11628,7 @@ mod tests {
         assert!(runs_again(&IMMICH, 4.0, None).ends_with("It is still starting."));
     }
     #[test]
-    fn an_upload_just_before_the_weekly_run_is_in_the_archive_and_the_dump() {
+    fn an_upload_just_before_the_nightly_run_is_in_the_archive_and_the_dump() {
         let root = scratch("immich-pause");
         let (data, archive, journal) = (
             root.join("ssd"),

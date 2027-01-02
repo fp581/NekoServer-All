@@ -157,7 +157,7 @@ class ImmichRestoreTests(unittest.TestCase):
         self.assertTrue(asked[0]['first'])
         self.assert_back()
         self.assertEqual(self.journal.state(steps.PHOTOS), steps.BACK)
-        self.assertEqual(self.journal.fact(bring_back.LOSSES), [steps.IMMICH])
+        self.assertEqual(self.journal.fact(steps.LOSSES), [steps.IMMICH])
         self.assertTrue((self.upload / 'upload/ana/beach.jpg').exists())
         names = self.server.data / photo_restore.LIST_FILE
         self.assertEqual(names.read_text(), 'upload/ana/cat.jpg\n')
@@ -174,7 +174,7 @@ class ImmichRestoreTests(unittest.TestCase):
             self.assertEqual(states, (steps.PLACING, steps.WAITING))
             self.assertEqual(self.run_once(), (None, steps.BACK))  # the drive reads it now
             self.assertTrue((self.upload / 'upload/ana/cat.jpg').exists())
-            self.assertIsNone(steps.Journal(self.config).fact(bring_back.LOSSES))
+            self.assertIsNone(steps.Journal(self.config).fact(steps.LOSSES))
 
     def test_the_old_immich_can_be_left_out_as_before(self):
         outcome, _ = self.on_a_failing_drive('3')

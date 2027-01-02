@@ -89,7 +89,6 @@ SOME_LOST = {
     'one': '{count} file in Nextcloud could not be brought back. Its name is in {list} .',
     'other': '{count} files in Nextcloud could not be brought back. Their names are in {list} .',
 }
-CHANGED = 'the copy of its database does not match its checksum, so it is damaged or was changed'
 OTHER_VERSION = (
     'the copy of its database was made by Nextcloud {made}, and another version is installed here. A copy goes back only '
     'into the same major version (the first number)'

@@ -27,14 +27,14 @@ import photo_restore
 import questions
 from bring_back_journal import ASIDE, BACK, HAS_DATA, IMMICH, PHOTOS, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import app_named, ensure_directory, ensure_room, json_object, photo_library, safe_path
-from postgres_copy import Postgres
+from postgres_copy import COPY_CHANGED, Postgres
 from recovery_tools import staged_sql
+from saved_files import ORIGINALS
 from still_working import said_while
 from translatable import filled, technical
 
 COPY = 'immich_copy'  # the journal's name for the copy to load (to_load)
 WAITED = 'immich_waited'  # ... and for a run that ended with Immich waiting for its photos
-PHOTO_FOLDERS = ('upload', 'library')  # Immich's own folders that hold the originals
 USER, DATABASE = 'postgres', 'immich'
 WITHOUT_PHOTOS = 'immich_without_photos'  # in the journal: the person goes on without a backup of them
 PERSON_ID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')  # a person's folder in the library
@@ -61,7 +61,6 @@ OTHER_VERSION = (
     'the copy of its database was made by Immich {made}, and this server has Immich {installed}. A copy goes back only '
     'into the version that made it'
 )
-CHANGED = 'the copy of its database does not match its checksum, so it is damaged or was changed'
 LOADING = 'Immich: bringing back its albums, people and accounts from the backup of {day}. This can take a while.'
 STILL_LOADING = 'Immich: still bringing back its albums, people and accounts.'
 LOADED = 'Immich: its albums, people and accounts are back.'
@@ -71,9 +70,7 @@ def photos_there(upload):
     """The library holds a photo or a video, not only the empty folders a new Immich makes."""
     from modules.photos import MARKER
 
-    return any(
-        name != MARKER for part in PHOTO_FOLDERS for _, _, names in os.walk(Path(upload) / part) for name in names
-    )
+    return any(name != MARKER for part in ORIGINALS for _, _, names in os.walk(Path(upload) / part) for name in names)
 
 
 def before_first_start(ctx, base, upload, installed):
@@ -88,7 +85,7 @@ def before_first_start(ctx, base, upload, installed):
         return {'status': 'needs_setup', 'reason': ONLY_WITH_YOU}
     try:
         if not photos_back(ctx, journal, upload):
-            return wait_for_photos(ctx, journal)
+            return wait_for_photos(journal)
         load(ctx, journal, base, installed)
     except app_restore.FAILURES as exc:
         why = bring_back.given_up(ctx, journal, IMMICH, exc)
@@ -182,7 +179,7 @@ def wait_before_replacing(config, journal):
     return GOES_ON
 
 
-def wait_for_photos(ctx, journal):
+def wait_for_photos(journal):
     """No backup of the photos is connected: Immich is not started, or, at a later run that finds
     none either, started empty when the person says the photos are gone."""
     if journal.fact(WAITED) and questions.yes_no('immich_without_photos'):
@@ -243,7 +240,7 @@ def ready_to_load(copy, target):
     with copy.open('rb') as rows, open(target, 'wb', opener=lambda p, f: os.open(p, f, 0o600)) as out:
         out.writelines(staged_sql(counted(rows)))
     if digest.hexdigest() != expected:
-        raise RuntimeError(CHANGED)
+        raise RuntimeError(COPY_CHANGED)
 
 
 def to_load(copy):

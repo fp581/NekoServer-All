@@ -3,7 +3,8 @@ backup drive), read for a restore: which files there were at a backup, which sav
 each one's content, and which of several versions is the current one.
 
 It only reads. The recovery menu (recovery_wizard.py) restores with it into a new folder, and
-setup puts a rebuilt server's photos back with it (photo_restore.py)."""
+setup puts a rebuilt server's photos and Nextcloud files back with it (photo_restore.py,
+nextcloud_anew.py)."""
 
 import contextlib
 import datetime as dt
@@ -18,6 +19,8 @@ import zlib
 from neko_common import backup_files, latest_note, saved_names, saved_versions, sha256_file, valid_ledger_path
 from neko_restore import read_at_most
 
+MEDIA_DRIVE, USB_DRIVE = 'the media drive', 'the USB backup drive'  # as a sentence names them
+ORIGINALS = ('upload', 'library')  # Immich's own folders that hold the originals
 SHOWN = '%Y-%m-%d %H:%M %Z'  # a backup's date, as a person is shown it
 
 
@@ -425,7 +428,7 @@ def holds_a_file(folders):
 
 def holds_photos(base):
     """A photo backup at `base` holds a photo: under the folders a restore takes them from."""
-    return holds_a_file(base / name for name in ('upload', 'library', REPLACED))
+    return holds_a_file(base / name for name in (*ORIGINALS, REPLACED))
 
 
 def cloud_users(usb):

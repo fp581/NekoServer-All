@@ -126,7 +126,7 @@ class PhotoRestoreTests(unittest.TestCase):
         only = {'upload/new/photo.jpg': {'copy': 'photo.jpg', 'sha256': digest(b'new')}}
         with gzip.open(newer, 'wt') as out:
             json.dump({'format': 'neko-inventory-v2', 'files': only}, out)
-        sources = [(name, self.archive / name) for name in photo_restore.FOLDERS]
+        sources = [(name, self.archive / name) for name in saved_files.ORIGINALS]
         made = saved_files.list_time(self.archive / f'{STAMP}.json.gz')
         journal = steps.Journal(self.config)
         journal.begin(True)

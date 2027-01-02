@@ -190,7 +190,7 @@ class SummaryTests(unittest.TestCase):
         (copy / 'manifest.json').write_text(json.dumps({'origin': OLD}))
         self.server.plugged_in = True
         self.assertEqual(self.settled(), {})
-        self.assertFalse(steps.Journal(self.config).fact(bring_back.SETTLED))
+        self.assertFalse(steps.Journal(self.config).fact(steps.SETTLED))
 
     def test_lost_files_come_with_the_way_to_get_them_from_another_backup(self):
         guide = (ROOT / 'RECOVERY.md').read_text()
@@ -206,9 +206,9 @@ class SummaryTests(unittest.TestCase):
     def test_files_nobody_could_read_keep_the_old_backups(self):
         self.everything_back()
         journal = steps.Journal(self.config)
-        journal.note(**{bring_back.LOSSES: [steps.IMMICH]})
+        journal.note(**{steps.LOSSES: [steps.IMMICH]})
         self.assertEqual(self.settled(), {})
-        journal.note(**{bring_back.LOSSES: []})
+        journal.note(**{steps.LOSSES: []})
         self.assertEqual(self.settled(), {'apps': [OLD]})
 
     def test_a_usb_drive_that_is_not_connected_keeps_them_until_it_was_looked_at(self):
@@ -228,7 +228,7 @@ class SummaryTests(unittest.TestCase):
         source = {'folder': str(self.server.night(SHOWS)), 'made': LAST_NIGHT, 'on_usb': False, 'origin': OLD}
         self.journal({'sonarr': [steps.BACK]}, night=source, password_list=None, done=True)
         self.assertEqual(self.settled(), {})
-        self.assertFalse(steps.Journal(self.config).fact(bring_back.SETTLED))
+        self.assertFalse(steps.Journal(self.config).fact(steps.SETTLED))
         self.assertEqual(backup_origin.from_before(self.config, 'apps', [], None), set())
 
 

@@ -736,10 +736,11 @@ def pins_kept(data, base, run, log):
 
 
 def database_started(base, run, user='nextcloud'):
-    """Waits until the database (Nextcloud's, or Immich's: immich_restore.py) answers over the network. The Postgres image makes a new
-    database with a server that answers only inside its container, on its socket, then stops
-    that one and starts the real one. Its health check asks on the socket, so it can call the
-    first one healthy, and a copy loaded then would lose its server."""
+    """Waits until the database (Nextcloud's, or Immich's: immich_restore.py) answers over the
+    network. The Postgres image makes a new database with a server that answers only inside its
+    container, on its socket, then stops that one and starts the real one. Its health check asks
+    on the socket, so it can call the first one healthy, and a copy loaded then would lose its
+    server."""
     asked = base + [
         'exec',
         '-T',

@@ -24,7 +24,22 @@ import nextcloud_anew
 import nextcloud_restore
 import questions
 import snapshot_restore
-from bring_back_journal import ASIDE, IMMICH, LOGINS, NEXTCLOUD, PHOTOS, PLACING, UNFINISHED, VPN, WAITING, WITHOUT
+from bring_back_journal import (
+    ASIDE,
+    DONE,
+    IMMICH,
+    LOGINS,
+    LOSSES,
+    MADE,
+    NEXTCLOUD,
+    PHOTOS,
+    PLACING,
+    SETTLED,
+    UNFINISHED,
+    VPN,
+    WAITING,
+    WITHOUT,
+)
 from bring_back_journal import REPLACE_ASKED as ASKED
 from neko_common import app_named, cloud_files, immich_wanted, media_services, nextcloud_enabled
 from translatable import filled, listed, technical
@@ -147,7 +162,7 @@ def offer(ctx, journal):
     if not answer:
         journal.note(**{ASKED: True})
         return
-    accepted = [part for part in journal.fact(bring_back.LOSSES) or () if part not in older.parts]
+    accepted = [part for part in journal.fact(LOSSES) or () if part not in older.parts]
     states = {part: WAITING for part in ((LOGINS, VPN) if older.password_list else ())}
     states.update(dict.fromkeys(older.apps, WAITING))
     if older.immich:
@@ -158,12 +173,12 @@ def offer(ctx, journal):
         states,
         **{
             'answer': True,
-            bring_back.DONE: False,
-            bring_back.SETTLED: False,
-            'made': older.made,
+            DONE: False,
+            SETTLED: False,
+            MADE: older.made,
             ASKED: True,
             REPLACING: older.parts,
-            bring_back.LOSSES: accepted,  # what was accepted of an earlier backup says nothing of this one
+            LOSSES: accepted,  # what was accepted of an earlier backup says nothing of this one
             STAMP: time.strftime('%Y-%m-%d-%H%M%S'),
             FILES_TOO: older.nextcloud_copy is not None,
             NEW_ID: current_id(ctx.config),
@@ -215,7 +230,8 @@ def containers_removed(app, run=subprocess.run):
 def moved(folder, to):
     """Everything in `folder` moved into `to`, beside it and on the same drive: for an app installed
     on a drive of its own, `folder` is the one on that drive (app_restore.folders), not the apps
-    drive's, where it is mounted. It stays, empty, as what is mounted. Run again after a power cut, it moves what is left; never over anything."""
+    drive's, where it is mounted. It stays, empty, as what is mounted. Run again after a power cut, it
+    moves what is left; never over anything."""
     if not folder.is_dir():
         return
     was = folder.lstat()

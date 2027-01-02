@@ -3,7 +3,8 @@ new apps drive (bring_back.py).
 
 One app at a time: its files are restored and checked in a staging folder on the drive the app
 is installed on, given to the account the apps run as here, and only then moved into the app's
-own empty folder. An app that has data already is left as it is. Each step is in the journal
+own empty folder. An app that has data already is left as it is, unless the person chose to put the
+old one in its place (app_replace.py): then what it has is set aside first. Each step is in the journal
 first (bring_back_journal.py), so a run cut off anywhere is finished by the next one."""
 
 import contextlib
