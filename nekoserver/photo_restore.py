@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 import saved_files
-from files_restore import DRIVE_GONE, Drops, Words, bring_from, must_be_whole, write_names
+from files_restore import DRIVE_GONE, Stops, Words, bring_from, must_be_whole, write_names
 from neko_common import file_count, photo_library, relative_path
 from translatable import counted, filled, technical
 
@@ -44,7 +44,7 @@ def photos_from(root, library, log, place, until, journal):
     """What the photo backup at `root` can give the library (files_restore.bring_from)."""
     words = Words(NO_ROOM_FOR, filled(STARTED, place=PLACES[place]), STILL)
     return bring_from(
-        root, [(name, root / name) for name in FOLDERS], library, words, log, until, Drops(journal, place)
+        root, [(name, root / name) for name in FOLDERS], library, words, log, until, Stops(journal, place, root)
     )
 
 

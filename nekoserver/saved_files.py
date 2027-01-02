@@ -302,28 +302,27 @@ class Located:
     """Where the content a list names is now. With its checksum (v2 lists): the
     saved copy beside the file when it still holds that content, else any saved copy the
     checksum list records with that checksum (a copy moved into neko-replaced, say). Never
-    a copy whose content differs, even under the same name. `unreadable_too`: with none that is
-    sure to hold it, one that can't be read is given, for a caller whose copying finds that out
-    and says so; else it counts as none."""
+    a copy whose content differs, even under the same name. `reads`: a
+    copy without a recorded checksum is read to tell. Without that, one which may hold it is
+    given, also one that can't be read, for a caller whose copying finds that out and says so."""
 
-    def __init__(self, root, sums, unreadable_too=False):
-        self.root, self.sums, self.unreadable_too = Path(root), sums, unreadable_too
+    def __init__(self, root, sums, reads=True):
+        self.root, self.sums, self.reads = Path(root), sums, reads
         self.by_sum = {}
         for key, sha in sums.items():
             self.by_sum.setdefault(sha, []).append(key)
 
     def holds(self, saved, sha):
+        """Whether the copy holds that content; None when that can't be told."""
         try:
-            return self.seen_to_hold(saved, sha)
+            if not plain_file(self.root, saved):
+                return False
+            recorded = self.sums.get(saved)
+            if recorded is None and self.reads:
+                recorded = sha256_file(self.root / saved)
         except OSError:
-            return False
-
-    def seen_to_hold(self, saved, sha):
-        """holds, with an OSError when the copy can't be read."""
-        if not plain_file(self.root, saved):
-            return False
-        recorded = self.sums.get(saved)
-        return (sha256_file(self.root / saved) if recorded is None else recorded) == sha
+            return None
+        return None if recorded is None else recorded == sha
 
     def find(self, key, copy, sha):
         """The saved copy (a path in the backup) holding `sha`, or None."""
@@ -332,19 +331,19 @@ class Located:
         others = sorted(self.by_sum.get(sha, []), key=lambda k: (k.rsplit('/', 1)[-1] != copy, k))
         in_doubt = None
         for place in [saved, *(k for k in others if k != saved)]:
-            try:
-                if self.seen_to_hold(place, sha):
-                    return place
-            except OSError:
+            held = self.holds(place, sha)
+            if held:
+                return place
+            if held is None:
                 in_doubt = in_doubt or place
-        return in_doubt if self.unreadable_too else None
+        return None if self.reads else in_doubt
 
     def there(self, saved):
         """`saved` when a file is there, whatever it holds; else None."""
         try:
             return saved if plain_file(self.root, saved) else None
         except OSError:
-            return saved if self.unreadable_too else None
+            return None if self.reads else saved
 
 
 def listed_place(located, key, copy, sha):
@@ -361,11 +360,11 @@ def listed_place(located, key, copy, sha):
 UNCERTAIN = object()
 
 
-def listed_versions(sources, root, files, sums=None, unreadable_too=False):
+def listed_versions(sources, root, files, sums=None, reads=True):
     """([(saved copy, path in the restore, checksum or None)], [paths missing from the
     backup], [paths a list without checksums can't place]) for the files an inventory
-    lists under the restored folders. `unreadable_too`: as for Located."""
-    located = Located(root, sums or {}, unreadable_too)
+    lists under the restored folders. `reads`: as for Located."""
+    located = Located(root, sums or {}, reads)
     chosen, missing, uncertain = [], [], []
     for name, folder in sources:
         try:
@@ -437,6 +436,9 @@ def cloud_users(usb):
     return sorted(p.name for p in folder.iterdir() if is_folder(p) and is_folder(p / 'files', follow=True))
 
 
+ENCRYPTED_START = b'HBEGIN:'  # of a file that Nextcloud encrypted
+
+
 def encrypted_by_nextcloud(folder, sample=200):
     """Nextcloud's server-side encryption starts each file with an "HBEGIN:" header. The
     first `sample` files are read through their open folders (os.fwalk), as the restore
@@ -468,7 +470,7 @@ def encryption_header(name, folder_fd):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
         try:
-            return os.read(fd, 7) == b'HBEGIN:'
+            return os.read(fd, len(ENCRYPTED_START)) == ENCRYPTED_START
         except OSError:
             return False  # a file, counted, that could not be read
     except OSError:

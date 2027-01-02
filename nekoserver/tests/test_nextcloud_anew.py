@@ -29,7 +29,7 @@ import saved_files  # noqa: E402
 from fake_postgres import FakePostgres, PowerCut  # noqa: E402
 from modules import nextcloud as nextcloud_step  # noqa: E402
 from neko_common import cloud_files  # noqa: E402
-from rebuilt_server import DAY, LAST_NIGHT, RebuiltServer, digest, failing_drive, unreadable  # noqa: E402
+from rebuilt_server import DAY, LAST_NIGHT, RebuiltServer, StoppingDrive, digest, failing_drive, unreadable  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 SQL = b'CREATE TABLE oc_users;\nCREATE TABLE oc_calendars;\nCREATE TABLE oc_share;\n'
@@ -197,6 +197,22 @@ class NextcloudAnewTests(unittest.TestCase):
             self.run_once()
         self.assertEqual(self.postgres.databases, {'postgres': 0, 'nextcloud': 0})
 
+    def test_a_file_at_which_the_drive_stops_is_got_past(self):
+        """Nothing reads the files before their copying does."""
+        self.dump(self.server.media / nextcloud_restore.DUMPS_DIR)
+        for number in range(20):
+            (self.server.usb / f'nextcloud/ana/files/{number:02}.odt').write_bytes(b'text')
+        self.installed()
+        stop = mock.patch.object(bring_back.questions, 'ask', return_value=bring_back.RETRY)
+        for tries in range(1, 4):
+            with StoppingDrive(self.server.usb, '03.odt').connected(), stop:
+                with contextlib.suppress(bring_back.StoppedHere):
+                    self.run_once()
+            if steps.Journal(self.config).state(steps.NEXTCLOUD) == steps.BACK:
+                break
+        self.assertEqual(tries, 2)
+        self.assertEqual(len(list((cloud_files(self.config) / 'ana/files').glob('*.odt'))), 20)
+
     def test_a_failing_drive_can_be_tried_again_or_left_out(self):
         self.installed()
         with failing_drive({'map.pdf'}, ['1', '3']), self.assertRaises(bring_back.StoppedHere):
@@ -341,7 +357,7 @@ class NextcloudAnewTests(unittest.TestCase):
                 (self.server.usb / 'nextcloud' / path).write_bytes(b'HBEGIN:cipher')
         self.installed()
         self.run_once()
-        self.assertFalse((cloud_files(self.config) / 'ana').exists())
+        self.assertEqual([p for p in (cloud_files(self.config) / 'ana').rglob('*') if p.is_file()], [])
         self.assertTrue((cloud_files(self.config) / 'ben/files/list.txt').is_file())
         self.assertTrue(any('ana' in line and 'encrypted' in line for line in self.server.said))
 

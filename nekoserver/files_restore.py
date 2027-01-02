@@ -8,7 +8,7 @@ after hours is finished by the next one without copying anything twice."""
 import contextlib
 from dataclasses import dataclass, field
 import os
-from pathlib import Path
+import subprocess
 import time
 from typing import NamedTuple
 
@@ -23,17 +23,16 @@ PART_FILE = '.nekoserver-part'  # the file being copied, in its folder, until it
 SAME_RUN = 86400
 # More files than this that can't be read, anywhere on the drive: it is failing, not only worn in a spot.
 MOST_UNREADABLE = 20
-PROBE = 4096  # bytes read to see whether a file can be
+# Bytes read to see whether the drive still gives any. A smaller file may be kept in memory with its name.
+PROBE = 4096
 CHECK_EVERY = 200  # files between two looks at whether the drive they go to is still the same one
 
 
-# After this many files in a row that can't be read, as many more are tried, spread over the ones that
-# are left: a bad spot costs the files on it, and a drive that gives none of those has failed.
-UNREADABLE_IN_A_ROW = 10
-DRIVES = Path('/sys/dev/block')  # a name here for every drive that is connected (Linux)
+PROBED = 10  # files tried, spread over the ones that are left, while none was read yet
+ASK_SECONDS = 30
 DRIVE_GONE = (
-    "the drive with the backup can't be read any more. Check that it is connected. What was brought back so far stays, "
-    'and the next try goes on from there'
+    "the drive with the backup can't be read any more. Check its cable and that it is connected. What was brought back so "
+    'far stays, and the next try goes on from there'
 )
 DRIVE_FAILED = (
     'the drive with the backup gives no file any more. Check its cable and that it is connected. What was brought back so '
@@ -55,9 +54,10 @@ DRIVE_DROPS = (
     'are back and stay. Connect another backup of these files if you have one. Otherwise clone the whole drive to a new '
     'one. Then try again'
 )
-# In the journal, for each backup (its `place`): the files at which its drive went once, which are
-# read last from then on, and those at which it went a second time, which are left alone.
-DROPPED_AT, NOT_TRIED = 'dropped_at', 'not_tried'
+# In the journal, for each backup (its `place`): {'drive': which one, 'files': {path: how often that
+# drive stopped while it was read}}.
+STOPPED_AT = 'stopped_at'
+TWICE = 2  # so often, and the file is left alone
 
 
 class Unreadable(Exception):
@@ -86,6 +86,7 @@ class Copying:
     size: int = 0
     lost: list = field(default_factory=list)  # paths in the folder they go to
     unreadable: list = field(default_factory=list)  # those of them the drive could not read
+    encrypted: list = field(default_factory=list)  # the paths of those Nextcloud had encrypted
     stopped: RuntimeError | None = None  # why the drive could give nothing more
     unlisted: RuntimeError | None = None  # why not every file it holds is known
 
@@ -110,32 +111,35 @@ def dates_of(root):
         return {}
 
 
+class Encrypted(Exception):
+    """A saved copy that Nextcloud itself encrypted: no backup holds the keys."""
+
+
 class Source:
     """The backup's drive as the files are read from it: it tells a bad spot, which costs the files
-    on it, from a drive that has gone or failed, which stops the restore."""
+    on it, from a drive that has stopped. That drive may still be mounted and answer from memory,
+    so it is asked for a file that must come from the drive itself."""
 
-    def __init__(self, root, drives=DRIVES):
-        device = os.stat(root).st_dev
-        self.connected = drives / f'{os.major(device)}:{os.minor(device)}'
-        self.seen = self.connected.exists()  # a pool or a share has no name of its own there
-        self.failed = 0
+    def __init__(self, root):
+        self.root, self.device = root, os.stat(root).st_dev
+        self.gave = False  # a file of it could be read
+        self.good = None  # ... one that is big enough to be asked for again
 
-    def read(self):
-        self.failed = 0
+    def was_read(self, copy, size):
+        self.gave = True
+        if size >= PROBE:
+            self.good = copy
 
-    def gone(self):
-        return self.seen and not self.connected.exists()
+    def there(self):
+        """The drive is still open where it was: once it is closed, its folder is empty or gone."""
+        try:
+            return os.stat(self.root).st_dev == self.device
+        except OSError:
+            return False
 
-    def unreadable(self, left):
-        """A file of a drive that is there could not be read. Why the restore stops, when the whole
-        drive fails; None for a bad spot. `left`: the saved copies still to be read."""
-        self.failed += 1
-        if self.failed < UNREADABLE_IN_A_ROW:
-            return None
-        if not any(map(can_be_read, spread(left, UNREADABLE_IN_A_ROW))):
-            return DriveFailing(DRIVE_FAILED)
-        self.failed = 0
-        return None
+    def answers(self, left):
+        """The drive still gives a file. `left`: the saved copies still to be read."""
+        return any(map(can_be_read, [self.good] if self.good else spread(left, PROBED)))
 
 
 def spread(rows, count):
@@ -145,53 +149,60 @@ def spread(rows, count):
 
 
 def can_be_read(copy):
-    """The saved copy's beginning can be read."""
+    """The saved copy's beginning comes from the drive, not from what Linux kept of it in memory."""
     try:
         with readable():
             raw = copy.open('rb')
         with raw:
+            os.posix_fadvise(raw.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
             Reading(raw).read(PROBE)
     except Unreadable:
         return False
     return True
 
 
-class Drops:
-    """The files at which a backup's drive went away while they were read, as some USB enclosures do
-    at a bad spot: without this, every try would stop at the same file."""
+def drive_of(root):
+    """Which drive `root` is on, by its serial number; '' when that can't be told."""
 
-    def __init__(self, journal, place):
-        self.journal, self.place = journal, place
+    def said(*asked):
+        done = subprocess.run(asked, capture_output=True, text=True, timeout=ASK_SECONDS, check=False)
+        return done.stdout.split()
 
-    def of(self, name):
-        return list((self.journal.fact(name) or {}).get(self.place, ()))
+    try:
+        source = said('findmnt', '-n', '-v', '-o', 'SOURCE', '--target', str(root))
+        return ' '.join(said('lsblk', '-s', '-n', '-o', 'SERIAL', *source[:1])) if source else ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
 
-    def keep(self, name, paths):
-        self.journal.note(**{name: {**(self.journal.fact(name) or {}), self.place: paths}})
+
+class Stops:
+    """The files at which a backup's drive stopped, as some USB enclosures switch off at a bad spot:
+    without this, every try would stop at the same file."""
+
+    def __init__(self, journal, place, root):
+        self.journal, self.place, self.drive = journal, place, drive_of(root)
+        kept = (journal.fact(STOPPED_AT) or {}).get(place) or {}
+        # Another drive, a clone say, may give them.
+        self.files = dict(kept.get('files') or {}) if kept.get('drive') == self.drive else {}
 
     def in_order(self, rows):
-        """(the files to read, the ones to leave alone): the ones it went at once come last, as the
-        drive may go again there."""
-        once, left_alone = self.of(DROPPED_AT), set(self.of(NOT_TRIED))
-        rows = [(str(row[1]), row) for row in rows]
-        wanted = [(path, row) for path, row in rows if path not in left_alone]
-        wanted.sort(key=lambda pair: once.index(pair[0]) + 1 if pair[0] in once else 0)
-        return [row for _, row in wanted], [path for path, _ in rows if path in left_alone]
+        """(the files to read, the paths to leave alone): one at which the drive stopped once comes
+        last, as the drive may stop again."""
+        rows = list(rows)
+        times = {str(row[1]): self.files.get(str(row[1]), 0) for row in rows}
+        wanted = [row for row in rows if times[str(row[1])] < TWICE]
+        return sorted(wanted, key=lambda row: times[str(row[1])]), [path for path, n in times.items() if n >= TWICE]
 
-    def went_at(self, path, more):
-        """The drive went at `path`. Why the restore stops, or None when it went there before and
-        nothing else is left to read (`more`: whether there is)."""
-        once = self.of(DROPPED_AT)
-        self.keep(DROPPED_AT, [*(other for other in once if other != path), path])
-        if path not in once:
+    def at(self, path, more):
+        """The drive stopped at `path`. Why the restore stops, or None when it stopped there before
+        and nothing else is left to read (`more`: whether there is)."""
+        self.files[path] = self.files.get(path, 0) + 1
+        kept = self.journal.fact(STOPPED_AT) or {}
+        row = {'drive': self.drive, 'files': self.files}
+        self.journal.note(**{STOPPED_AT: {**kept, self.place: row}})
+        if self.files[path] < TWICE:
             return RuntimeError(DRIVE_GONE)
-        self.keep(NOT_TRIED, [*self.of(NOT_TRIED), path])
         return DriveFailing(DRIVE_DROPS) if more else None
-
-
-def try_all_again(journal):
-    """Another drive may be connected for the next try: no file is left alone there."""
-    journal.note(**{NOT_TRIED: {}})
 
 
 class Reading:
@@ -203,6 +214,19 @@ class Reading:
     def read(self, size):
         with readable():
             return self.raw.read(size)
+
+
+class FirstLooked(Reading):
+    """Reading, which refuses a copy that Nextcloud encrypted (Encrypted)."""
+
+    looked = False
+
+    def read(self, size):
+        part = super().read(size)
+        if not self.looked and part.startswith(saved_files.ENCRYPTED_START):
+            raise Encrypted
+        self.looked = True
+        return part
 
 
 @contextlib.contextmanager
@@ -253,7 +277,7 @@ def files_at_last_backup(root, sources, until):
             older = saved_files.newest_with_files(fitting)
             files = older and saved_files.read_inventory(older[0])
         if files:
-            found, missing, _ = saved_files.listed_versions(sources, root, files, sums, unreadable_too=True)
+            found, missing, _ = saved_files.listed_versions(sources, root, files, sums, reads=False)
             return found, missing, []
     unread = []
     newest = saved_files.latest_versions(sources, unread)
@@ -261,58 +285,78 @@ def files_at_last_backup(root, sources, until):
     return rows, [], [path.relative_to(root).as_posix() for path in unread]
 
 
-def bring_from(root, sources, folder, words, log, until, drops):
+def bring_from(root, sources, folder, words, log, until, stops):
     """Every file of the backup at `root` that `folder` lacks, copied into it (`sources`, `until`:
-    as for files_at_last_backup; `drops`: Drops). Returns the Copying, with what this backup could not give: all that
-    was left, when its drive gave nothing more (`stopped`)."""
+    as for files_at_last_backup; `stops`: Stops). Returns the Copying, with what this
+    backup could not give: all that was left, when its drive gave nothing more (`stopped`)."""
     try:
         source = Source(root)
     except OSError:
         return Copying(unlisted=DriveFailing(DRIVE_UNLISTED))
     found, missing, unread = files_at_last_backup(root, sources, until)
     clear_parts(folder, {path.parent for _, path, _ in found})
-    left, left_alone = drops.in_order(row for row in found if not os.path.lexists(folder / row[1]))
+    left, left_alone = stops.in_order(row for row in found if not os.path.lexists(folder / row[1]))
     sizes = [size_of(copy) for copy, _, _ in left]
     work = Copying(total=len(left), whole=sum(sizes))
     work.lost += [path for path in missing if not os.path.lexists(folder / path)] + unread + left_alone
     work.unreadable += left_alone
     if unread:
         work.unlisted = DriveFailing(DRIVE_UNLISTED)
-    if source.gone():
+    if not source.there():
         work.unlisted = RuntimeError(DRIVE_GONE)  # what it seemed to lack may be there
-        return work
-    if not left:
-        return work
-    ensure_room(folder, work.whole, words.what)
-    log(words.started)
-    dates, target = dates_of(root), Destination(folder)
-    try:
-        with said_while(log, lambda: work.said(words.still)):
-            for place, ((copy, path, expected), size) in enumerate(zip(left, sizes), 1):
-                if work.done % CHECK_EVERY == 0:
-                    target.check(work.done)
-                try:
-                    put(copy, target, path, expected, dates.get(copy.relative_to(root).as_posix()))
-                    source.read()
-                except BackupDamaged:
-                    source.read()
-                    work.lost.append(str(path))
-                except Unreadable:
-                    work.lost.append(str(path))
-                    work.unreadable.append(str(path))
-                    rest = left[place:]
-                    if source.gone():
-                        work.stopped = drops.went_at(str(path), bool(rest))
-                    else:
-                        work.stopped = source.unreadable([row[0] for row in rest])
-                    if work.stopped:
-                        work.lost += [str(row[1]) for row in rest]
-                        break
-                work.done, work.size = work.done + 1, work.size + size
-    finally:
-        target.close()
-    os.sync()  # every new name is on the drive before the journal says the files are back
+    elif left:
+        ensure_room(folder, work.whole, words.what)
+        log(words.started)
+        target = Destination(folder)
+        try:
+            with said_while(log, lambda: work.said(words.still)):
+                copied(source, list(zip(left, sizes)), target, work, stops)
+        finally:
+            target.close()
+        os.sync()  # every new name is on the drive before the journal says the files are back
     return work
+
+
+def copied(source, rows, target, work, stops):
+    """Each of `rows` ((saved copy, path, checksum), size) copied to `target`, and counted in `work`,
+    until the drive stops."""
+    dates = dates_of(source.root)
+    failing = None  # the first of the files in a row, up to now, that could not be read
+    for place, ((copy, path, expected), size) in enumerate(rows, 1):
+        if work.done % CHECK_EVERY == 0:
+            target.check(work.done)
+        changed = dates.get(copy.relative_to(source.root).as_posix())
+        if copied_one((copy, target, path, expected, changed), work):
+            source.was_read(copy, size)
+            failing = None
+        else:
+            failing = failing or str(path)
+            rest = [row for row, _ in rows[place:]]
+            if not source.answers([row[0] for row in rest]):
+                # A drive can stop a moment after the file it stopped for.
+                work.stopped = stops.at(failing, bool(rest) or failing != str(path))
+                if work.stopped and not source.gave:
+                    work.stopped = DriveFailing(DRIVE_FAILED)  # another try may get nothing either
+                work.lost += [str(row[1]) for row in rest]
+                return
+        work.done, work.size = work.done + 1, work.size + size
+
+
+def copied_one(file, work):
+    """One file copied (`file`: as put takes it), or counted in `work` as what it is. False when the
+    drive could not read it."""
+    path = file[2]
+    try:
+        put(*file)
+    except BackupDamaged:
+        work.lost.append(str(path))
+    except Encrypted:
+        work.encrypted.append(path)
+    except Unreadable:
+        work.lost.append(str(path))
+        work.unreadable.append(str(path))
+        return False
+    return True
 
 
 def must_be_whole(folder, works):
@@ -349,7 +393,7 @@ def put(copy, target, path, expected, changed):
             with readable():
                 raw = copy.open('rb')
             with raw:
-                copy_checked_into(Reading(raw), folder, PART_FILE, expected, copy)
+                copy_checked_into(FirstLooked(raw), folder, PART_FILE, expected, copy)
             saved_files.original_date(PART_FILE, folder, changed)
             # Never over a file that came there meanwhile: a link fails where a name exists.
             with contextlib.suppress(FileExistsError):

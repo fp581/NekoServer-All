@@ -16,6 +16,7 @@ import backup_secrets
 import files_restore
 import immich_copies
 import questions
+import saved_files
 import snapshot_restore
 
 OLD, NEW = 'a' * 32, 'b' * 32  # the ids of the apps drive that is gone, and of this one
@@ -51,6 +52,52 @@ def failing_drive(names, answers):
         yield asked
 
 
+class StoppingDrive:
+    """A drive, mounted at `root`, that stops when one of the files `bad` is read: from then on it gives
+    nothing, while what Linux kept of it in memory still tells which files there are. `late`: how
+    many more files it gives meanwhile."""
+
+    def __init__(self, root, *bad, late=0):
+        self.root, self.bad, self.late = Path(root), bad, late
+        self.stopped = False
+
+    def read(self, path):
+        path = Path(path)
+        if self.root not in path.parents:
+            return
+        if path.name in self.bad:
+            self.stopped = True
+        elif self.stopped and self.late:
+            self.late -= 1
+            return
+        if self.stopped:
+            raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
+
+    @contextlib.contextmanager
+    def connected(self):
+        real_open, real_sum = Path.open, saved_files.sha256_file
+        real_header = saved_files.encryption_header
+
+        def opened(path, *args, **kwargs):
+            self.read(path)
+            return real_open(path, *args, **kwargs)
+
+        def summed(path):
+            self.read(path)
+            return real_sum(path)
+
+        def header(name, folder):
+            self.read(Path(os.readlink(f'/proc/self/fd/{folder}')) / name)
+            return real_header(name, folder)
+
+        with (
+            mock.patch.object(Path, 'open', opened),
+            mock.patch.object(saved_files, 'sha256_file', summed),
+            mock.patch.object(saved_files, 'encryption_header', header),
+        ):
+            yield self
+
+
 @contextlib.contextmanager
 def unreadable(*places):
     """Nothing at or under these paths can be looked at or read, as on a drive with bad spots."""
@@ -84,6 +131,7 @@ class RebuiltServer:
         for folder in (self.data / 'installer', self.media / 'backups', self.usb, self.home):
             folder.mkdir(parents=True)
         self.plugged_in = False
+        self.drive = 'SERIAL-1'  # of the drive with the backup
         self.said = []
         self.config = {
             'data_mount': str(self.data),
@@ -113,6 +161,8 @@ class RebuiltServer:
 
         with (
             mock.patch.object(capacity, 'look_on_usb', self.look_on_usb),
+            mock.patch.object(files_restore, 'drive_of', lambda root: self.drive),
+            mock.patch.object(files_restore, 'PROBE', 1),  # the files of a test are small
             mock.patch.object(account_store, 'RESTORED', self.home),
             mock.patch.object(account_store.restored_login, '__defaults__', (self.home,)),
             # This server's own backup key: none yet.

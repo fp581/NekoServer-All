@@ -48,7 +48,6 @@ KEYS_BACK = 'nextcloud_keys'  # in the journal: whether the old server's own key
 # phones and computers, saved passwords): without the old ones the old database's can't be read.
 OWN_KEYS = ('secret', 'passwordsalt')
 WAITED = 'nextcloud_waited'  # in the journal: a run ended with Nextcloud waiting for its files
-NOBODY = ()  # what the USB backup drive gives when it holds nobody's files
 WITHOUT_FILES = 'nextcloud_without_files'  # ... and the person said that the files are gone
 LIST_FILE = 'reports/nextcloud-files-not-restored.txt'  # on the apps drive
 DATABASE = 'nextcloud'  # the database and its administrator in Nextcloud's Compose file
@@ -409,36 +408,26 @@ def restore_files(config, until, log, journal):
             everyone = saved_files.cloud_users(root)
         except OSError:
             raise files_restore.DriveFailing(files_restore.DRIVE_UNLISTED) from None
-        people = [person for person in everyone if readable(root, person, log)]
-        if not people:
-            return NOBODY
-        sources = [(f'{person}/files', root / USB_FILES / person / 'files') for person in people]
-        work = files_restore.bring_from(
-            root / USB_FILES, sources, target, FILES, log, until, files_restore.Drops(journal, NEXTCLOUD)
-        )
-        return people, work
+        sources = [(f'{person}/files', root / USB_FILES / person / 'files') for person in everyone]
+        stops = files_restore.Stops(journal, NEXTCLOUD, root)
+        return everyone, files_restore.bring_from(root / USB_FILES, sources, target, FILES, log, until, stops)
 
     found = bring_back.on_usb(config, from_usb)
     if found is None and not journal.fact(WITHOUT_FILES):
         raise RuntimeError(bring_back.UNREADABLE_USB)  # it was there a moment ago
-    if found in (None, NOBODY):
+    people, work = found or ([], None)
+    if not people:
         log(NO_FILES)
         return
-    people, work = found
     for person in people:
         given_to_nextcloud(target / person)
+    for person in sorted({path.parts[0] for path in work.encrypted}):
+        log(filled(ENCRYPTED, person=technical(person)))
     names = Path(config['data_mount']) / LIST_FILE
     files_restore.write_names(names, work.lost)
     if work.lost:
         log(counted(len(work.lost), SOME_LOST, list=technical(str(names))))
     files_restore.must_be_whole(target, [work])
-
-
-def readable(root, person, log):
-    if not saved_files.encrypted_by_nextcloud(root / USB_FILES / person / 'files'):
-        return True
-    log(filled(ENCRYPTED, person=technical(person)))
-    return False
 
 
 def given_to_nextcloud(folder):

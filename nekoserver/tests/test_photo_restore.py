@@ -26,7 +26,7 @@ import immich_restore  # noqa: E402
 import neko_common  # noqa: E402
 import photo_restore  # noqa: E402
 import saved_files  # noqa: E402
-from rebuilt_server import RebuiltServer, digest, unreadable  # noqa: E402
+from rebuilt_server import RebuiltServer, StoppingDrive, digest, unreadable  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 STAMP = '20261220T020000Z'
@@ -195,18 +195,16 @@ class PhotoRestoreTests(unittest.TestCase):
                 self.assertEqual(self.restored(), PHOTOS, (point, cut))
                 self.assertEqual({str(call.args[2]) for call in put.call_args_list}, set(PHOTOS) - whole)
 
-    def bad_spots(self, *names, number=errno.EIO, seen=None):
+    def bad_spots(self, *names):
         """Reading these saved copies fails, as on a drive with a bad spot."""
         real = Path.open
 
         def opened(path, *args, **kwargs):
             raw = real(path, *args, **kwargs)
-            if seen is not None and path.suffix == '.jpg':
-                seen.append(path)
             if path.name in names and str(path).startswith(str(self.server.media)):
                 raw = mock.MagicMock(wraps=raw)
                 raw.__enter__.return_value = raw
-                raw.read.side_effect = OSError(number, 'Input/output error')
+                raw.read.side_effect = OSError(errno.EIO, 'Input/output error')
             return raw
 
         return mock.patch.object(Path, 'open', opened)
@@ -224,57 +222,62 @@ class PhotoRestoreTests(unittest.TestCase):
         with failing, self.assertRaises(OSError):
             self.restore()
 
-    def test_a_drive_that_has_gone_stops_the_restore(self):
-        device = os.stat(self.server.media).st_dev
-        drives = self.server.root / 'drives'
-        connected = drives / f'{os.major(device)}:{os.minor(device)}'
-        connected.mkdir(parents=True)
-        source = files_restore.Source(self.server.media, drives)
-        self.assertFalse(source.gone())
-        connected.rmdir()
-        self.assertTrue(source.gone())
-
-    def dropping(self, *names):
-        """Reading one of these files makes the drive go away, for the rest of the run."""
-        real, went = files_restore.put, []
-
-        def put(copy, *rest):
-            if went or copy.name in names:
-                went.append(copy.name)
-                raise files_restore.Unreadable
-            return real(copy, *rest)
-
-        return mock.patch.multiple(files_restore, put=put), mock.patch.object(
-            files_restore.Source, 'gone', lambda source: bool(went)
-        )
-
-    def try_with(self, *names):
-        """What a try says that it stopped for ('' when it did not)."""
-        put, gone = self.dropping(*names)
-        with put, gone:
+    def try_with(self, *bad, late=0):
+        """What a try says that it stopped for ('' when it did not), the drive stopping at each `bad`."""
+        with StoppingDrive(self.archive, *bad, late=late).connected():
             try:
                 self.restore()
             except RuntimeError as exc:
                 return str(exc)
         return ''
 
-    def test_a_drive_that_goes_at_the_same_file_again_costs_that_file_only(self):
+    def lost(self, photos):
+        return sorted(path[-6:] for path in set(photos) - set(self.restored()))
+
+    def test_a_drive_that_stops_at_the_same_file_again_costs_that_file_only(self):
         photos = self.many(self.archive)
         self.assertEqual(self.try_with('03.jpg'), files_restore.DRIVE_GONE)
         self.assertEqual(len(self.restored()), 3)
         self.assertEqual(self.try_with('03.jpg'), '')  # read last, after all the others
-        self.assertEqual(set(photos) - set(self.restored()), {'upload/ana/03.jpg'})
+        self.assertEqual(self.lost(photos), ['03.jpg'])
         self.assertEqual(self.names.read_text(), 'upload/ana/03.jpg\n')
         self.assertEqual(self.try_with('03.jpg'), '')  # left alone: the drive stays for what comes next
 
-    def test_a_drive_that_goes_at_several_files_offers_the_choices(self):
+    def test_the_file_it_stopped_for_is_the_one_even_when_it_stops_a_little_later(self):
         photos = self.many(self.archive)
-        said = [self.try_with('03.jpg', '07.jpg') for _ in range(3)]
-        self.assertEqual(said, [files_restore.DRIVE_GONE, files_restore.DRIVE_GONE, files_restore.DRIVE_DROPS])
-        self.assertEqual(len(self.restored()), len(photos) - 2)
-        files_restore.try_all_again(steps.Journal(self.config))  # a cloned drive
+        for _ in range(5):
+            if not self.try_with('03.jpg', late=1):
+                break
+        self.assertEqual(self.lost(photos), ['03.jpg'])
+
+    def test_a_damaged_list_of_checksums_changes_nothing_about_that(self):
+        """No saved copy is read only to find out which it is."""
+        photos = self.many(self.archive)
+        (self.archive / neko_common.LEDGER_NAME).write_text('cut off')
+        self.assertEqual(self.try_with('03.jpg'), files_restore.DRIVE_GONE)
+        self.assertEqual(self.try_with('03.jpg'), '')
+        self.assertEqual(self.lost(photos), ['03.jpg'])
+
+    def test_a_drive_that_stops_at_several_files_offers_the_choices_and_comes_to_an_end(self):
+        photos = self.many(self.archive)
+        said = [self.try_with('03.jpg', '07.jpg') for _ in range(4)]
+        gone, drops = files_restore.DRIVE_GONE, files_restore.DRIVE_DROPS
+        self.assertEqual(said, [gone, gone, drops, ''])
+        self.assertEqual(self.lost(photos), ['03.jpg', '07.jpg'])
+
+    def test_another_drive_is_asked_for_the_files_left_alone(self):
+        photos = self.many(self.archive)
+        for _ in range(2):
+            self.try_with('03.jpg')
+        self.server.drive = 'SERIAL-2'
         self.restore()
         self.assertEqual(self.restored(), photos)
+
+    def test_a_drive_that_gives_nothing_at_all_offers_the_choices_at_once(self):
+        photos = self.many(self.archive)
+        said = self.try_with(*[path[-6:] for path in photos])
+        self.assertEqual(said, files_restore.DRIVE_FAILED)
+        self.assertEqual(files_restore.names_in(self.names), len(photos))
 
     def many(self, root, count=40):
         photos = {f'upload/ana/{number:02}.jpg': b'photo %d' % number for number in range(count)}
@@ -324,13 +327,13 @@ class PhotoRestoreTests(unittest.TestCase):
     def test_a_drive_that_went_while_it_was_listed_is_not_taken_for_a_whole_copy(self):
         self.backup(self.archive, PHOTOS)
         with mock.patch.object(files_restore, 'files_at_last_backup', return_value=([], [], [])):
-            with mock.patch.object(files_restore.Source, 'gone', return_value=True, create=True):
+            with mock.patch.object(files_restore.Source, 'there', return_value=False):
                 with self.assertRaisesRegex(RuntimeError, 'connected'):
                     self.restore()
 
     def test_a_bad_spot_over_many_neighbours_costs_only_those(self):
         photos = self.many(self.archive)
-        bad = [f'{number:02}.jpg' for number in range(3, 3 + files_restore.UNREADABLE_IN_A_ROW + 2)]
+        bad = [f'{number:02}.jpg' for number in range(3, 15)]
         with self.bad_spots(*bad):
             self.restore()
         self.assertEqual(set(self.restored()), {path for path in photos if path[-6:] not in bad})
@@ -352,16 +355,13 @@ class PhotoRestoreTests(unittest.TestCase):
             self.assertTrue(immich_restore.photos_back(self.server.ctx, journal, self.library))
         self.assertEqual(journal.state(steps.PHOTOS), steps.BACK)
 
-    def test_a_drive_that_gives_nothing_further_on_either_stops_the_restore(self):
+    def test_what_a_failing_drive_lost_comes_from_another_backup_at_the_next_try(self):
         photos = self.many(self.archive)
         bad = [path[-6:] for path in photos if path[-6:] >= '03.jpg']
-        opened = []
-        with self.bad_spots(*bad, seen=opened), self.assertRaises(RuntimeError) as stopped:
+        with self.bad_spots(*bad), self.assertRaises(files_restore.DriveFailing):
             self.restore()
-        self.assertEqual(str(stopped.exception), files_restore.DRIVE_FAILED)
-        self.assertEqual(len(opened), 3 + 2 * files_restore.UNREADABLE_IN_A_ROW)
         self.assertEqual(files_restore.names_in(self.names), len(bad))
-        self.backup(self.server.usb, photos)  # another backup, connected for the next try
+        self.backup(self.server.usb, photos)
         self.server.plugged_in = True
         with self.bad_spots(*bad):
             self.restore()
