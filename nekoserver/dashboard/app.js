@@ -4574,18 +4574,8 @@ function nestBackupCard(c) {
   // The message of a backup that did not fit says all of it: that the space is full, what was
   // saved separately, and what to do (nest/client.rs failed_with).
   const saidFull = status.state === 'failed' && status.error_kind === 'storage_full' && !!text(status.message);
-  const saved = object(status.always_saved);
-  if (!saidFull && numeric(saved.at) && saved.at > (lastAt || 0)) {
-    card.append(
-      el(
-        'p',
-        'reason',
-        filled(
-          'Your space was too full for everything. The backup of {when} saved only what your apps need to come back, not your photos or other files. See Always included below.',
-          { when: when(saved.at) }
-        )
-      )
-    );
+  if (!saidFull) {
+    card.append(...nestSavedOnlyLine(status, lastAt));
   }
   card.append(...nestUsage(object(status.usage), nestUsedWords(object(status.usage), nest), null, saidFull));
   const run = keyed(
@@ -4615,6 +4605,19 @@ function nestBackupCard(c) {
   }
   card.append(nestShareHelp(nest, check), nestVisibleHelp(nest));
   return card;
+}
+/* The line for a backup that had room only for what the apps need to come back: shown while
+   that backup is newer than the last complete one. */
+function nestSavedOnlyLine(status, lastAt) {
+  const saved = object(status.always_saved);
+  if (!numeric(saved.at) || saved.at <= (lastAt || 0)) {
+    return [];
+  }
+  const words = filled(
+    'Your space was too full for everything. The backup of {when} saved only what your apps need to come back, not your photos or other files. See Always included below.',
+    { when: when(saved.at) }
+  );
+  return [el('p', 'reason', words)];
 }
 /* How much of this home's space at its nest is used, as the last backup measured it. */
 function nestUsedWords(used, nest) {
