@@ -46,7 +46,7 @@ def command_failed(argv, said):
     )
 
 
-VERSION = '2.0.1-rc.1'
+VERSION = '2.0.1-rc.2'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
