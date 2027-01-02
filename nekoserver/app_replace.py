@@ -76,9 +76,7 @@ class Older:
 
     @property
     def made(self):
-        if self.night:
-            return self.night.made
-        return self.immich.made.timestamp() if self.immich else self.nextcloud
+        return bring_back.newest_made(self)
 
 
 # ---- What could be replaced ---------------------------------------------------------------
@@ -199,49 +197,45 @@ def aside_of(folder, journal):
     return folder.with_name(f'{folder.name}.before-{journal.fact(STAMP)}')
 
 
+def containers_of(app, run, *more):
+    """The ids of the app's containers that run (`more`: of every one, with '--all')."""
+    listing = ['docker', 'ps', '-q', *more, '--filter', f'label=com.docker.compose.project=neko-{app}']
+    return run(listing, capture_output=True, text=True, timeout=LIST_SECONDS, check=True).stdout.split()
+
+
 def stopped(app, run=subprocess.run):
     """The app's containers stopped, each given time to close its database. RuntimeError when one
     still runs."""
-    listing = ['docker', 'ps', '-q', '--filter', f'label=com.docker.compose.project=neko-{app}']
-
-    def running():
-        return run(listing, capture_output=True, text=True, timeout=LIST_SECONDS, check=True).stdout.split()
-
-    ids = running()
+    ids = containers_of(app, run)
     if ids:
         stop = ['docker', 'stop', '--time', str(STOP_GRACE), *ids]
         run(stop, capture_output=True, text=True, timeout=STOP_SECONDS, check=False)
-        if running():
+        if containers_of(app, run):
             raise RuntimeError(filled(STILL_RUNS, app=app_named(app)))
 
 
 def containers_removed(app, run=subprocess.run):
     """The stopped app's containers removed: a restart from the dashboard would start the old one,
     with the network it had. Setup makes them anew from the app's Compose file."""
-    listing = ['docker', 'ps', '-aq', '--filter', f'label=com.docker.compose.project=neko-{app}']
-    ids = run(listing, capture_output=True, text=True, timeout=LIST_SECONDS, check=True).stdout.split()
-    if (
-        ids
-        and run(['docker', 'rm', *ids], capture_output=True, text=True, timeout=STOP_SECONDS, check=False).returncode
-    ):
+    ids = containers_of(app, run, '--all')
+    if not ids:
+        return
+    removed = run(['docker', 'rm', *ids], capture_output=True, text=True, timeout=STOP_SECONDS, check=False)
+    if removed.returncode:
         raise RuntimeError(filled(NOT_REMOVED, app=app_named(app)))
 
 
 def moved(folder, to):
     """Everything in `folder` moved into `to`, beside it and on the same drive: for an app installed
     on a drive of its own, `folder` is the one on that drive (app_restore.folders), not the apps
-    drive's, where it is mounted. It stays, empty, as what is mounted. Run again after a power cut, it
-    moves what is left; never over anything."""
+    drive's, where it is mounted. It stays, empty, as what is mounted."""
     if not folder.is_dir():
         return
     was = folder.lstat()
     to.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chown(to, was.st_uid, was.st_gid, follow_symlinks=False)
     os.chmod(to, stat.S_IMODE(was.st_mode))
-    for item in sorted(folder.iterdir()):
-        if os.path.lexists(to / item.name):
-            raise RuntimeError(filled(app_restore.ALREADY_THERE, path=technical(str(to / item.name))))
-        os.rename(item, to / item.name)
+    app_restore.contents_moved(folder, to)
     app_restore.synced(to)
     app_restore.synced(folder)
 

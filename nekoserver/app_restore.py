@@ -81,15 +81,20 @@ def staged(night, app, stage, account, log):
     return stage / held
 
 
-def placed(source, target):
-    """Everything in the staged folder `source` moved into the app's own folder `target`, which
-    may be a drive's mount and so can't itself be replaced. Run again after a power cut, it moves
-    what is left. Nothing that is there already is written over."""
-    ensure_directory(target, 0o750)
+def contents_moved(source, target):
+    """Everything in `source` moved into the folder `target` on the same drive. Nothing that is there
+    already is written over. Run again after a power cut, it moves what is left."""
     for item in sorted(source.iterdir()):
         if os.path.lexists(target / item.name):
             raise RuntimeError(filled(ALREADY_THERE, path=technical(str(target / item.name))))
         os.rename(item, target / item.name)
+
+
+def placed(source, target):
+    """Everything in the staged folder `source` moved into the app's own folder `target`, which
+    may be a drive's mount and so can't itself be replaced."""
+    ensure_directory(target, 0o750)
+    contents_moved(source, target)
     was = source.lstat()
     os.chown(target, was.st_uid, was.st_gid, follow_symlinks=False)
     os.chmod(target, stat.S_IMODE(was.st_mode))

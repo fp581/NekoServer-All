@@ -423,7 +423,7 @@ class StoppedTests(unittest.TestCase):
 
             def run(argv, **how):
                 commands.append((argv[1], (here / 'downloads').exists()))
-                listed = 'abc\ndef\n' if '-aq' in argv else ''
+                listed = 'abc\ndef\n' if '--all' in argv else ''
                 return SimpleNamespace(stdout=listed, returncode=refused.pop() if argv[1] == 'rm' and refused else 0)
 
             journal = mock.Mock(fact=lambda name: 'S')

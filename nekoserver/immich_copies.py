@@ -87,14 +87,13 @@ def newest_in(folder, usable, accepted=None):
 
 def newest_on_usb(config, usable, accepted=None):
     """newest_in the USB backup drive the settings name, which is only read."""
-    from modules.capacity import look_on_usb
+    from modules.capacity import look_on_chosen_usb
 
     def look(root):
         found = newest_in(root / FOLDER, usable, accepted)
         return found and found._replace(path=found.path.relative_to(root), on_usb=True)
 
-    photos = config.get('photos') or {}
-    return look_on_usb(photos.get('external_backup_uuid', ''), photos.get('external_backup_fstype', 'ext4'), look)
+    return look_on_chosen_usb(config, look)
 
 
 def newest(config, usable, accepted=None):

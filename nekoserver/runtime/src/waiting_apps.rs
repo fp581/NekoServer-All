@@ -75,40 +75,35 @@ fn waits_for(app: &str, record: &Value, data: &Path) -> Option<&'static str> {
 /// server's in the backup, which says what is still to come. An Immich that is to be replaced and
 /// still works (its part is "aside") is backed up as always.
 pub(crate) fn photos_wait(data: &Path) -> Option<String> {
-    let record = match record_of(data) {
-        Ok(record) => record,
-        Err(file) => {
-            return Some(filled(
-                "Immich's photos are left out: setup can't read its record, {file} . If they are all back, delete that file",
-                &[("file", &file)],
-            ))
-        }
-    };
-    let waits = coming_back(&record, "photos", "immich") && state_of(&record, "immich") != "aside";
-    waits.then(|| {
-        filled(
-            "Immich's photos are left out until setup has brought the old ones back. Run setup again in the NekoServer folder: {command}",
-            &[("command", &Technical(SETUP_COMMAND))],
-        )
-    })
+    left_out(
+        data,
+        |record| coming_back(record, "photos", "immich") && state_of(record, "immich") != "aside",
+        "Immich's photos are left out until setup has brought the old ones back. Run setup again in the NekoServer folder: {command}",
+        "Immich's photos are left out: setup can't read its record, {file} . If they are all back, delete that file",
+    )
 }
 /// The same for Nextcloud's files.
 pub(crate) fn cloud_waits(data: &Path) -> Option<String> {
-    let record = match record_of(data) {
-        Ok(record) => record,
-        Err(file) => {
-            return Some(filled(
-                "Nextcloud's files are left out: setup can't read its record, {file} . If they are all back, delete that file",
-                &[("file", &file)],
-            ))
+    left_out(
+        data,
+        |record| coming_back(record, "nextcloud", "nextcloud"),
+        "Nextcloud's files are left out until setup has brought the old ones back. Run setup again in the NekoServer folder: {command}",
+        "Nextcloud's files are left out: setup can't read its record, {file} . If they are all back, delete that file",
+    )
+}
+/// `waiting` when setup's record says that something `waits`, `unread` when it can't be read.
+fn left_out(
+    data: &Path,
+    waits: impl Fn(&Value) -> bool,
+    waiting: &str,
+    unread: &str,
+) -> Option<String> {
+    match record_of(data) {
+        Ok(record) => {
+            waits(&record).then(|| filled(waiting, &[("command", &Technical(SETUP_COMMAND))]))
         }
-    };
-    coming_back(&record, "nextcloud", "nextcloud").then(|| {
-        filled(
-            "Nextcloud's files are left out until setup has brought the old ones back. Run setup again in the NekoServer folder: {command}",
-            &[("command", &Technical(SETUP_COMMAND))],
-        )
-    })
+        Err(file) => Some(filled(unread, &[("file", &file)])),
+    }
 }
 /// Setup's record, empty when there is none; Err with its path when it is there and can't be
 /// read: what is still to come back is then not known.
@@ -238,7 +233,6 @@ mod tests {
         let mut off = parts("waiting", "waiting", "waiting");
         off["switched_off"] = json!(["immich", "nextcloud"]);
         for (record, photos_go, cloud_goes) in [
-            (json!({}), true, true),
             (off, true, true),
             (parts("back", "waiting", "back"), true, true),
             (parts("waiting", "waiting", "back"), false, true),

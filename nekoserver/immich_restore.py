@@ -9,6 +9,7 @@ says how far it is, so a run cut off anywhere is finished by the next one. RECOV
 same commands for doing it by hand."""
 
 import contextlib
+from functools import partial
 import hashlib
 import os
 from pathlib import Path
@@ -24,7 +25,6 @@ import guided_setup
 import immich_copies
 import nextcloud_restore
 import photo_restore
-import questions
 from bring_back_journal import ASIDE, BACK, HAS_DATA, IMMICH, PHOTOS, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import app_named, ensure_directory, ensure_room, json_object, photo_library, safe_path
 from postgres_copy import COPY_CHANGED, Postgres
@@ -118,7 +118,8 @@ def photos_back(ctx, journal, upload):
     if journal.state(PHOTOS) == WAITING and photos_there(upload) and not replacing:
         journal.set(PHOTOS, BACK)  # put back by hand meanwhile
         return True
-    if not photo_restore.sources(ctx.config, lambda look: bring_back.on_usb(ctx.config, look)):
+    on_usb = partial(bring_back.on_usb, ctx.config)
+    if not photo_restore.sources(ctx.config, on_usb):
         if not replacing:
             return False
         if not old_photos_settled(ctx.config, journal):
@@ -130,7 +131,7 @@ def photos_back(ctx, journal, upload):
     made = immich_copies.made_at(journal.fact(COPY)['name']).timestamp() if replacing else None
     until = files_restore.last_list(journal, made)
     try:
-        photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look), until, journal)
+        photo_restore.restore(ctx.config, ctx.log, on_usb, until, journal)
     except files_restore.DriveFailing as failing:
         bring_back.go_on_with_losses(ctx, journal, IMMICH, str(failing), photo_restore.LIST_FILE)
     journal.set(PHOTOS, BACK)
@@ -168,24 +169,20 @@ def old_photos_settled(config, journal):
 def wait_before_replacing(config, journal):
     """Why an Immich that is to be replaced goes on for now, or None when the old one's photos are
     here or a backup of them is. At a later run that finds neither, the person can go on."""
-    if photo_restore.sources(config, lambda look: bring_back.on_usb(config, look)) or old_photos_settled(
-        config, journal
-    ):
+    if photo_restore.sources(config, partial(bring_back.on_usb, config)) or old_photos_settled(config, journal):
         return None
-    if journal.fact(WAITED) and questions.yes_no('immich_replace_without_photos'):
+    if bring_back.said_gone(journal, WAITED, 'immich_replace_without_photos'):
         journal.note(**{WITHOUT_PHOTOS: True})
         return None
-    journal.note(**{WAITED: True})
     return GOES_ON
 
 
 def wait_for_photos(journal):
     """No backup of the photos is connected: Immich is not started, or, at a later run that finds
     none either, started empty when the person says the photos are gone."""
-    if journal.fact(WAITED) and questions.yes_no('immich_without_photos'):
+    if bring_back.said_gone(journal, WAITED, 'immich_without_photos'):
         go_on_empty(journal, NO_PHOTOS)
         return None
-    journal.note(**{WAITED: True})
     return {'status': 'needs_setup', 'reason': PHOTOS_FIRST_SAID}
 
 

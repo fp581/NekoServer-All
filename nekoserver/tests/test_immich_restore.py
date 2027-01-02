@@ -76,7 +76,7 @@ class ImmichRestoreTests(unittest.TestCase):
             self.server.in_place(),
             mock.patch.object(immich_restore.guided_setup, 'interactive', return_value=interactive),
             mock.patch.object(immich_restore, 'load', lambda *args: real(*args, run=self.postgres)),
-            mock.patch.object(immich_restore.questions, 'yes_no', return_value=answer) as self.asked,
+            mock.patch.object(bring_back.questions, 'yes_no', return_value=answer) as self.asked,
         ):
             waiting = immich_restore.before_first_start(self.server.ctx, BASE, self.upload, installed)
         return waiting, steps.Journal(self.config).state(steps.IMMICH)

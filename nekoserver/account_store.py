@@ -609,6 +609,7 @@ def existing_login(config, app, value, prompt, password_prompt, output, on_page=
 # Where the backups keep the lists of app passwords on the HDD (recovery_wizard.py
 # MONTHLY_DIR and PASSWORD_LISTS: each list is <run>/secrets.tar.cms). Only looked at here:
 # the recovery menu itself is started by  install.sh --recover  alone.
+LOGIN_PLAN = ('media', 'photos', 'nextcloud')  # the steps of setup whose apps have a login
 PASSWORD_LIST_FOLDERS = ('backups/monthly', 'backups/password-lists')
 
 
@@ -945,7 +946,7 @@ def ask_ahead(config, prompt=input, password_prompt=getpass.getpass, output=prin
         stored = load(config)
     except RuntimeError:
         return  # a store that cannot be read is said by the accounts step itself
-    apps = [app for app in selected(config, ('media', 'photos', 'nextcloud')) if app not in stored['apps']]
+    apps = [app for app in selected(config, LOGIN_PLAN) if app not in stored['apps']]
     others = others_wanted(config)
     backup = backup_wanted()
     if not apps and not others and not backup:

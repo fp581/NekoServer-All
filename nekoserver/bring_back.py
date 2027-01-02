@@ -172,10 +172,15 @@ class Found:
 
     @property
     def made(self):
-        """When the newest thing it brings back was saved: the night first, as most apps are in it."""
-        if self.night:
-            return self.night.made
-        return self.immich.made.timestamp() if self.immich else self.nextcloud
+        return newest_made(self)
+
+
+def newest_made(held):
+    """When the newest thing that `held` (Found, or app_replace.Older) brings back was saved: the
+    night first, as most apps are in it."""
+    if held.night:
+        return held.night.made
+    return held.immich.made.timestamp() if held.immich else held.nextcloud
 
 
 def runs_in(folder, named, needs):
@@ -217,6 +222,22 @@ def with_origin(run):
     return replace(run, origin=backup_origin.recorded_origin(run.path))
 
 
+def media_nights(config):
+    """The nightly app backups on the media drive, newest first."""
+    return runs_in(Path(config['media_mount']) / NIGHTS, NIGHT, backup_origin.MANIFEST)
+
+
+def usb_nights(root):
+    """The sealed ones on the USB backup drive, whose folder is `root`."""
+    return runs_in(root / backup_secrets.USB_APP_SETTINGS, NIGHT, backup_secrets.APP_ARCHIVE)
+
+
+def media_password_lists(config):
+    """The encrypted lists of app passwords on the media drive, newest first."""
+    media = Path(config['media_mount'])
+    return password_lists_in(*(media / folder for folder in account_store.PASSWORD_LIST_FOLDERS))
+
+
 def password_lists_in(*folders):
     """The encrypted lists of app passwords in `folders`, newest first."""
     runs = [run for folder in folders for run in runs_in(folder, LIST, backup_secrets.ARCHIVE_NAME)]
@@ -227,7 +248,7 @@ def on_usb(config, look):
     """What `look` finds on the USB backup drive the settings name, given its folder; None
     when it isn't connected. The drive is only read. An OSError of `look` itself (a drive that
     filled up, say) is raised as it is, never taken for a drive that isn't there."""
-    from modules.capacity import look_on_usb
+    from modules.capacity import look_on_chosen_usb
 
     failed = []
 
@@ -238,8 +259,7 @@ def on_usb(config, look):
             failed.append(exc)
             return None
 
-    photos = config.get('photos') or {}
-    found = look_on_usb(photos.get('external_backup_uuid', ''), photos.get('external_backup_fstype', 'ext4'), looked)
+    found = look_on_chosen_usb(config, looked)
     if failed:
         raise failed[0]
     return found
@@ -251,9 +271,8 @@ def newest_on_usb(config, now=None):
     from_the_old_drive."""
 
     def look(root):
-        nights = runs_in(root / backup_secrets.USB_APP_SETTINGS, NIGHT, backup_secrets.APP_ARCHIVE)
         found = (
-            from_the_old_drive(config, APPS_KIND, nights, now),
+            from_the_old_drive(config, APPS_KIND, usb_nights(root), now),
             from_the_old_drive(config, LISTS_KIND, password_lists_in(root / USB_LISTS), now),
         )
         newest = [with_origin(runs[0]) if runs else None for runs in found]
@@ -330,8 +349,7 @@ def night_for(config, fresh, usb_night, now=None):
     """The newest night from before the drive change that holds one of the `fresh` apps: the
     media drive's, else the USB backup drive's (which apps that one holds shows only once it
     is opened)."""
-    nights = runs_in(Path(config['media_mount']) / NIGHTS, NIGHT, backup_origin.MANIFEST)
-    for night in from_the_old_drive(config, APPS_KIND, nights, now):
+    for night in from_the_old_drive(config, APPS_KIND, media_nights(config), now):
         if apps_in(night) & set(fresh):
             return with_origin(night)
     return usb_night()
@@ -373,8 +391,6 @@ def found(config, now=None):
 
     night = night_for(config, fresh, lambda: usb_runs()[0], now) if fresh else None
     held = set(fresh) if night is None or night.on_usb else apps_in(night)
-    media = Path(config['media_mount'])
-    lists = password_lists_in(*(media / folder for folder in account_store.PASSWORD_LIST_FOLDERS))
     immich_is_new = needs_database(config)
     copy = immich_copy(config) if immich_is_new else None
     nextcloud_made, nextcloud_copy = nextcloud_backup(config)
@@ -392,7 +408,7 @@ def found(config, now=None):
     )
     if not result.anything:
         return result
-    old = from_the_old_drive(config, LISTS_KIND, lists, now)
+    old = from_the_old_drive(config, LISTS_KIND, media_password_lists(config), now)
     return replace(result, password_list=with_origin(old[0]) if old else usb_runs()[1])
 
 
@@ -649,7 +665,7 @@ def back_and_empty(config, journal):
     """(the media apps that are back, the apps that start empty). Immich and Nextcloud get their
     old logins in their own steps."""
     states = journal.parts()
-    chosen = {account.split('_')[0] for account in account_store.selected(config, ('media', 'photos', 'nextcloud'))}
+    chosen = {account.split('_')[0] for account in account_store.selected(config, account_store.LOGIN_PLAN)}
     back = sorted(app for app in chosen if states.get(app) == BACK and app not in OWN_STEP)
     return back, sorted(app for app in chosen if states.get(app) != BACK and app not in journal.unfinished())
 
@@ -704,7 +720,7 @@ def settle(config):
     if not journal.answer or not journal.fact(DONE) or journal.fact(SETTLED):
         return
     logins_work = not account_store.enabled(config) or old_logins.settled(
-        config, account_store.selected(config, ('media', 'photos', 'nextcloud'))
+        config, account_store.selected(config, account_store.LOGIN_PLAN)
     )
     whole = (
         set(journal.parts().values()) <= {BACK, NOT_HELD}
@@ -727,16 +743,13 @@ def still_in_older_nights(config, journal):
     old backups lets every one of them go, not only the night that was brought back. A night on
     the USB backup drive that was not opened can't be told, so it counts, and so does a USB
     backup drive that is not connected."""
-    nights = from_the_old_drive(
-        config, APPS_KIND, runs_in(Path(config['media_mount']) / NIGHTS, NIGHT, backup_origin.MANIFEST)
-    )
+    nights = from_the_old_drive(config, APPS_KIND, media_nights(config))
     if any((apps_in(night) & set(account_store.APPS)) - apps_back(config) for night in nights):
         return True
     known = {night.path.name for night in nights} | {(journal.fact(NIGHT_USED) or {}).get('name')}
 
     def unopened(root):
-        sealed = runs_in(root / backup_secrets.USB_APP_SETTINGS, NIGHT, backup_secrets.APP_ARCHIVE)
-        return any(night.path.name not in known for night in from_the_old_drive(config, APPS_KIND, sealed))
+        return any(night.path.name not in known for night in from_the_old_drive(config, APPS_KIND, usb_nights(root)))
 
     if not (config.get('photos') or {}).get('external_backup_uuid'):
         return False  # this server has no USB backup drive
@@ -763,16 +776,13 @@ def older_night(config, unmarked=False):
     also while no backup job has written this drive's own id yet."""
     if backup_origin.apps_now(config) is None and not unmarked:
         return None
-    nights = runs_in(Path(config['media_mount']) / NIGHTS, NIGHT, backup_origin.MANIFEST)
-    older = from_the_old_drive(config, APPS_KIND, nights)
+    older = from_the_old_drive(config, APPS_KIND, media_nights(config))
     return with_origin(older[0]) if older else None
 
 
 def older_list(config):
     """The newest encrypted list of app passwords of an earlier apps drive, or None."""
-    media = Path(config['media_mount'])
-    lists = password_lists_in(*(media / folder for folder in account_store.PASSWORD_LIST_FOLDERS))
-    older = from_the_old_drive(config, LISTS_KIND, lists)
+    older = from_the_old_drive(config, LISTS_KIND, media_password_lists(config))
     return with_origin(older[0]) if older else newest_on_usb(config)[1]
 
 
@@ -806,6 +816,15 @@ def go_on_without(ctx, failed, keeps_its_data=False):
         ctx.log(filled(NOT_BACK, part=name, why=why.rstrip('.')))
     if not questions.yes_no('bring_back_without', parts=listed(names), variant='kept' if keeps_its_data else 'empty'):
         raise StoppedHere(filled(STOPPED_HERE, parts=listed(names)))
+
+
+def said_gone(journal, waited, question):
+    """What an app waits for is gone for good, as the person says. Asked from the second run on that
+    does not find it: the first one only notes that (`waited`)."""
+    if journal.fact(waited) and questions.yes_no(question):
+        return True
+    journal.note(**{waited: True})
+    return False
 
 
 def given_up(ctx, journal, part, exc):

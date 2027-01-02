@@ -39,11 +39,11 @@ def run(ctx):
         ctx.log('This run only looked: no app account was set up or changed.')
         return
     verify_storage(ctx.config)
-    apps = account_store.selected(ctx.config, getattr(ctx, 'plan', ('media', 'photos', 'nextcloud')))
+    apps = account_store.selected(ctx.config, getattr(ctx, 'plan', account_store.LOGIN_PLAN))
     if not apps:
         # Only this step is running (the accounts profile, or a retry): every app set up
         # in the settings, never an app switched off since (its saved login stays saved).
-        apps = account_store.selected(ctx.config, ('media', 'photos', 'nextcloud'))
+        apps = account_store.selected(ctx.config, account_store.LOGIN_PLAN)
     failures = {}
     with lock(ctx.config):
         pending = account_setup.provision(ctx.config, apps, output=ctx.log, failures=failures)

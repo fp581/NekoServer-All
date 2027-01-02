@@ -262,6 +262,12 @@ def look_on_usb(uuid, fstype, look, lock=USB_LOCK):
         os.close(fd)
 
 
+def look_on_chosen_usb(config, look):
+    """look_on_usb for the USB backup drive that the settings name."""
+    photos = config.get('photos') or {}
+    return look_on_usb(photos.get('external_backup_uuid', ''), photos.get('external_backup_fstype', 'ext4'), look)
+
+
 def opened_usb(uuid, fstype, look):
     """look_on_usb's look, with the USB lock held."""
     try:
