@@ -16,15 +16,15 @@ const RECORD: &str = "installer/bring-back.json";
 const FORMAT: &str = "neko-bring-back-v1";
 const RECORD_LIMIT: usize = 1_000_000;
 /// The states of a part that setup still has to bring back.
-const UNFINISHED: [&str; 2] = ["waiting", "placing"];
+const TO_BRING_BACK: [&str; 2] = ["waiting", "placing"];
 /// The states of an app that does not run.
 const DOWN: [&str; 4] = ["exited", "created", "dead", "missing"];
 /// The field of an app's row that says what it waits for.
 pub(crate) const WAITS_FOR: &str = "waits_for";
-const VPN: &str = "vpn";
-const PHOTOS: &str = "photos";
-const FILES: &str = "files";
-const SETUP: &str = "setup";
+const FOR_VPN: &str = "vpn";
+const FOR_PHOTOS: &str = "photos";
+const FOR_FILES: &str = "files";
+const FOR_SETUP: &str = "setup";
 
 /// Marks the apps that are down and wait for the person (WAITS_FOR). `data`: the apps drive.
 pub(crate) fn mark(apps: &mut Value, data: &Path) {
@@ -43,25 +43,25 @@ pub(crate) fn mark(apps: &mut Value, data: &Path) {
 }
 fn waits_for(app: &str, record: &Value, data: &Path) -> Option<&'static str> {
     let state = record["parts"][app]["state"].as_str()?;
-    let unfinished = UNFINISHED.contains(&state);
+    let unfinished = TO_BRING_BACK.contains(&state);
     match app {
         // As setup decides it (download_vpn.py held).
         "qbittorrent" => (state == "back"
             && record["vpn_needed"] == true
             && download_vpn::kept(data).is_none()
             && download_vpn::wanted(data) != Some(false))
-        .then_some(VPN),
+        .then_some(FOR_VPN),
         "immich" if unfinished => Some(if record["immich_waited"] == true {
-            PHOTOS
+            FOR_PHOTOS
         } else {
-            SETUP
+            FOR_SETUP
         }),
         "nextcloud" if unfinished => {
             let gone = record["nextcloud_without_files"] == true;
             Some(if record["nextcloud_waited"] == true && !gone {
-                FILES
+                FOR_FILES
             } else {
-                SETUP
+                FOR_SETUP
             })
         }
         _ => None,
@@ -70,20 +70,20 @@ fn waits_for(app: &str, record: &Value, data: &Path) -> Option<&'static str> {
 /// Whether qBittorrent waits for its VPN: its alert then speaks for the VPN's own.
 pub(crate) fn for_the_vpn(apps: &Value) -> bool {
     let mut rows = apps.as_array().into_iter().flatten();
-    rows.any(|app| app[WAITS_FOR] == VPN)
+    rows.any(|app| app[WAITS_FOR] == FOR_VPN)
 }
 /// The title and the advice of a waiting app's alert; None for an app that waits for nothing.
 pub(crate) fn said(app: &Value) -> Option<(String, String)> {
     let (title, detail) = match app[WAITS_FOR].as_str()? {
-        VPN => (
+        FOR_VPN => (
             "{name} waits for your VPN file",
             "Your old server downloaded through a VPN, and its VPN file did not come back from the backup. Add the file on the Apps page, in the card Downloads through a VPN, and {name} starts again. To download without the VPN, select Switch VPN off there.",
         ),
-        PHOTOS => (
+        FOR_PHOTOS => (
             "{name} waits for your old photos",
             "Your albums and people are in the backup, but setup found no backup of the photos themselves. Connect your USB backup drive, then run setup again in the NekoServer folder: {command}. If you have no backup of the photos, setup asks whether to start {name} without them.",
         ),
-        FILES => (
+        FOR_FILES => (
             "{name} waits for your old files",
             "Your accounts, calendars, contacts and shares are in the backup, but the USB backup drive with the files is not connected. Connect it, then run setup again in the NekoServer folder: {command}. If the files are gone, setup asks whether to go on without them.",
         ),
