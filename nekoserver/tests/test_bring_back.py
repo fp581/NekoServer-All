@@ -260,6 +260,21 @@ class StepTests(unittest.TestCase):
             self.assertEqual(self.asked, [])
         self.assertEqual(self.server.settings('sonarr'), {})
 
+    def test_a_record_that_cannot_be_read_is_said_and_never_written_over(self):
+        record = self.server.data / steps.FILE
+        record.write_text('{"format": "neko-br')
+        self.assertIsNone(self.run_step())
+        self.assertIn(str(record), self.said[-1])
+        bring_back.settle(self.config)
+        self.assertEqual(record.read_text(), '{"format": "neko-br')
+        self.with_backups()  # an app that is not back yet would start empty
+        with self.assertRaisesRegex(RuntimeError, 'delete that file'):
+            self.run_step()
+        self.assertEqual(self.asked, [])
+        record.unlink()
+        self.assertIsNone(self.run_step())
+        self.assert_everything_is_back()
+
     def test_after_a_no_the_next_question_waits_until_the_drive_is_marked(self):
         self.healthy_and_never_marked()  # but on a drive made after those nights
         self.answers['bring_back'] = False

@@ -60,7 +60,7 @@ from neko_common import (
     verify_storage,
 )
 from still_working import said_while
-from translatable import counted, filled, listed
+from translatable import counted, filled, listed, technical
 
 NIGHTS = 'backups/media-applications'  # the nightly app backups, on the media drive (app_snapshot.rs)
 NIGHT = re.compile(r'snapshot-(\d+)-\d+', re.ASCII)
@@ -118,6 +118,13 @@ NOT_BACK = '{part}: not brought back, because {why}.'
 STOPPED_HERE = (
     'Setup stops here, so nothing starts empty: {parts}. The backup is not changed. Fix the problem named above, then '
     'try again.'
+)
+
+
+RECORD_DAMAGED = (
+    "Setup can't read its record of what it brings back from your old server, {file} . Until that is solved, the backups "
+    'leave out Immich\'s photos and Nextcloud\'s files. If all your old apps, photos and files are back, delete that file '
+    'and run setup again. If something is still missing, get it back first, as RECOVERY.md says.'
 )
 
 
@@ -394,6 +401,12 @@ def run(ctx):
     import app_replace
 
     journal = Journal(ctx.config)
+    if journal.damaged:
+        why = filled(RECORD_DAMAGED, file=technical(str(journal.path)))
+        if found(ctx.config).anything:
+            raise RuntimeError(why)  # an app would start empty, or with half of its files
+        ctx.log(why)
+        return None
     if journal.answer is None:
         waiting = begin(ctx, journal)
         if waiting:
@@ -679,6 +692,8 @@ def settle(config):
     the old drive's backups may go once every app is back as well. Until then they are kept,
     whatever number of backups the settings ask for (backup_origin.py)."""
     journal = Journal(config)
+    if journal.damaged:
+        return
     off = [app for app, on in ((IMMICH, immich_wanted), (NEXTCLOUD, nextcloud_enabled)) if not on(config)]
     if journal.parts() and journal.fact(SWITCHED_OFF) != off:
         journal.note(**{SWITCHED_OFF: off})

@@ -9,7 +9,7 @@ use crate::{
     words::{filled, sentences, Technical},
 };
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{fs, io::ErrorKind, path::Path};
 
 /// Setup's record, on the apps drive.
 const RECORD: &str = "installer/bring-back.json";
@@ -75,7 +75,15 @@ fn waits_for(app: &str, record: &Value, data: &Path) -> Option<&'static str> {
 /// server's in the backup, which says what is still to come. An Immich that is to be replaced and
 /// still works (its part is "aside") is backed up as always.
 pub(crate) fn photos_wait(data: &Path) -> Option<String> {
-    let record = common::json(&data.join(RECORD), RECORD_LIMIT);
+    let record = match record_of(data) {
+        Ok(record) => record,
+        Err(file) => {
+            return Some(filled(
+                "Immich's photos are left out: setup can't read its record, {file} . If they are all back, delete that file",
+                &[("file", &file)],
+            ))
+        }
+    };
     let waits = coming_back(&record, "photos", "immich") && state_of(&record, "immich") != "aside";
     waits.then(|| {
         filled(
@@ -86,13 +94,32 @@ pub(crate) fn photos_wait(data: &Path) -> Option<String> {
 }
 /// The same for Nextcloud's files.
 pub(crate) fn cloud_waits(data: &Path) -> Option<String> {
-    let record = common::json(&data.join(RECORD), RECORD_LIMIT);
+    let record = match record_of(data) {
+        Ok(record) => record,
+        Err(file) => {
+            return Some(filled(
+                "Nextcloud's files are left out: setup can't read its record, {file} . If they are all back, delete that file",
+                &[("file", &file)],
+            ))
+        }
+    };
     coming_back(&record, "nextcloud", "nextcloud").then(|| {
         filled(
             "Nextcloud's files are left out until setup has brought the old ones back. Run setup again in the NekoServer folder: {command}",
             &[("command", &Technical(SETUP_COMMAND))],
         )
     })
+}
+/// Setup's record, empty when there is none; Err with its path when it is there and can't be
+/// read: what is still to come back is then not known.
+fn record_of(data: &Path) -> std::result::Result<Value, Technical<String>> {
+    let path = data.join(RECORD);
+    let record = common::json(&path, RECORD_LIMIT);
+    let there = !matches!(fs::symlink_metadata(&path), Err(e) if e.kind() == ErrorKind::NotFound);
+    if there && record["format"] != FORMAT {
+        return Err(Technical(path.display().to_string()));
+    }
+    Ok(record)
 }
 fn state_of<'a>(record: &'a Value, part: &str) -> &'a str {
     record["parts"][part]["state"].as_str().unwrap_or("")
@@ -142,7 +169,7 @@ pub(crate) fn said(app: &Value) -> Option<(String, String)> {
 mod tests {
     use super::*;
     use crate::testkit;
-    use std::{fs, path::PathBuf};
+    use std::path::PathBuf;
 
     fn apps_drive(name: &str, record: &Value) -> PathBuf {
         let data = testkit::temp_dir().join(format!("neko-waiting-{name}-{}", std::process::id()));
@@ -232,6 +259,24 @@ mod tests {
             }
             fs::remove_dir_all(&data).unwrap();
         }
+    }
+    #[test]
+    fn a_record_that_cannot_be_read_keeps_the_backups_waiting_and_a_deleted_one_does_not() {
+        let data = apps_drive("damaged", &json!({"format": "something else"}));
+        for damaged in [
+            "{\"format\": \"neko-br",
+            "",
+            "{\"format\": \"something else\"}",
+        ] {
+            fs::write(data.join(RECORD), damaged).unwrap();
+            for said in [photos_wait(&data), cloud_waits(&data)] {
+                let said = said.expect(damaged);
+                assert!(said.contains(RECORD) && said.contains("delete"), "{said}");
+            }
+        }
+        fs::remove_file(data.join(RECORD)).unwrap();
+        assert!(photos_wait(&data).is_none() && cloud_waits(&data).is_none());
+        fs::remove_dir_all(&data).unwrap();
     }
     #[test]
     fn every_job_that_lists_the_files_looks_first() {

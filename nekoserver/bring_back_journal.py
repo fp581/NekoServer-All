@@ -2,6 +2,7 @@
 on the apps drive after each part: after a power cut the next setup run goes on where the last
 one stopped, without asking again, and nothing is brought back twice."""
 
+import os
 from pathlib import Path
 import time
 
@@ -54,6 +55,12 @@ class Journal:
     def __init__(self, config):
         self.path = safe_path(Path(config['data_mount']) / FILE)
         self.saved = read_journal(self.path, FORMAT) or {'format': FORMAT}
+
+    @property
+    def damaged(self):
+        """It is there and can't be read: what is still to come back is not known. The backup jobs
+        then wait (waiting_apps.rs) until the person deletes it."""
+        return os.path.lexists(self.path) and read_journal(self.path, FORMAT) is None
 
     @property
     def answer(self):
