@@ -1029,60 +1029,68 @@ def run(ctx):
         waiting = nextcloud_anew.nobody_there(ctx)
         if waiting:
             return waiting
-        manifest, env = folder / COMPOSE_FILE, folder / '.env'
-        managed = folder / 'managed.json'
-        partial = [f for f in (env, managed, manifest) if f.exists()]
-        if partial and not manifest.exists() or manifest.exists() and len(partial) < 3:
-            start_cut_off_setup_again(ctx, data, partial)
-        image = nextcloud_anew.image(config, opts.get('image', 'auto'))
-        chosen = account_store.get(config, 'nextcloud') if account_store.enabled(config) else None
-        if account_store.enabled(config) and chosen is None:
-            raise RuntimeError(
-                'The login for Nextcloud is not chosen yet, so setup cannot install it. Run  sudo bash install.sh  in a '
-                'terminal on the server to choose it.'
-            )
-        fresh = not manifest.exists()
-        if fresh:
-            # Only the SSD replaced: setup offers to bring this server's own Nextcloud back
-            # from its backup on the HDD (nextcloud_restore), else it installs a new one.
-            restored, found = nextcloud_restore.offered(
-                ctx,
-                restore_pieces(ctx, opts),
-                given=bring_back.nextcloud_given(config),
-                ask_password=lambda run_, into: bring_back.open_for_nextcloud(ctx, run_, into),
-                replaced=bring_back.replaced_nextcloud(config),
-            )
-            # Not brought back in the place of a Nextcloud set aside for it: that one goes on.
-            fresh = not restored and not (found and app_replace.put_back(ctx, 'nextcloud', found))
-            if fresh:
-                first_install(ctx, opts, chosen, image, (folder, manifest, env, managed), found)
-        # An install already made whose files folder is gone (a new HDD): given back, and
-        # its accounts' folders made again once Nextcloud answers; also when an earlier
-        # setup gave it back and stopped before that (its note on the SSD).
-        given_back = not fresh and files_folder_to_give_back(config, folder, ctx.log)
-        refuse_shared_env(env)
-        owned = json.loads(safe_path(managed).read_text())
-        image = owned['image']
-        adopt_admin(opts, owned, chosen, ctx.persist_config, ctx.log)
-        brought_up_to_date(ctx, owned, image, (manifest, managed))
-        verify_storage(config)
-        base = compose_base(manifest, env)
-        command(base + ['config', '-q'])
-        compose_up(base, 'Nextcloud', ctx.log, 1800)
-        finish_install(base, ctx.log)
-        if nextcloud_anew.coming_back(config):
-            waiting = nextcloud_anew.bring_back_into(ctx, base, status)
-            if waiting:
-                return waiting
-            # Again: the Nextcloud set aside for the old one may be back, with its own files.
-            base = compose_base(manifest, env)
-            compose_up(base, 'Nextcloud', ctx.log, 1800)
-        account_folders(base, config, folder, given_back, ctx.log)
-        if opts.get('image', 'auto') == 'auto':
-            config['nextcloud']['image'] = image
-            ctx.persist_config()
-        ctx.log(
-            'Nextcloud is running. On this server it opens at http://localhost:8088 . Later steps set up its address for '
-            'your phones and other computers.'
+        return app_replace.or_put_back(ctx, 'nextcloud', lambda: installed(ctx, opts, folder))
+
+
+def installed(ctx, opts, folder):
+    """Nextcloud's files written when they are missing, an old one brought back when there is one,
+    and Nextcloud started. `folder`: of its Compose files."""
+    config = ctx.config
+    data = Path(config['data_mount'])
+    manifest, env = folder / COMPOSE_FILE, folder / '.env'
+    managed = folder / 'managed.json'
+    partial = [f for f in (env, managed, manifest) if f.exists()]
+    if partial and not manifest.exists() or manifest.exists() and len(partial) < 3:
+        start_cut_off_setup_again(ctx, data, partial)
+    image = nextcloud_anew.image(config, opts.get('image', 'auto'))
+    chosen = account_store.get(config, 'nextcloud') if account_store.enabled(config) else None
+    if account_store.enabled(config) and chosen is None:
+        raise RuntimeError(
+            'The login for Nextcloud is not chosen yet, so setup cannot install it. Run  sudo bash install.sh  in a '
+            'terminal on the server to choose it.'
         )
-        nextcloud_restore.earlier_left(config, base, ctx.log)
+    fresh = not manifest.exists()
+    if fresh:
+        # Only the SSD replaced: setup offers to bring this server's own Nextcloud back
+        # from its backup on the HDD (nextcloud_restore), else it installs a new one.
+        restored, found = nextcloud_restore.offered(
+            ctx,
+            restore_pieces(ctx, opts),
+            given=bring_back.nextcloud_given(config),
+            ask_password=lambda run_, into: bring_back.open_for_nextcloud(ctx, run_, into),
+            replaced=bring_back.replaced_nextcloud(config),
+        )
+        # Not brought back in the place of a Nextcloud set aside for it: that one goes on.
+        fresh = not restored and not (found and app_replace.put_back(ctx, 'nextcloud', found))
+        if fresh:
+            first_install(ctx, opts, chosen, image, (folder, manifest, env, managed), found)
+    # An install already made whose files folder is gone (a new HDD): given back, and
+    # its accounts' folders made again once Nextcloud answers; also when an earlier
+    # setup gave it back and stopped before that (its note on the SSD).
+    given_back = not fresh and files_folder_to_give_back(config, folder, ctx.log)
+    refuse_shared_env(env)
+    owned = json.loads(safe_path(managed).read_text())
+    image = owned['image']
+    adopt_admin(opts, owned, chosen, ctx.persist_config, ctx.log)
+    brought_up_to_date(ctx, owned, image, (manifest, managed))
+    verify_storage(config)
+    base = compose_base(manifest, env)
+    command(base + ['config', '-q'])
+    compose_up(base, 'Nextcloud', ctx.log, 1800)
+    finish_install(base, ctx.log)
+    if nextcloud_anew.coming_back(config):
+        waiting = nextcloud_anew.bring_back_into(ctx, base, status)
+        if waiting:
+            return waiting
+        # Again: the Nextcloud set aside for the old one may be back, with its own files.
+        base = compose_base(manifest, env)
+        compose_up(base, 'Nextcloud', ctx.log, 1800)
+    account_folders(base, config, folder, given_back, ctx.log)
+    if opts.get('image', 'auto') == 'auto':
+        config['nextcloud']['image'] = image
+        ctx.persist_config()
+    ctx.log(
+        'Nextcloud is running. On this server it opens at http://localhost:8088 . Later steps set up its address for '
+        'your phones and other computers.'
+    )
+    nextcloud_restore.earlier_left(config, base, ctx.log)

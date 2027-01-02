@@ -23,7 +23,8 @@ import immich_copies
 import nextcloud_anew
 import nextcloud_restore
 import questions
-from bring_back_journal import ASIDE, IMMICH, LOGINS, NEXTCLOUD, PHOTOS, PLACING, VPN, WAITING, WITHOUT
+import snapshot_restore
+from bring_back_journal import ASIDE, IMMICH, LOGINS, NEXTCLOUD, PHOTOS, PLACING, UNFINISHED, VPN, WAITING, WITHOUT
 from neko_common import app_named, cloud_files, immich_wanted, media_services, nextcloud_enabled
 from translatable import filled, listed, technical
 
@@ -261,6 +262,23 @@ def put_back(ctx, part, why, run=subprocess.run):
         journal.set(half, WITHOUT, why)
     ctx.log(filled(PUT_BACK, app=app_named(part), why=why))
     return True
+
+
+def or_put_back(ctx, part, work):
+    """`work()`: Immich's or Nextcloud's step from where the one here was set aside. It can fail
+    long before the old data is loaded (a version that is refused or can't be downloaded): then the
+    person can go on with the one that was here, which is put back and started."""
+    try:
+        return work()
+    except app_restore.FAILURES as exc:
+        journal = bring_back.Journal(ctx.config)
+        still_aside = replaces(journal, part) and journal.state(part) in UNFINISHED
+        if isinstance(exc, bring_back.StoppedHere) or not still_aside or not guided_setup.interactive(ctx):
+            raise
+        why = snapshot_restore.failure_reason(exc)
+        bring_back.go_on_without(ctx, {part: why}, True)
+        put_back(ctx, part, why)
+    return work()
 
 
 def set_aside_folders(config):

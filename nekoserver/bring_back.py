@@ -115,6 +115,10 @@ STOPPED_HERE = (
 )
 
 
+class StoppedHere(RuntimeError):
+    """The person chose to stop setup rather than go on without something: nothing else is asked."""
+
+
 @dataclass(frozen=True)
 class Run:
     """One backup: its folder (inside the USB backup drive when `on_usb`) and when it was made."""
@@ -732,7 +736,7 @@ def go_on_without(ctx, failed, keeps_its_data=False):
     for name, why in zip(names, failed.values()):
         ctx.log(filled(NOT_BACK, part=name, why=why.rstrip('.')))
     if not questions.yes_no('bring_back_without', parts=listed(names), variant='kept' if keeps_its_data else 'empty'):
-        raise RuntimeError(filled(STOPPED_HERE, parts=listed(names)))
+        raise StoppedHere(filled(STOPPED_HERE, parts=listed(names)))
 
 
 def part_name(part):

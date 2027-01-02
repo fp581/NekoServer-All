@@ -563,6 +563,16 @@ def _run(ctx):
     for target in (compose_dir, db, upload, archive, inbox):
         safe_path(target)
     app_replace.make_room(ctx, 'immich')
+    folders = (compose_dir, db, upload, archive, inbox)
+    return app_replace.or_put_back(ctx, 'immich', lambda: installed(ctx, ver, folders))
+
+
+def installed(ctx, ver, folders):
+    """Immich's files written when they are missing, an old one brought back into it when there is
+    one, and Immich started. `folders`: of its Compose files, its database, the library, the
+    archive and the inbox."""
+    cfg = ctx.config
+    compose_dir, db, upload, archive, inbox = folders
     compose = safe_path(compose_dir / 'compose.yaml')
     env = safe_path(compose_dir / '.env')
     follow_drives_move(env, upload, cfg, ctx.log)

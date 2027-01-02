@@ -4,6 +4,7 @@ be brought back keeps what it has."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
+import inspect
 import json
 import sys
 import tempfile
@@ -25,6 +26,7 @@ import questions  # noqa: E402
 import recovery_tools  # noqa: E402
 import snapshot_restore  # noqa: E402
 from fake_postgres import PowerCut  # noqa: E402
+from modules import nextcloud as nextcloud_step, photos as photos_step  # noqa: E402
 from neko_common import cloud_files  # noqa: E402
 from rebuilt_server import DAY, LAST_NIGHT, NEW, OLD, RebuiltServer  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
@@ -292,6 +294,52 @@ class WholeAppTests(unittest.TestCase):
             app_replace.make_room(self.server.ctx, steps.NEXTCLOUD)
         self.assertEqual(list(files.iterdir()), [])
         self.assertTrue((files.with_name('files.before-T') / 'someone.txt').is_file())
+
+    def step(self, *outcomes, answer=True):
+        """The app's step after it was set aside, each try with its outcome; (result, tries)."""
+        tries = []
+
+        def work():
+            tries.append(self.here('immich') != {})
+            outcome = outcomes[len(tries) - 1]
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with mock.patch.object(questions, 'yes_no', return_value=answer) as asked:
+            try:
+                return app_replace.or_put_back(self.server.ctx, steps.IMMICH, work), tries
+            finally:
+                self.asked = asked.call_count
+
+    def test_an_old_version_that_is_refused_gives_the_working_app_back(self):
+        """Its Compose file is refused, or its download fails, before the old data is loaded."""
+        self.replacing(steps.IMMICH)
+        app_replace.make_room(self.server.ctx, steps.IMMICH)
+        refused = RuntimeError('This Immich release asks for more access')
+        with self.assertRaises(bring_back.StoppedHere):
+            self.step(refused, answer=False)
+        self.assertEqual((self.here('immich'), self.asked), ({}, 1))  # kept aside, to try again
+        self.assertEqual(self.step(refused, 'started'), ('started', [False, True]))
+        self.assertEqual(steps.Journal(self.config).state(steps.IMMICH), steps.WITHOUT)
+
+    def test_nothing_more_is_asked_when_the_person_stopped_setup_or_nothing_is_aside(self):
+        self.replacing(steps.IMMICH)
+        app_replace.make_room(self.server.ctx, steps.IMMICH)
+        with self.assertRaises(bring_back.StoppedHere):
+            self.step(bring_back.StoppedHere('stop'))
+        self.assertEqual(self.asked, 0)
+        steps.Journal(self.config).set(steps.IMMICH, steps.BACK)
+        with self.assertRaises(RuntimeError):
+            self.step(RuntimeError('Immich did not start'))
+        self.assertEqual(self.asked, 0)
+
+    def test_both_steps_are_covered_from_where_the_app_is_set_aside(self):
+        for module, name in ((photos_step, '_run'), (nextcloud_step, 'run')):
+            source = inspect.getsource(getattr(module, name))
+            after = source[source.index('make_room(') :]
+            self.assertIn('or_put_back(', after)
+            self.assertNotIn('compose_up(', after)
 
     def test_an_app_that_was_not_here_is_not_put_back(self):
         steps.Journal(self.config).begin(True, [steps.IMMICH])
