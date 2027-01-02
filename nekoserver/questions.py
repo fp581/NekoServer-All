@@ -638,6 +638,15 @@ Q = {
             'held': "the settings and lists of Jellyfin and Sonarr, Immich's albums and people, and your app logins, and "
             'the download VPN if you used it',
         },
+        'variants': {
+            'old': {},
+            # Backups that name no drive, on a server with nothing on it yet (bring_back.perhaps_found).
+            'perhaps': {
+                'hint': "Setup found a backup on {place}, but it can't tell which server made it. It holds {held}. Choose "
+                '"Bring everything back" if you built your server again or gave it a new apps drive. If you have only just '
+                'chosen your first apps, choose "Start with empty apps": you lose nothing. The backup is not changed.',
+            },
+        },
     },
     'old_backup_password': {
         'screen': BRING_BACK,

@@ -63,7 +63,7 @@ class StepTests(unittest.TestCase):
         self.interactive = True
         self.answers = {'bring_back': True}
         self.passwords = [PASSWORD]
-        self.asked = []
+        self.asked, self.variants = [], []
         self.logins = {}
         real_stat = Path.stat
         stand_ins = (
@@ -99,6 +99,7 @@ class StepTests(unittest.TestCase):
 
     def yes_no(self, key, *args, **values):
         self.asked.append(key)
+        self.variants.append(values.get('variant'))
         questions.words(key, **values)  # every value its words name is given
         return self.answers.get(key)
 
@@ -224,6 +225,40 @@ class StepTests(unittest.TestCase):
                 self.assertIsNone(self.run_step())
                 self.assertEqual((self.asked, self.said), ([], []))
         self.assertFalse((self.server.data / steps.FILE).exists())
+
+    def test_a_rebuild_is_noticed_when_the_drive_is_older_than_its_backups_or_says_nothing(self):
+        """The backups name no drive. Asked only at the keyboard, and only with nothing here yet."""
+        self.server.night(HELD, origin=None)
+        self.server.password_list(OLD_LIST, origin=None)
+        for made in (float(LAST_NIGHT - DAY), 0.0):
+            with mock.patch.object(bring_back.backup_origin, 'born', return_value=made):
+                self.interactive = False
+                self.assertIsNone(self.run_step())
+                self.assertEqual((self.asked, self.said), ([], []))
+                self.interactive, self.answers['bring_back'] = True, None  # left for the next run
+                self.run_step()
+                self.assertEqual(self.asked, ['bring_back'])
+                self.assertEqual(self.variants.pop(), 'perhaps')
+        here = self.server.data / 'appdata/sonarr/app.db'
+        here.parent.mkdir(parents=True)
+        here.write_text('in use')
+        with mock.patch.object(bring_back.backup_origin, 'born', return_value=0.0):
+            self.assertIsNone(self.run_step())
+            self.assertEqual(self.asked, [])
+            shutil.rmtree(here.parent)
+            self.answers['bring_back'] = True
+            self.assertIsNone(self.run_step())
+        self.assert_everything_is_back()
+
+    def test_first_apps_on_a_healthy_server_start_empty_after_a_no(self):
+        self.server.night(HELD, origin=None)
+        self.answers['bring_back'] = False
+        with mock.patch.object(bring_back.backup_origin, 'born', return_value=0.0):
+            self.assertIsNone(self.run_step())
+            self.assertEqual(self.asked, ['bring_back'])
+            self.assertIsNone(self.run_step())
+            self.assertEqual(self.asked, [])
+        self.assertEqual(self.server.settings('sonarr'), {})
 
     def test_after_a_no_the_next_question_waits_until_the_drive_is_marked(self):
         self.healthy_and_never_marked()  # but on a drive made after those nights

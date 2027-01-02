@@ -77,6 +77,11 @@ def drive_now(config):
     return apps_now(config) or (None, born(config['data_mount']))
 
 
+# In place of drive_now, where a backup that names no drive may be of an earlier one whenever it was
+# made: the filesystem can be older than the last backup, or not say when it was made.
+ANY_TIME = (None, float('inf'))
+
+
 def system_now(machine_id=MACHINE_ID):
     """(id, None) of this Linux install: its machine id scrambled as the runtime does. When
     the install came into being is not known here, so a host backup that records no origin

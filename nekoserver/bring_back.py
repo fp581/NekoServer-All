@@ -186,11 +186,11 @@ def runs_in(folder, named, needs):
     return []
 
 
-def from_the_old_drive(config, kind, runs):
+def from_the_old_drive(config, kind, runs, now=None):
     """Those of `runs` made before the apps drive was replaced, also while no backup job has
-    written this drive's own id yet (backup_origin.drive_now)."""
+    written this drive's own id yet (`now`: when not as backup_origin.drive_now has it)."""
     made = {run.path: run.made for run in runs}
-    now = backup_origin.drive_now(config)
+    now = now or backup_origin.drive_now(config)
     before = backup_origin.from_before(config, kind, [(path, '') for path in made], made.get, now)
     return [run for run in runs if run.path in before]
 
@@ -235,15 +235,16 @@ def on_usb(config, look):
     return found
 
 
-def newest_on_usb(config):
+def newest_on_usb(config, now=None):
     """(the newest night, the newest password list) from before the drive change on the USB
-    backup drive, their folders as inside it; None for each it does not have."""
+    backup drive, their folders as inside it; None for each it does not have. `now`: as for
+    from_the_old_drive."""
 
     def look(root):
         nights = runs_in(root / backup_secrets.USB_APP_SETTINGS, NIGHT, backup_secrets.APP_ARCHIVE)
         found = (
-            from_the_old_drive(config, APPS_KIND, nights),
-            from_the_old_drive(config, LISTS_KIND, password_lists_in(root / USB_LISTS)),
+            from_the_old_drive(config, APPS_KIND, nights, now),
+            from_the_old_drive(config, LISTS_KIND, password_lists_in(root / USB_LISTS), now),
         )
         newest = [with_origin(runs[0]) if runs else None for runs in found]
         return [run and replace(run, path=run.path.relative_to(root), on_usb=True) for run in newest]
@@ -315,19 +316,41 @@ def nextcloud_backup(config):
     return copy and copy['made'], copy
 
 
-def night_for(config, fresh, usb_night):
+def night_for(config, fresh, usb_night, now=None):
     """The newest night from before the drive change that holds one of the `fresh` apps: the
     media drive's, else the USB backup drive's (which apps that one holds shows only once it
     is opened)."""
     nights = runs_in(Path(config['media_mount']) / NIGHTS, NIGHT, backup_origin.MANIFEST)
-    for night in from_the_old_drive(config, APPS_KIND, nights):
+    for night in from_the_old_drive(config, APPS_KIND, nights, now):
         if apps_in(night) & set(fresh):
             return with_origin(night)
     return usb_night()
 
 
-def found(config):
-    """What setup can bring back on this server (Found). Nothing is changed."""
+def nothing_here(config):
+    """No app chosen has anything on this apps drive yet: a server built again, or one whose first
+    apps were chosen just now."""
+    apps = media_services(config)
+    return (
+        bool(apps)
+        and all(account_store.fresh(config, app) for app in apps)
+        and (not immich_wanted(config) or needs_database(config))
+        and (not nextcloud_enabled(config) or nextcloud_restore.untouched(Path(config['data_mount'])))
+    )
+
+
+def perhaps_found(config, held):
+    """`found` again, with the backups that name no drive and so can't be told from this server's
+    own: None unless they hold a night that `held` lacks, on a server with nothing on it."""
+    if held.night or backup_origin.apps_now(config) is not None or not nothing_here(config):
+        return None
+    wider = found(config, backup_origin.ANY_TIME)
+    return wider if wider.night else None
+
+
+def found(config, now=None):
+    """What setup can bring back on this server (Found). Nothing is changed. `now`: as for
+    from_the_old_drive."""
     chosen = media_services(config)
     fresh = [app for app in chosen if account_store.fresh(config, app)]
     usb = []
@@ -335,10 +358,10 @@ def found(config):
     def usb_runs():
         """newest_on_usb, looked for once and only when something is missing on the media drive."""
         if not usb:
-            usb.append(newest_on_usb(config))
+            usb.append(newest_on_usb(config, now))
         return usb[0]
 
-    night = night_for(config, fresh, lambda: usb_runs()[0]) if fresh else None
+    night = night_for(config, fresh, lambda: usb_runs()[0], now) if fresh else None
     held = set(fresh) if night is None or night.on_usb else apps_in(night)
     media = Path(config['media_mount'])
     lists = password_lists_in(*(media / folder for folder in account_store.PASSWORD_LIST_FOLDERS))
@@ -359,7 +382,7 @@ def found(config):
     )
     if not result.anything:
         return result
-    old = from_the_old_drive(config, LISTS_KIND, lists)
+    old = from_the_old_drive(config, LISTS_KIND, lists, now)
     return replace(result, password_list=with_origin(old[0]) if old else usb_runs()[1])
 
 
@@ -390,7 +413,10 @@ def run(ctx):
 def begin(ctx, journal):
     """What the backups hold, and the person's answer to bringing it back, saved with where each
     part comes from. The step's result when nobody can answer yet, else None."""
-    held = found(ctx.config)
+    held, variant = found(ctx.config), 'old'
+    perhaps = perhaps_found(ctx.config, held) if guided_setup.interactive(ctx) else None
+    if perhaps:
+        held, variant = perhaps, 'perhaps'
     if not held.anything:
         return None
     if not guided_setup.interactive(ctx):
@@ -401,7 +427,9 @@ def begin(ctx, journal):
             names = [app_named(app) for app in held.apps]
             ctx.log(counted(len(names), LEFT_OUT_UNATTENDED, apps=listed(names)))
         return None
-    answer = questions.yes_no('bring_back', date=shown(held.made), place=place(held), held=listed(contents(held)))
+    answer = questions.yes_no(
+        'bring_back', date=shown(held.made), place=place(held), held=listed(contents(held)), variant=variant
+    )
     if answer is None:
         return {'status': 'needs_setup', 'reason': WITH_YOU}
     if not answer:
