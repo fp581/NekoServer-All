@@ -177,8 +177,23 @@ class PhotoRestoreTests(unittest.TestCase):
         (self.archive / 'upload/ana/ab/beach.jpg').write_bytes(b'bleach')
         self.restore()
         self.assertNotIn('upload/ana/ab/beach.jpg', self.restored())
-        self.assertEqual((files_restore.names_in(self.names), self.names.read_text()), (1, 'upload/ana/ab/beach.jpg\n'))
+        self.assertEqual(
+            (files_restore.names_in(self.config, photo_restore.LIST_FILE), self.names.read_text()),
+            (1, 'upload/ana/ab/beach.jpg\n'),
+        )
         self.assertIn('1 photo or video could not be brought back', self.server.said[-1])
+
+    def test_a_list_of_names_that_leads_elsewhere_is_not_read(self):
+        other = self.server.root / 'other'
+        other.mkdir()
+        (other / self.names.name).write_text('a\nb\n')
+        self.names.parent.symlink_to(other)
+        self.assertEqual(files_restore.names_in(self.config, photo_restore.LIST_FILE), 0)
+        self.names.parent.unlink()
+        self.names.parent.mkdir()
+        self.names.symlink_to(other / self.names.name)
+        self.assertEqual(files_restore.names_in(self.config, photo_restore.LIST_FILE), 0)
+        self.assertEqual(files_restore.names_in(self.config, '../other/' + self.names.name), 0)
 
     def test_cut_off_at_any_file_the_next_run_goes_on_without_copying_twice(self):
         for point in ('utime', 'link', 'unlink'):
@@ -274,7 +289,7 @@ class PhotoRestoreTests(unittest.TestCase):
         photos = self.many(self.archive)
         said = self.try_with(*[path[-6:] for path in photos])
         self.assertEqual(said, files_restore.DRIVE_FAILED)
-        self.assertEqual(files_restore.names_in(self.names), len(photos))
+        self.assertEqual(files_restore.names_in(self.config, photo_restore.LIST_FILE), len(photos))
 
     def many(self, root, count=40):
         photos = {f'upload/ana/{number:02}.jpg': b'photo %d' % number for number in range(count)}
@@ -290,7 +305,7 @@ class PhotoRestoreTests(unittest.TestCase):
             self.restore()
         self.assertIn('failing', str(failing.exception))
         self.assertEqual(self.restored(), {other: b'cat'})
-        self.assertEqual(files_restore.names_in(self.names), 40)
+        self.assertEqual(files_restore.names_in(self.config, photo_restore.LIST_FILE), 40)
 
     def test_without_a_list_a_folder_that_cannot_be_read_is_never_called_whole(self):
         for place in ('upload/ana', 'upload', ''):  # '': the whole drive
@@ -347,7 +362,7 @@ class PhotoRestoreTests(unittest.TestCase):
         self.assertIn(f"{len(bad)} files on it can't be read", self.server.said[-1])
         self.assertEqual(journal.state(steps.PHOTOS), steps.PLACING)
         self.assertEqual(len(self.restored()), len(photos) - len(bad))  # all the others are back
-        self.assertEqual(files_restore.names_in(self.names), len(bad))
+        self.assertEqual(files_restore.names_in(self.config, photo_restore.LIST_FILE), len(bad))
         with self.server.in_place(), self.bad_spots(*few):
             self.assertTrue(immich_restore.photos_back(self.server.ctx, journal, self.library))
         self.assertEqual(journal.state(steps.PHOTOS), steps.BACK)
@@ -357,7 +372,7 @@ class PhotoRestoreTests(unittest.TestCase):
         bad = [path[-6:] for path in photos if path[-6:] >= '03.jpg']
         with self.bad_spots(*bad), self.assertRaises(files_restore.DriveFailing):
             self.restore()
-        self.assertEqual(files_restore.names_in(self.names), len(bad))
+        self.assertEqual(files_restore.names_in(self.config, photo_restore.LIST_FILE), len(bad))
         self.backup(self.server.usb, photos)
         self.server.plugged_in = True
         with self.bad_spots(*bad):

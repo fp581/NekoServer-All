@@ -6,7 +6,7 @@ loaded without an error. The two steps are apart, so a run cut off in either is 
 next one. The app itself must not run meanwhile."""
 
 import subprocess
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 from neko_common import checked_run
 from nextcloud_restore import STOP_ON_ERROR, database_started
@@ -27,7 +27,7 @@ class Postgres(NamedTuple):
     base: list
     user: str
     name: str
-    run: object = subprocess.run
+    run: Callable = subprocess.run
 
     @property
     def beside(self):

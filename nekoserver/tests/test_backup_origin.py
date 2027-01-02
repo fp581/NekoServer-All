@@ -7,6 +7,7 @@ import real_computer_guard  # noqa: F401  (first of all: no test touches the rea
 import json
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -39,6 +40,22 @@ class OriginTests(unittest.TestCase):
         manifest = {'format': 'neko-media-snapshot-v1', **({'origin': origin} if origin else {})}
         (folder / 'manifest.json').write_text(json.dumps(manifest))
         return folder
+
+    def test_when_a_drive_was_made_is_asked_only_of_a_folder_it_may_open_at(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            drive, link = Path(tmp) / 'drive', Path(tmp) / 'link'
+            drive.mkdir()
+            link.symlink_to(drive)
+            began = time.time()
+            self.assertLessEqual(backup_origin.born(drive), began + 1)
+            with mock.patch.object(backup_origin.subprocess, 'run') as run:
+                run.return_value.stdout = '123'
+                self.assertEqual(backup_origin.born(drive), 123.0)
+                self.assertNotIn(str(drive), ' '.join(run.call_args.args[0]))
+                run.reset_mock()
+                for refused in (link, drive / 'gone', f'{drive}/../drive', '--help', '/'):
+                    self.assertEqual(backup_origin.born(refused), 0.0, refused)
+                run.assert_not_called()
 
     def test_the_nights_from_before_a_new_drive_are_marked_and_the_new_ones_too(self):
         good = self.night(1_700_000_000_000_000, OLD)

@@ -143,7 +143,7 @@ def names_lost(config, parts):
     rows = []
     for part, module, todo in ((PHOTOS, photo_restore, PHOTOS_ELSEWHERE), (NEXTCLOUD, nextcloud_anew, FILES_ELSEWHERE)):
         listed = Path(config['data_mount']) / module.LIST_FILE
-        count = files_restore.names_in(listed)
+        count = files_restore.names_in(config, module.LIST_FILE)
         if count and parts.get(part) == BACK:
             rows.append((counted(count, module.SOME_LOST, list=technical(str(listed))), todo))
     return rows

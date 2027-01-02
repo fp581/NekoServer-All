@@ -161,7 +161,7 @@ def offer(ctx, journal):
         journal.note(**{ASKED: True})
         return
     accepted = [part for part in journal.fact(LOSSES) or () if part not in older.parts]
-    states = {part: WAITING for part in ((LOGINS, VPN) if older.password_list else ())}
+    states = dict.fromkeys((LOGINS, VPN) if older.password_list else (), WAITING)
     states.update(dict.fromkeys(older.apps, WAITING))
     if older.immich:
         states.update({PHOTOS: WAITING, IMMICH: ASIDE})

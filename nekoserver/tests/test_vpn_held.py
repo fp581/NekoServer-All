@@ -79,7 +79,7 @@ class HeldTests(unittest.TestCase):
 
     def test_only_a_choice_made_on_purpose_lets_it_go_without(self):
         self.brought_back()
-        self.assertEqual(self.for_setup(without=True)[0], None)
+        self.assertIsNone(self.for_setup(without=True)[0])
         self.assertFalse(download_vpn.held(self.config))
         download_vpn.forget_dashboard_choice(self.config)  # the first page answered again
         self.assertFalse(download_vpn.held(self.config))

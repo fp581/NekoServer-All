@@ -81,6 +81,7 @@ RESERVED_PORTS = {*APP_PORTS, DASHBOARD_DEFAULT_PORT}
 # to gluetun's, whose service (compose/gluetun.yaml) goes into qBittorrent's project.
 QBIT_PORTS = '    ports:\n' + QBIT_WEBUI_LINE
 QBIT_NETWORKS = '    networks:\n      - neko-media\n'
+QBITTORRENT_TEMPLATE = 'compose/qbittorrent.yaml'
 BEHIND_VPN = '    network_mode: "service:gluetun"\n'
 TOP_NETWORKS = '\nnetworks:\n'
 SHARED_NETWORK = '  neko-media:\n    external: true\n    name: nekoserver-media\n'
@@ -153,7 +154,7 @@ def behind_vpn(text, service):
     network (no port or network of its own: gluetun publishes its page), and gluetun's
     `service` is put beside it."""
     if QBIT_ENV_LINE + QBIT_PORTS not in text or QBIT_NETWORKS not in text or text.count(TOP_NETWORKS) != 1:
-        raise RuntimeError(filled(TEMPLATE_CHANGED, file=technical('compose/qbittorrent.yaml')))
+        raise RuntimeError(filled(TEMPLATE_CHANGED, file=technical(QBITTORRENT_TEMPLATE)))
     text = text.replace(QBIT_PORTS, '').replace(QBIT_NETWORKS, BEHIND_VPN)
     return text.replace(TOP_NETWORKS, '\n' + service + 'networks:\n')
 
@@ -170,7 +171,7 @@ def without_vpn(text):
 def without_way_out(text):
     """qBittorrent's manifest for one that is held back (NO_WAY_OUT)."""
     if QBIT_NETWORKS not in text or TOP_NETWORKS + SHARED_NETWORK not in text:
-        raise RuntimeError(filled(TEMPLATE_CHANGED, file=technical('compose/qbittorrent.yaml')))
+        raise RuntimeError(filled(TEMPLATE_CHANGED, file=technical(QBITTORRENT_TEMPLATE)))
     return text.replace(QBIT_NETWORKS, NO_WAY_OUT).replace(SHARED_NETWORK, CLOSED_NETWORK)
 
 
@@ -193,7 +194,7 @@ def adapt_to_host(name, text, gpu_present=None, peer_port=None, vpn=None):
         return behind_vpn(text, vpn)
     if name == 'qbittorrent' and peer_port is not None:
         if QBIT_WEBUI_LINE not in text or QBIT_ENV_LINE not in text:
-            raise RuntimeError(filled(TEMPLATE_CHANGED, file=technical('compose/qbittorrent.yaml')))
+            raise RuntimeError(filled(TEMPLATE_CHANGED, file=technical(QBITTORRENT_TEMPLATE)))
         text = text.replace(QBIT_ENV_LINE, QBIT_ENV_LINE + f'      TORRENTING_PORT: "{peer_port}"\n')
         text = text.replace(
             QBIT_WEBUI_LINE,

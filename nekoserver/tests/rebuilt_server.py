@@ -189,7 +189,7 @@ class RebuiltServer:
 
         with (
             mock.patch.object(capacity, 'look_on_usb', self.look_on_usb),
-            mock.patch.object(files_restore, 'drive_of', lambda root: self.drive),
+            mock.patch.object(files_restore, 'drive_of', return_value=self.drive),
             mock.patch.object(files_restore, 'PROBE', 1),  # the files of a test are small
             mock.patch.object(account_store, 'RESTORED', self.home),
             mock.patch.object(account_store.restored_login, '__defaults__', (self.home,)),

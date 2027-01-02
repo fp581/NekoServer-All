@@ -25,6 +25,7 @@ SAME_RUN = 86400
 MOST_UNREADABLE = 20
 # Bytes read to see whether the drive still gives any. A smaller file may be kept in memory with its name.
 PROBE = 4096
+REPORTS = 'reports'  # the folder on the apps drive that the lists of lost files are in
 CHECK_EVERY = 200  # files between two looks at whether the drive they go to is still the same one
 
 
@@ -428,9 +429,16 @@ def write_names(listed, lost):
     listed.chmod(0o600)
 
 
-def names_in(listed):
-    """How many names write_names left there."""
+def names_in(config, name):
+    """How many names write_names left in `name` on the apps drive. Only a file of the folder that
+    setup writes its reports to is read: 0 for one that leads elsewhere, over a link say."""
+    data = os.path.realpath(config['data_mount'])
+    reports = os.path.join(data, REPORTS) + os.sep
+    listed = os.path.realpath(os.path.join(data, name))
+    if not listed.startswith(reports):
+        return 0
     try:
-        return len(listed.read_text().splitlines())
+        with open(listed, encoding='utf-8') as names:
+            return len(names.read().splitlines())
     except OSError:
         return 0

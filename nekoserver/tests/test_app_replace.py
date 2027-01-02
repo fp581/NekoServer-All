@@ -347,12 +347,13 @@ class WholeAppTests(unittest.TestCase):
     def test_nothing_more_is_asked_when_the_person_stopped_setup_or_nothing_is_aside(self):
         self.replacing(steps.IMMICH)
         app_replace.make_room(self.server.ctx, steps.IMMICH)
+        stopped, failed = bring_back.StoppedHere('stop'), RuntimeError('Immich did not start')
         with self.assertRaises(bring_back.StoppedHere):
-            self.step(bring_back.StoppedHere('stop'))
+            self.step(stopped)
         self.assertEqual(self.asked, 0)
         steps.Journal(self.config).set(steps.IMMICH, steps.BACK)
         with self.assertRaises(RuntimeError):
-            self.step(RuntimeError('Immich did not start'))
+            self.step(failed)
         self.assertEqual(self.asked, 0)
 
     def test_both_steps_are_covered_from_where_the_app_is_set_aside(self):

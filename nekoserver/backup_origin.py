@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from neko_common import SHARED, atomic_json
+from neko_common import SHARED, atomic_json, mount_path
 from translatable import counted
 import setup_progress
 
@@ -61,13 +61,26 @@ def apps_now(config):
 
 def born(path):
     """When the folder came into being (seconds), for a mounted drive when its filesystem was
-    made; 0.0 when that can't be told, as the runtime has it (origin.rs UNKNOWN)."""
-    asked = ['stat', '--format=%W', '--', str(path)]  # Python has no way of its own to ask
+    made; 0.0 when that can't be told, as the runtime has it (origin.rs UNKNOWN). Only a folder
+    where a drive may open is looked at, and never through a link."""
     try:
-        done = subprocess.run(asked, capture_output=True, text=True, timeout=BORN_SECONDS, check=True)
+        checked = own_path(mount_path(path))
+        if checked is None:
+            return 0.0
+        folder = os.open(checked, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except (OSError, RuntimeError):
+        return 0.0
+    try:
+        # Not every Python that setup runs on can ask itself. The folder is given open ("-": the standard
+        # input), so that no path is on the command line.
+        done = subprocess.run(
+            ['stat', '--format=%W', '-'], stdin=folder, capture_output=True, text=True, timeout=BORN_SECONDS, check=True
+        )
         return max(0.0, float(done.stdout))
     except (OSError, subprocess.SubprocessError, ValueError):
         return 0.0
+    finally:
+        os.close(folder)
 
 
 def drive_now(config):

@@ -761,7 +761,7 @@ class PowerCutTests(unittest.TestCase):
         with (
             mock.patch.object(nextcloud_restore.os, 'rename', counted(rename)),
             mock.patch.object(nextcloud_restore, 'put_back'),  # no time for it
-            mock.patch.object(server, 'run', lambda fail=None: counted(run)),
+            mock.patch.object(server, 'run', return_value=counted(run)),
         ):
             real = shutil.rmtree
             with mock.patch.object(nextcloud_restore.shutil, 'rmtree', lambda path, **how: left[0] > 0 and real(path)):
@@ -816,7 +816,7 @@ class PowerCutTests(unittest.TestCase):
             for given, there, undone in ((True, False, 0), (False, True, 0), (True, True, 1)):
                 with (
                     mock.patch.object(step, 'verify_storage'),
-                    mock.patch.object(step, 'lock', lambda config: contextlib.nullcontext()),
+                    mock.patch.object(step, 'lock', return_value=contextlib.nullcontext()),
                     mock.patch.object(step.app_replace, 'make_room'),
                     mock.patch.object(step.app_replace, 'or_put_back', return_value='installed'),
                     mock.patch.object(step.bring_back, 'nextcloud_given', return_value=given),
