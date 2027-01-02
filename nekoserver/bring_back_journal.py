@@ -40,6 +40,9 @@ ASKED_ALREADY = 'Setup asked about your old apps once, and does not ask again.'
 # In the journal: when the person's first answer came (seconds). A backup's list of files made later
 # may be this server's own, of the files restored so far (files_restore.last_list).
 BEGAN = 'began'
+# In the journal: the apps that are switched off now, which the backup jobs do not wait for
+# (waiting_apps.rs). Switched on again, they come back from where they were.
+SWITCHED_OFF = 'switched_off'
 
 # The records a part was brought back, or tried, in by this run: its last screen sums that up.
 WORKED_ON = set()

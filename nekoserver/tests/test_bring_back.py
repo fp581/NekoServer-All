@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -26,6 +27,7 @@ import installer  # noqa: E402
 import questions  # noqa: E402
 import recovery_tools  # noqa: E402
 import snapshot_restore  # noqa: E402
+from modules import nextcloud as nextcloud_step  # noqa: E402
 from rebuilt_server import DAY, LAST_NIGHT, NEW, OLD, PASSWORD, RebuiltServer  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
@@ -353,6 +355,58 @@ class OrderTests(unittest.TestCase):
 
 
 class NextcloudTests(unittest.TestCase):
+    def step_ends(self, server, installed_at=None, here=True):
+        """The Nextcloud step to its end, without Docker. `here`: its Compose files are there."""
+        folder = server.data / nextcloud_step.DEFINITION
+        names = (nextcloud_step.COMPOSE_FILE, '.env', 'managed.json')
+
+        def files(*_):
+            folder.mkdir(parents=True, exist_ok=True)
+            for name in names:
+                (folder / name).write_text('{"image": "nextcloud:31-apache"}')
+
+        if here:
+            files()
+        quiet = ('refuse_shared_env', 'adopt_admin', 'brought_up_to_date', 'verify_storage', 'command', 'compose_up')
+        quiet += ('finish_install', 'account_folders', 'files_folder_to_give_back', 'restore_pieces')
+        with (
+            mock.patch.multiple(nextcloud_step, **{name: mock.Mock(return_value=None) for name in quiet}),
+            mock.patch.object(nextcloud_step, 'first_install', files),
+            mock.patch.object(nextcloud_step.account_store, 'enabled', return_value=False),
+            mock.patch.object(nextcloud_step.nextcloud_restore, 'offered', return_value=(False, None)),
+            mock.patch.object(nextcloud_step.nextcloud_restore, 'installed_at', return_value=installed_at),
+            mock.patch.object(nextcloud_step.nextcloud_restore, 'earlier_left'),
+        ):
+            self.assertIsNone(nextcloud_step.installed(server.ctx, {'image': 'x'}, folder))
+        return steps.Journal(server.config).state(steps.NEXTCLOUD)
+
+    def test_every_end_of_the_step_ends_the_waiting(self):
+        """The backup jobs wait as long as the part does."""
+        later = time.time() + 60
+        for name, how, end in (
+            ('moved away', {'here': False}, steps.WITHOUT),  # its files moved away, and a new one made
+            ('cut off', {'installed_at': 1.0}, steps.BACK),  # the old one was in its place already
+            ('not said', {'installed_at': None}, steps.BACK),
+            ('new, cut off', {'installed_at': later}, steps.WITHOUT),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                server = RebuiltServer(folder)
+                steps.Journal(server.config).begin(True, [steps.NEXTCLOUD], made=LAST_NIGHT)
+                self.assertEqual(self.step_ends(server, **how), end)
+
+    def test_an_app_switched_off_is_not_waited_for(self):
+        with tempfile.TemporaryDirectory() as folder:
+            server = RebuiltServer(folder)
+            bring_back.settle(server.config)
+            self.assertFalse((server.data / steps.FILE).exists())
+            steps.Journal(server.config).begin(True, [steps.PHOTOS, steps.IMMICH, steps.NEXTCLOUD])
+            bring_back.settle(server.config)
+            off = steps.Journal(server.config).fact(steps.SWITCHED_OFF)
+            self.assertEqual(off, [steps.IMMICH, steps.NEXTCLOUD])
+            server.with_photos()
+            bring_back.settle(server.config)
+            self.assertEqual(steps.Journal(server.config).fact(steps.SWITCHED_OFF), [steps.NEXTCLOUD])
+
     def test_the_answer_and_the_password_serve_nextclouds_own_question(self):
         with tempfile.TemporaryDirectory() as folder:
             server = RebuiltServer(folder)

@@ -181,6 +181,20 @@ class ImmichRestoreTests(unittest.TestCase):
         self.assertEqual(outcome, (None, steps.WITHOUT))
         self.assertEqual(self.postgres.calls, 0)
 
+    def test_photos_wait_for_nothing_once_immich_starts(self):
+        """The backup jobs wait as long as the photos do."""
+        for state, end in (
+            (steps.WITHOUT, steps.WITHOUT),
+            (steps.HAS_DATA, steps.WITHOUT),
+            (steps.BACK, steps.BACK),
+            (steps.ASIDE, steps.PLACING),
+        ):
+            journal = steps.Journal(self.config)
+            journal.set(steps.IMMICH, state)
+            journal.set(steps.PHOTOS, steps.PLACING)
+            self.assertEqual(self.run_once(), (None, state))
+            self.assertEqual(steps.Journal(self.config).state(steps.PHOTOS), end)
+
     def test_a_library_that_is_only_partly_back_never_gets_its_albums(self):
         """The USB drive was unplugged half way: the next run waits for it again."""
         self.new_server('unplugged', photos=False)

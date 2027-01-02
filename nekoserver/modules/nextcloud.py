@@ -1090,6 +1090,7 @@ def installed(ctx, opts, folder):
         # Again: the Nextcloud set aside for the old one may be back, with its own files.
         base = compose_base(manifest, env)
         compose_up(base, 'Nextcloud', ctx.log, 1800)
+    bring_back.nextcloud_settled(config, fresh, lambda: nextcloud_restore.installed_at(base, subprocess.run))
     account_folders(base, config, folder, given_back, ctx.log)
     if opts.get('image', 'auto') == 'auto':
         config['nextcloud']['image'] = image

@@ -35,6 +35,8 @@ import questions
 import saved_files
 import snapshot_restore
 from bring_back_journal import (
+    BEGAN,
+    SWITCHED_OFF,
     BACK,
     IMMICH,
     LOGINS,
@@ -94,6 +96,7 @@ WITHOUT_LOGINS = (
     'Setup goes on without the old logins. It asks for the login each app had before, once the app is back.'
 )
 NO_LIST_OPENED = 'the backup password of your old server was not given'
+NEW_NEXTCLOUD = 'its old files were not in their folder, so setup installed a new one'
 OPENED_NIGHT = 'night'  # in the staging folder
 NO_PASSWORD = 'the backup on the USB backup drive opens only with the backup password of your old server'
 STARTS_EMPTY = (
@@ -628,11 +631,29 @@ def nextcloud_back(config):
         journal.set(NEXTCLOUD, BACK)
 
 
+def nextcloud_settled(config, fresh, installed_at):
+    """At the end of Nextcloud's step, with Nextcloud running and nothing left to load: a part that
+    still waits is closed, as the backup jobs wait with it (waiting_apps.rs). `fresh`: this run
+    installed a new one. `installed_at()`: when the one that runs was installed (seconds), or None:
+    one installed before the person answered is the old one, brought back by a run that was cut off."""
+    journal = Journal(config)
+    if journal.state(NEXTCLOUD) not in UNFINISHED:
+        return
+    began, made = journal.fact(BEGAN), None if fresh else installed_at()
+    if fresh or (began and made and made > began):
+        journal.set(NEXTCLOUD, WITHOUT, NEW_NEXTCLOUD)
+    else:
+        journal.set(NEXTCLOUD, BACK)
+
+
 def settle(config):
     """At the end of a run: the unpacked list of app passwords goes once every login works, and
     the old drive's backups may go once every app is back as well. Until then they are kept,
     whatever number of backups the settings ask for (backup_origin.py)."""
     journal = Journal(config)
+    off = [app for app, on in ((IMMICH, immich_wanted), (NEXTCLOUD, nextcloud_enabled)) if not on(config)]
+    if journal.parts() and journal.fact(SWITCHED_OFF) != off:
+        journal.note(**{SWITCHED_OFF: off})
     if not journal.answer or not journal.fact(DONE) or journal.fact(SETTLED):
         return
     logins_work = not account_store.enabled(config) or old_logins.settled(

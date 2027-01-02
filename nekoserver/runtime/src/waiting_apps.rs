@@ -71,15 +71,24 @@ fn waits_for(app: &str, record: &Value, data: &Path) -> Option<&'static str> {
 /// Postpones a backup of files that are not all back yet, as setup's record says (`photos`:
 /// Immich's, `cloud`: Nextcloud's). Its list of the files there are would take the place of the
 /// old server's, which says what is still to come. An Immich that is to be replaced and still
-/// works (its part is "aside") is backed up as always.
+/// works (its part is "aside") is backed up as always, and an app that was switched off since
+/// waits for nothing.
 pub(crate) fn all_files_back(data: &Path, photos: bool, cloud: bool) -> Result<()> {
     let record = common::json(&data.join(RECORD), RECORD_LIMIT);
     let unfinished = |part: &str| {
         let state = record["parts"][part]["state"].as_str().unwrap_or("");
         record["format"] == FORMAT && TO_BRING_BACK.contains(&state)
     };
-    let photos = photos && unfinished("photos") && record["parts"]["immich"]["state"] != "aside";
-    if !photos && !(cloud && unfinished("nextcloud")) {
+    let off = |app: &str| {
+        let apps = record["switched_off"].as_array();
+        apps.into_iter().flatten().any(|off| off == app)
+    };
+    let photos = photos
+        && unfinished("photos")
+        && record["parts"]["immich"]["state"] != "aside"
+        && !off("immich");
+    let cloud = cloud && unfinished("nextcloud") && !off("nextcloud");
+    if !photos && !cloud {
         return Ok(());
     }
     Err(Error::of(
@@ -188,8 +197,11 @@ mod tests {
             json!({"format": FORMAT, "parts": {"photos": {"state": photos},
                 "immich": {"state": immich}, "nextcloud": {"state": cloud}}})
         };
+        let mut off = parts("waiting", "waiting", "waiting");
+        off["switched_off"] = json!(["immich", "nextcloud"]);
         for (record, photos_go, cloud_goes) in [
             (json!({}), true, true),
+            (off, true, true),
             (parts("back", "waiting", "back"), true, true),
             (parts("waiting", "waiting", "back"), false, true),
             (parts("placing", "waiting", "without"), false, true),

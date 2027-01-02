@@ -25,7 +25,7 @@ import immich_copies
 import nextcloud_restore
 import photo_restore
 import questions
-from bring_back_journal import BACK, HAS_DATA, IMMICH, PHOTOS, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
+from bring_back_journal import ASIDE, BACK, HAS_DATA, IMMICH, PHOTOS, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import app_named, ensure_directory, ensure_room, json_object, photo_library, safe_path
 from postgres_copy import Postgres
 from recovery_tools import staged_sql
@@ -82,6 +82,7 @@ def before_first_start(ctx, base, upload, installed):
     None. `base`: its docker compose command; `installed`: its version."""
     journal = Journal(ctx.config)
     if journal.state(IMMICH) not in UNFINISHED:
+        photos_settled(journal)
         return None
     if not guided_setup.interactive(ctx):
         return {'status': 'needs_setup', 'reason': ONLY_WITH_YOU}
@@ -94,6 +95,13 @@ def before_first_start(ctx, base, upload, installed):
         if not app_replace.put_back(ctx, IMMICH, why):
             go_on_empty(journal, why)
     return None
+
+
+def photos_settled(journal):
+    """Immich starts, whatever came back of it: its photos wait for nothing any more, and nor do the
+    backup jobs (waiting_apps.rs). An Immich that is still to be replaced is left as it is."""
+    if journal.state(PHOTOS) in UNFINISHED and journal.state(IMMICH) not in (None, ASIDE):
+        journal.set(PHOTOS, BACK if journal.state(IMMICH) == BACK else WITHOUT)
 
 
 def go_on_empty(journal, why):
