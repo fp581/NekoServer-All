@@ -22,15 +22,22 @@ from translatable import filled, size_words
 PART_FILE = '.nekoserver-part'  # the file being copied, in its folder, until it is whole
 # The files' list and the database copy of one weekly backup are made within this many seconds.
 SAME_RUN = 86400
+PROBE = 4096  # bytes read to see whether a file can be
 CHECK_EVERY = 200  # files between two looks at whether the drive they go to is still the same one
 
 
-# This many files in a row that can't be read: the whole drive fails or has gone, not a file of it.
+# After this many files in a row that can't be read, as many more are tried, spread over the ones that
+# are left: a bad spot costs the files on it, and a drive that gives none of those has failed.
 UNREADABLE_IN_A_ROW = 10
 DRIVES = Path('/sys/dev/block')  # a name here for every drive that is connected (Linux)
 DRIVE_GONE = (
     "the drive with the backup can't be read any more. Check that it is connected. What was brought back so far stays, "
     'and the next try goes on from there'
+)
+DRIVE_FAILED = (
+    'the drive with the backup gives no file any more. Check its cable and that it is connected. What was brought back so '
+    'far stays, and the next try goes on from there. If that does not help, connect another backup of these files, or '
+    'clone the whole drive to a new one, then try again'
 )
 
 
@@ -55,6 +62,7 @@ class Copying:
     done: int = 0
     size: int = 0
     lost: list = field(default_factory=list)  # paths in the folder they go to
+    stopped: str = ''  # why the drive could give nothing more, in words
 
     def said(self, still):
         return filled(still, done=self.done, total=self.total, size=size_words(self.size), whole=size_words(self.whole))
@@ -70,8 +78,8 @@ def checksums(root):
 
 
 class Source:
-    """The backup's drive as the files are read from it: it tells a bad spot, which costs one file,
-    from a drive that has gone, which stops the restore."""
+    """The backup's drive as the files are read from it: it tells a bad spot, which costs the files
+    on it, from a drive that has gone or failed, which stops the restore."""
 
     def __init__(self, root, drives=DRIVES):
         device = os.stat(root).st_dev
@@ -82,11 +90,36 @@ class Source:
     def read(self):
         self.failed = 0
 
-    def unreadable(self):
-        """A file could not be read: RuntimeError when it is the drive."""
+    def unreadable(self, left):
+        """A file could not be read. Why the restore stops, in words, when it is the drive; '' for
+        a bad spot. `left`: the saved copies still to be read."""
         self.failed += 1
-        if self.failed >= UNREADABLE_IN_A_ROW or (self.seen and not self.connected.exists()):
-            raise RuntimeError(DRIVE_GONE)
+        if self.seen and not self.connected.exists():
+            return DRIVE_GONE
+        if self.failed < UNREADABLE_IN_A_ROW:
+            return ''
+        if not any(map(can_be_read, spread(left, UNREADABLE_IN_A_ROW))):
+            return DRIVE_FAILED
+        self.failed = 0
+        return ''
+
+
+def spread(rows, count):
+    """Up to `count` of `rows`, evenly apart, the last one among them."""
+    count = min(count, len(rows))
+    return [rows[(place + 1) * len(rows) // count - 1] for place in range(count)]
+
+
+def can_be_read(copy):
+    """The saved copy's beginning can be read."""
+    try:
+        with readable():
+            raw = copy.open('rb')
+        with raw:
+            Reading(raw).read(PROBE)
+    except Unreadable:
+        return False
+    return True
 
 
 class Reading:
@@ -152,7 +185,8 @@ def files_at_last_backup(root, sources, until):
 
 def bring_from(root, sources, folder, words, log, until):
     """Every file of the backup at `root` that `folder` lacks, copied into it (`sources`, `until`:
-    as for files_at_last_backup). Returns the Copying, with what this backup could not give."""
+    as for files_at_last_backup). Returns the Copying, with what this backup could not give: all that
+    was left, when its drive gave nothing more (`stopped`)."""
     found, missing = files_at_last_backup(root, sources, until)
     clear_parts(folder, {path.parent for _, path, _ in found})
     left = [row for row in found if not os.path.lexists(folder / row[1])]
@@ -166,7 +200,7 @@ def bring_from(root, sources, folder, words, log, until):
     dates, target, source = ledger_dates(root), Destination(folder), Source(root)
     try:
         with said_while(log, lambda: work.said(words.still)):
-            for (copy, path, expected), size in zip(left, sizes):
+            for place, ((copy, path, expected), size) in enumerate(zip(left, sizes), 1):
                 if work.done % CHECK_EVERY == 0:
                     target.check(work.done)
                 try:
@@ -176,13 +210,24 @@ def bring_from(root, sources, folder, words, log, until):
                     source.read()
                     work.lost.append(str(path))
                 except Unreadable:
-                    source.unreadable()
                     work.lost.append(str(path))
+                    work.stopped = source.unreadable([row[0] for row in left[place:]])
+                    if work.stopped:
+                        work.lost += [str(row[1]) for row in left[place:]]
+                        break
                 work.done, work.size = work.done + 1, work.size + size
     finally:
         target.close()
     os.sync()  # every new name is on the drive before the journal says the files are back
     return work
+
+
+def must_be_whole(folder, works):
+    """RuntimeError when a backup's drive stopped giving files and `folder` still lacks one that no
+    other backup gave (`works`: what bring_from returned for each)."""
+    for work in works:
+        if work.stopped and any(not os.path.lexists(folder / path) for path in work.lost):
+            raise RuntimeError(work.stopped)
 
 
 def clear_parts(folder, inside):

@@ -388,19 +388,20 @@ def restore_files(config, until, log):
             return None
         sources = [(f'{person}/files', root / USB_FILES / person / 'files') for person in people]
         work = files_restore.bring_from(root / USB_FILES, sources, target, FILES, log, until)
-        return people, work.lost
+        return people, work
 
     found = bring_back.on_usb(config, from_usb)
     if not found:
         log(NO_FILES)
         return
-    people, lost = found
+    people, work = found
     for person in people:
         given_to_nextcloud(target / person)
     names = Path(config['data_mount']) / LIST_FILE
-    files_restore.write_names(names, lost)
-    if lost:
-        log(counted(len(lost), SOME_LOST, list=technical(str(names))))
+    files_restore.write_names(names, work.lost)
+    files_restore.must_be_whole(target, [work])
+    if work.lost:
+        log(counted(len(work.lost), SOME_LOST, list=technical(str(names))))
 
 
 def readable(root, person, log):

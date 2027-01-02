@@ -190,12 +190,14 @@ class PhotoRestoreTests(unittest.TestCase):
                 self.assertEqual(self.restored(), PHOTOS, (point, cut))
                 self.assertEqual({str(call.args[2]) for call in put.call_args_list}, set(PHOTOS) - whole)
 
-    def bad_spots(self, *names, number=errno.EIO):
+    def bad_spots(self, *names, number=errno.EIO, seen=None):
         """Reading these saved copies fails, as on a drive with a bad spot."""
         real = Path.open
 
         def opened(path, *args, **kwargs):
             raw = real(path, *args, **kwargs)
+            if seen is not None and path.suffix == '.jpg':
+                seen.append(path)
             if path.name in names and str(path).startswith(str(self.server.media)):
                 raw = mock.MagicMock(wraps=raw)
                 raw.__enter__.return_value = raw
@@ -225,15 +227,36 @@ class PhotoRestoreTests(unittest.TestCase):
         connected = drives / f'{os.major(device)}:{os.minor(device)}'
         connected.mkdir(parents=True)
         source = files_restore.Source(self.server.media, drives)
-        source.unreadable()  # a bad spot: the drive is still there
+        self.assertEqual(source.unreadable([]), '')  # a bad spot: the drive is still there
         connected.rmdir()
-        with self.assertRaisesRegex(RuntimeError, 'connected'):
-            source.unreadable()
-        unnamed = files_restore.Source(self.server.media, drives)  # a pool: told by file after file
-        for _ in range(files_restore.UNREADABLE_IN_A_ROW - 1):
-            unnamed.unreadable()
-        with self.assertRaises(RuntimeError):
-            unnamed.unreadable()
+        self.assertEqual(source.unreadable([]), files_restore.DRIVE_GONE)
+
+    def many(self, root, count=40):
+        photos = {f'upload/ana/{number:02}.jpg': b'photo %d' % number for number in range(count)}
+        self.backup(root, photos)
+        return photos
+
+    def test_a_bad_spot_over_many_neighbours_costs_only_those(self):
+        photos = self.many(self.archive)
+        bad = [f'{number:02}.jpg' for number in range(3, 3 + files_restore.UNREADABLE_IN_A_ROW + 2)]
+        with self.bad_spots(*bad):
+            self.restore()
+        self.assertEqual(set(self.restored()), {path for path in photos if path[-6:] not in bad})
+
+    def test_a_drive_that_gives_nothing_further_on_either_stops_the_restore(self):
+        photos = self.many(self.archive)
+        bad = [path[-6:] for path in photos if path[-6:] >= '03.jpg']
+        opened = []
+        with self.bad_spots(*bad, seen=opened), self.assertRaises(RuntimeError) as stopped:
+            self.restore()
+        self.assertEqual(str(stopped.exception), files_restore.DRIVE_FAILED)
+        self.assertEqual(len(opened), 3 + 2 * files_restore.UNREADABLE_IN_A_ROW)
+        self.assertEqual(files_restore.names_in(self.names), len(bad))
+        self.backup(self.server.usb, photos)  # another backup, connected for the next try
+        self.server.plugged_in = True
+        with self.bad_spots(*bad):
+            self.restore()
+        self.assertEqual(self.restored(), photos)
 
     def cut_off(self, point, count):
         """The power goes right before the `count`th call of os.<point>."""

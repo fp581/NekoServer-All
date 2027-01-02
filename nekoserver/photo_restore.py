@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 import saved_files
-from files_restore import Words, bring_from, write_names
+from files_restore import Words, bring_from, must_be_whole, write_names
 from neko_common import file_count, photo_library, relative_path
 from translatable import counted, filled, technical
 
@@ -62,10 +62,12 @@ def restore(config, log, on_usb, until):
 
 
 def say_what_is_lost(config, library, done, log):
-    """The photos no backup could give, by name in a list; or that all are back."""
+    """The photos no backup could give, by name in a list; or that all are back. RuntimeError when
+    a backup's drive failed on the way, and the restore is to be tried again."""
     lost = sorted({path for work in done for path in work.lost if not os.path.lexists(library / path)})
     listed = Path(config['data_mount']) / LIST_FILE
     write_names(listed, lost)
+    must_be_whole(library, done)
     if not lost:
         log(filled(ALL_BACK, files=file_count(sum(work.total for work in done))))
         return
