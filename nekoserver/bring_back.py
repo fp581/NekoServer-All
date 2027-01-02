@@ -175,12 +175,11 @@ def runs_in(folder, named, needs):
 
 
 def from_the_old_drive(config, kind, runs):
-    """Those of `runs` made before the apps drive was replaced: all of them while no backup job
-    has written this drive's own id yet, as on a drive setup has just begun with."""
-    if backup_origin.apps_now(config) is None:
-        return runs
+    """Those of `runs` made before the apps drive was replaced, also while no backup job has
+    written this drive's own id yet (backup_origin.drive_now)."""
     made = {run.path: run.made for run in runs}
-    before = backup_origin.from_before(config, kind, [(path, '') for path in made], made.get)
+    now = backup_origin.drive_now(config)
+    before = backup_origin.from_before(config, kind, [(path, '') for path in made], made.get, now)
     return [run for run in runs if run.path in before]
 
 
@@ -700,12 +699,10 @@ def older_list(config):
 def is_older(config, kind):
     """Whether a backup of `kind` is of an earlier apps drive, asked with the drive it says it was
     made from and when it was made. Not one the person let go."""
-    now = backup_origin.apps_now(config)
-    let_go = backup_origin.released(config, kind)[1] if now else set()
+    now = backup_origin.drive_now(config)
+    let_go = backup_origin.released(config, kind)[1]
 
     def older(recorded, made):
-        if now is None:
-            return True
         origin = backup_origin.origin_of(recorded, made, now)
         return origin is not None and origin != now[0] and origin not in let_go
 

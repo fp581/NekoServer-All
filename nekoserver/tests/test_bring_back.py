@@ -204,6 +204,34 @@ class StepTests(unittest.TestCase):
         self.assertIn('Radarr', ' '.join(self.said))
         self.assertEqual(self.server.settings('radarr'), {})
 
+    def healthy_and_never_marked(self):
+        """A server from a release that recorded no drive, with a new, empty Radarr: its own nights
+        are newer than its apps drive, and name none."""
+        for name in ('jellyfin', 'sonarr', 'bazarr'):
+            (self.server.data / 'appdata' / name).mkdir(parents=True)
+            (self.server.data / 'appdata' / name / 'app.db').write_text('in use')
+        self.server.night(HELD, origin=None)
+        self.server.password_list(OLD_LIST, origin=None)
+        self.seal_on_usb(self.server.night(HELD, origin=None, folder=self.server.root / 'made'), origin=None)
+        self.server.plugged_in = True
+
+    def test_a_healthy_server_without_a_drive_record_gets_no_question_and_no_line(self):
+        self.healthy_and_never_marked()
+        with mock.patch.object(bring_back.backup_origin, 'born', return_value=float(LAST_NIGHT - 100 * DAY)):
+            for self.interactive in (False, True):
+                self.assertIsNone(self.run_step())
+                self.assertEqual((self.asked, self.said), ([], []))
+        self.assertFalse((self.server.data / steps.FILE).exists())
+
+    def test_after_a_no_the_next_question_waits_until_the_drive_is_marked(self):
+        self.healthy_and_never_marked()  # but on a drive made after those nights
+        self.answers['bring_back'] = False
+        self.assertIsNone(self.run_step())
+        self.assertEqual(self.asked, ['bring_back'])
+        self.server.drive_id()
+        self.assertIsNone(self.run_step())
+        self.assertEqual(self.asked, ['bring_back_replace'])
+
     def test_a_server_without_backups_is_asked_nothing(self):
         self.assertIsNone(self.run_step())
         self.assertEqual((self.asked, self.said), ([], []))
@@ -262,7 +290,7 @@ class StepTests(unittest.TestCase):
         self.run_step()
         self.assertEqual(steps.Journal(self.config).fact('not_chosen'), ['lidarr'])
 
-    def seal_on_usb(self, night):
+    def seal_on_usb(self, night, origin=OLD):
         """The weekly copy's app settings: the night, encrypted as usb_app_settings.rs does it."""
         copy = self.server.usb / 'app-settings' / night.name
         copy.mkdir(parents=True)
@@ -295,7 +323,7 @@ class StepTests(unittest.TestCase):
             'secrets_cert': backup_secrets.CERT_NAME,
         }
         sums = {key: backup_secrets.sha256(copy / name) for key, name in names.items()}
-        manifest = {'format': backup_secrets.USB_APP_SETTINGS_FORMAT, 'sha256': sums, 'origin': OLD}
+        manifest = {'format': backup_secrets.USB_APP_SETTINGS_FORMAT, 'sha256': sums, 'origin': origin}
         (copy / 'manifest.json').write_text(json.dumps(manifest))
 
     def test_backups_made_since_the_rebuild_are_never_the_source(self):

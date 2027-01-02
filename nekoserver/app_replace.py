@@ -69,10 +69,11 @@ class Older:
 
 def found(config, journal):
     """Older, for the apps this journal has not brought back already and is not about to."""
-    if backup_origin.apps_now(config) is None and journal.answer is None:
-        return Older()  # no backup job has marked this drive yet: which backups are older isn't known
+    said_yes = journal.answer is True
+    if backup_origin.apps_now(config) is None and not said_yes:
+        return Older()  # no backup job has marked this drive yet, and nobody said it is a rebuilt server
     done = bring_back.apps_back(config) | set(journal.unfinished())
-    night = bring_back.older_night(config, journal.answer is not None)
+    night = bring_back.older_night(config, said_yes)
     held = bring_back.apps_in(night) if night else set()
     apps = tuple(
         app

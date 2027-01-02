@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 
 from neko_common import SHARED, atomic_json
 from translatable import counted
@@ -21,6 +22,7 @@ BEFORE = {
 }
 BEFORE_DRIVE = ' - from before the apps drive was replaced'
 SINCE = ' - made since the drive change'
+BORN_SECONDS = 30
 MANIFEST = 'manifest.json'  # a backup's own record, in its folder
 
 
@@ -57,6 +59,24 @@ def apps_now(config):
     return found, since if isinstance(since, (int, float)) else 0.0
 
 
+def born(path):
+    """When the folder came into being (seconds), for a mounted drive when its filesystem was
+    made; 0.0 when that can't be told, as the runtime has it (origin.rs UNKNOWN)."""
+    asked = ['stat', '--format=%W', '--', str(path)]  # Python has no way of its own to ask
+    try:
+        done = subprocess.run(asked, capture_output=True, text=True, timeout=BORN_SECONDS, check=True)
+        return max(0.0, float(done.stdout))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0.0
+
+
+def drive_now(config):
+    """apps_now, also before a backup job has written the drive's id: then (None, when its
+    filesystem was made). A backup that names a drive is of another one then, and one that names
+    none is of an earlier one only when it is older than this drive's filesystem."""
+    return apps_now(config) or (None, born(config['data_mount']))
+
+
 def system_now(machine_id=MACHINE_ID):
     """(id, None) of this Linux install: its machine id scrambled as the runtime does. When
     the install came into being is not known here, so a host backup that records no origin
@@ -90,10 +110,11 @@ def released(config, kind):
     return path, {o for o in read(path).get('released') or () if isinstance(o, str)}
 
 
-def from_before(config, kind, runs, made):
+def from_before(config, kind, runs, made, now=None):
     """The folders of `runs` ((folder, label) pairs, each with its manifest.json) made
-    before the drive change. `made(folder)` says when one was made (seconds)."""
-    now = now_for(config, kind)
+    before the drive change. `made(folder)` says when one was made (seconds). `now`: the drive
+    the apps are on, when not as now_for has it."""
+    now = now or now_for(config, kind)
     if not now:
         return set()
     _, let_go = released(config, kind)
