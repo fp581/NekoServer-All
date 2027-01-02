@@ -949,10 +949,10 @@ function alertIssues(s, add) {
     );
   }
 }
-/* An app stopped on purpose: a drive it needs is missing, or the NAS check holds the
- * apps. The collector decides it (collect.rs mark_held) and its drive's alert names the
- * app, so the page shows that one alert, not one "stopped" per app. */
-function heldByDrive(app) {
+/* An app stopped on purpose. A drive it needs is missing or the NAS check holds the apps:
+ * the drive's one alert names them. Or a backup, the monthly check or an update stopped it
+ * for a moment: nothing is said. The collector decides it (collect.rs mark_held). */
+function stoppedOnPurpose(app) {
   return app.held === true;
 }
 function appIssues(s, add) {
@@ -962,7 +962,7 @@ function appIssues(s, add) {
     const st = appState(app);
     // As the collector does, a reading Docker did not answer in time ("unknown") and a
     // health check still starting (an app restarted by a backup or an update) raise nothing.
-    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !heldByDrive(app)) {
+    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !stoppedOnPurpose(app)) {
       add(
         'app:' + app.id,
         filled('{app} · {state}', { app: asGiven(appSpec(app.id, app).name), state: appStateLabel(st) }),

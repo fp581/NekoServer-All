@@ -3,6 +3,7 @@ pub(crate) use crate::common::APPS;
 use crate::{
     backup_here::{self, Earlier},
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
+    job_pause,
     origin::RESTORED_BY_HAND,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
     Args, VERSION,
@@ -1124,7 +1125,7 @@ fn chosen_app(cfg: &Value, selected: &[&str], app: &str) -> bool {
         || (app == "nextcloud" && cfg["nextcloud"]["enabled"] == true)
 }
 /// The Compose service that is `app` itself (Immich's server, beside its database).
-fn compose_service(app: &str) -> &str {
+pub(crate) fn compose_service(app: &str) -> &str {
     if app == "immich" {
         "immich-server"
     } else {
@@ -3550,14 +3551,15 @@ fn docker_down_advice(apps: &[&str], command: &str) -> String {
         ],
     )
 }
-/// Marks the apps stopped on purpose (`held`), so the page says the drive's one alert
-/// instead of one "stopped" per app: decided here, once.
+/// Marks the apps stopped on purpose (`held`), for a drive or by a job at work, so the
+/// page says the drive's one alert, or nothing, instead of one "stopped" per app: decided
+/// here, once.
 fn mark_held(s: &mut Value) {
     apps_without_docker(s);
     let held: Vec<Value> = held_apps(s).iter().map(|a| a["id"].clone()).collect();
     if let Some(apps) = s["applications"].as_array_mut() {
         for a in apps {
-            let on_hold = held.contains(&a["id"]);
+            let on_hold = held.contains(&a["id"]) || a[job_pause::PAUSED] == true;
             a["held"] = json!(on_hold);
         }
     }
@@ -3795,7 +3797,8 @@ pub(crate) fn alerts(s: &Value) -> Value {
     load_alerts(&mut out, s);
     nas_hold_alert(&mut out, s, &held, named);
     for a in s["applications"].as_array().into_iter().flatten() {
-        if !held_rows.iter().any(|h| h["id"] == a["id"]) {
+        let held = held_rows.iter().any(|h| h["id"] == a["id"]);
+        if !held && a[job_pause::PAUSED] != true {
             app_alert(&mut out, a);
         }
     }
@@ -5683,7 +5686,13 @@ pub fn run(a: &Args) -> Result<()> {
     history.push(json!({"at":now,"cpu":host["cpu_percent"],"memory":host["memory_percent"],"temperature":host["temperature"]}));
     let report = media_report(&cfg, now, ok);
     let away = away_drive(ok, media_ok);
-    let (apps, containers, services) = applications(&cfg, report.as_ref(), ok.then_some(data));
+    let (mut apps, containers, services) = applications(&cfg, report.as_ref(), ok.then_some(data));
+    let by_jobs = if ok {
+        job_pause::stopped_by_jobs(data)
+    } else {
+        vec![]
+    };
+    let apps_down = job_pause::mark(&mut apps, &previous["apps_down"], &by_jobs, now);
     let silent = apps
         .as_array()
         .into_iter()
@@ -5868,7 +5877,7 @@ pub fn run(a: &Args) -> Result<()> {
     if ok && ssd()["status"] == "mounted" {
         kept = save_state(
             &internal,
-            &json!({"cpu":cpu,"history":result["history"],"smart":cache,"docker_silent_since":silent_since}),
+            &json!({"cpu":cpu,"history":result["history"],"smart":cache,"docker_silent_since":silent_since,"apps_down":apps_down}),
         );
         if let Err(e) = &kept {
             unwritable(&mut result, &e.to_string());
@@ -9576,6 +9585,11 @@ mod user_panel_tests {
         mark_held(&mut s);
         assert_eq!(s["applications"][0]["held"], false);
         assert!(alerts(&s).to_string().contains("app:jellyfin"));
+        // Stopped by a job at work: held, so the page lists no stopped app of its own.
+        s["applications"][0][job_pause::PAUSED] = json!(true);
+        mark_held(&mut s);
+        assert_eq!(s["applications"][0]["held"], true);
+        assert!(!alerts(&s).to_string().contains("app:jellyfin"));
     }
     #[test]
     fn a_failing_drive_says_so_and_to_move_it_while_it_works() {

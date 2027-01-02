@@ -19,6 +19,7 @@ mod heartbeat;
 mod home_address;
 mod host_snapshot;
 mod inventory;
+mod job_pause;
 mod ledger;
 mod live;
 #[cfg(test)]
