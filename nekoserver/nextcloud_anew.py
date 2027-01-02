@@ -48,6 +48,7 @@ KEYS_BACK = 'nextcloud_keys'  # in the journal: whether the old server's own key
 # phones and computers, saved passwords): without the old ones the old database's can't be read.
 OWN_KEYS = ('secret', 'passwordsalt')
 WAITED = 'nextcloud_waited'  # in the journal: a run ended with Nextcloud waiting for its files
+NOBODY = ()  # what the USB backup drive gives when it holds nobody's files
 WITHOUT_FILES = 'nextcloud_without_files'  # ... and the person said that the files are gone
 LIST_FILE = 'reports/nextcloud-files-not-restored.txt'  # on the apps drive
 DATABASE = 'nextcloud'  # the database and its administrator in Nextcloud's Compose file
@@ -280,13 +281,16 @@ def restore(ctx, journal, copy, app):
         if used(postgres):
             left_as_it_is(ctx, journal)
             return None
-        waiting = wait_for_files(config, journal)
+        try:
+            waiting = wait_for_files(config, journal)
+        except OSError:
+            waiting = None  # the drive is there and fails: restore_files says so
         if waiting:
             return waiting
         # Backups made here since hold the files of the Nextcloud that was replaced.
         made = copy['made'] if app_replace.replaces(journal, NEXTCLOUD) else None
         try:
-            restore_files(config, files_restore.last_list(journal, made), ctx.log)
+            restore_files(config, files_restore.last_list(journal, made), ctx.log, journal.fact(WITHOUT_FILES))
         except files_restore.DriveFailing as failing:
             bring_back.go_on_with_losses(ctx, journal, NEXTCLOUD, str(failing), LIST_FILE)
         ctx.log(filled(LOADING, date=date))
@@ -395,21 +399,28 @@ def upgraded(base, run):
 # ---- The files ----------------------------------------------------------------------------
 
 
-def restore_files(config, until, log):
+def restore_files(config, until, log, given_up=False):
     """Everyone's files put back from the USB backup drive, the only backup that holds them:
-    the ones there were at the last backup (`until`: as for files_restore.files_at_last_backup)."""
+    the ones there were at the last backup (`until`: as for files_restore.files_at_last_backup).
+    `given_up`: the person said that they are gone, so the drive need not be there."""
     target = cloud_files(config)
 
     def from_usb(root):
-        people = [person for person in saved_files.cloud_users(root) if readable(root, person, log)]
+        try:
+            everyone = saved_files.cloud_users(root)
+        except OSError:
+            raise files_restore.DriveFailing(files_restore.DRIVE_UNLISTED) from None
+        people = [person for person in everyone if readable(root, person, log)]
         if not people:
-            return None
+            return NOBODY
         sources = [(f'{person}/files', root / USB_FILES / person / 'files') for person in people]
         work = files_restore.bring_from(root / USB_FILES, sources, target, FILES, log, until)
         return people, work
 
     found = bring_back.on_usb(config, from_usb)
-    if not found:
+    if found is None and not given_up:
+        raise RuntimeError(bring_back.UNREADABLE_USB)  # it was there a moment ago
+    if found in (None, NOBODY):
         log(NO_FILES)
         return
     people, work = found

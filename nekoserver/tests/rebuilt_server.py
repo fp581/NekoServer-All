@@ -3,6 +3,7 @@ folders of a temporary folder, with the backups of the server before it, made in
 the background program writes (app_snapshot.rs, backup.rs, usb_app_settings.rs)."""
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -48,6 +49,28 @@ def failing_drive(names, answers):
         mock.patch.object(questions, 'ask', ask),
     ):
         yield asked
+
+
+@contextlib.contextmanager
+def unreadable(*places):
+    """Nothing at or under these paths can be looked at or read, as on a drive with bad spots."""
+
+    def refusing(real):
+        def call(path, *args, **kwargs):
+            if isinstance(path, (str, os.PathLike)):
+                if any(Path(path) == place or place in Path(path).parents for place in places):
+                    raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
+            return real(path, *args, **kwargs)
+
+        return call
+
+    with (
+        mock.patch.object(os, 'lstat', refusing(os.lstat)),
+        mock.patch.object(os, 'stat', refusing(os.stat)),
+        mock.patch.object(os, 'scandir', refusing(os.scandir)),
+        mock.patch.object(Path, 'open', refusing(Path.open)),
+    ):
+        yield
 
 
 class RebuiltServer:

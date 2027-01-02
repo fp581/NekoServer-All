@@ -111,14 +111,36 @@ def noted_latest(folder, original):
     return name if name and '/' not in name else None
 
 
-def version_groups(sources):
+def looked_at(path, follow=False):
+    """What the file system says of `path` (os.stat_result), or None when nothing is there. Only
+    "not found" means that: any other error, as of a drive that fails, is raised. (Path.is_file
+    and is_dir say False for it from Python 3.14 on.)"""
+    try:
+        return os.stat(path) if follow else os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def is_folder(path, follow=False):
+    found = looked_at(path, follow)
+    return found is not None and stat.S_ISDIR(found.st_mode)
+
+
+def version_groups(sources, unread=None):
     """{path in the restore: [(sort key, saved copy, the file's own name)]}: every saved
-    copy of each file, its first copy and its dated versions together."""
+    copy of each file, its first copy and its dated versions together. `unread`: as for
+    backup_files."""
     groups, names = {}, {}
     for name, source in sources:
-        if not Path(source).is_dir():
+        try:
+            if not is_folder(source, follow=True):
+                continue
+        except OSError:
+            if unread is None:
+                raise
+            unread.append(Path(source))
             continue
-        for path, _ in backup_files(source):
+        for path, _ in backup_files(source, unread=unread):
             if path.parent not in names:
                 names[path.parent] = Versions(path.parent)
             original, key = version_of(path.name, names[path.parent])
@@ -126,10 +148,11 @@ def version_groups(sources):
     return groups
 
 
-def latest_versions(sources):
+def latest_versions(sources, unread=None):
     """[(source file, path in the restore, date of that version, how many versions)]:
-    the current version of every file, restored under the file's own name."""
-    groups = version_groups(sources)
+    the current version of every file, restored under the file's own name. `unread`: as for
+    backup_files."""
+    groups = version_groups(sources, unread)
     chosen = []
     for target, found in groups.items():
         found.sort()
@@ -157,10 +180,10 @@ def inventories(root):
     """[(path, date)] of a backup's lists of the files you had, newest first."""
     folder = Path(root) / INVENTORY_DIR
     found = []
-    if folder.is_dir() and not folder.is_symlink():
+    if is_folder(folder):
         for path in folder.iterdir():
             match = INVENTORY_NAME.match(path.name)
-            if match and path.is_file() and not path.is_symlink():
+            if match and stat.S_ISREG(os.lstat(path).st_mode):
                 found.append(((match[1], int(match[2] or 0)), path))
     return [(path, readable(key[0])) for key, path in sorted(found, reverse=True)]
 
@@ -245,13 +268,15 @@ def read_inventory(path):
 
 
 def plain_file(root, key):
-    """A regular file at `key` under `root`, reached without following any link."""
-    path = Path(root)
+    """A regular file at `key` under `root`, reached without following any link. OSError when that
+    can't be read."""
+    path, found = Path(root), None
     for part in key.split('/'):
         path = path / part
-        if path.is_symlink():
+        found = looked_at(path)
+        if found is None or stat.S_ISLNK(found.st_mode):
             return False
-    return path.is_file()
+    return stat.S_ISREG(found.st_mode)
 
 
 REPLACED = 'neko-replaced'  # <user>/neko-replaced/<when>/<path in files> (runtime backup.rs)
@@ -289,21 +314,22 @@ class Located:
         if not plain_file(self.root, saved):
             return False
         recorded = self.sums.get(saved)
-        if recorded is not None:
-            return recorded == sha
-        try:
-            return sha256_file(self.root / saved) == sha
-        except OSError:
-            return False
+        return (sha256_file(self.root / saved) if recorded is None else recorded) == sha
 
     def find(self, key, copy, sha):
-        """The saved copy (a path in the backup) holding `sha`, or None."""
+        """The saved copy (a path in the backup) holding `sha`, or None. With none that is sure to,
+        one that can't be read: the restore's copying then finds that out, and says so."""
         saved = key.rsplit('/', 1)[0] + '/' + copy
-        if self.holds(saved, sha):
-            return saved
         # The same name first (the copy moved aside keeps it), then any other.
         others = sorted(self.by_sum.get(sha, []), key=lambda k: (k.rsplit('/', 1)[-1] != copy, k))
-        return next((k for k in others if k != saved and plain_file(self.root, k)), None)
+        unreadable = None
+        for place in [saved, *(k for k in others if k != saved)]:
+            try:
+                if self.holds(place, sha):
+                    return place
+            except OSError:
+                unreadable = unreadable or place
+        return unreadable
 
 
 def listed_place(located, key, copy, sha):
@@ -315,7 +341,10 @@ def listed_place(located, key, copy, sha):
     if replaced_since(key, located.sums):
         return UNCERTAIN
     saved = key.rsplit('/', 1)[0] + '/' + copy
-    return saved if plain_file(located.root, saved) else None
+    try:
+        return saved if plain_file(located.root, saved) else None
+    except OSError:
+        return saved  # as in Located.find
 
 
 UNCERTAIN = object()
@@ -390,10 +419,11 @@ def holds_photos(base):
 
 
 def cloud_users(usb):
+    """Whose Nextcloud files the backup holds. OSError when that can't be read."""
     folder = Path(usb) / 'nextcloud'
-    if not folder.is_dir():
+    if not is_folder(folder, follow=True):
         return []
-    return sorted(p.name for p in folder.iterdir() if (p / 'files').is_dir() and not p.is_symlink())
+    return sorted(p.name for p in folder.iterdir() if is_folder(p) and is_folder(p / 'files', follow=True))
 
 
 def encrypted_by_nextcloud(folder, sample=200):

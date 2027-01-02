@@ -7,6 +7,7 @@ import errno
 import gzip
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -25,7 +26,7 @@ import immich_restore  # noqa: E402
 import neko_common  # noqa: E402
 import photo_restore  # noqa: E402
 import saved_files  # noqa: E402
-from rebuilt_server import RebuiltServer, digest  # noqa: E402
+from rebuilt_server import RebuiltServer, digest, unreadable  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 STAMP = '20261220T020000Z'
@@ -126,7 +127,7 @@ class PhotoRestoreTests(unittest.TestCase):
         journal = steps.Journal(self.config)
         journal.begin(True)
         until = files_restore.last_list(journal, made)
-        found, _ = files_restore.files_at_last_backup(self.archive, sources, until)
+        found, _, _ = files_restore.files_at_last_backup(self.archive, sources, until)
         self.assertEqual({str(path) for _, path, _ in found}, set(PHOTOS))
         self.assertEqual(files_restore.files_at_last_backup(self.archive, sources, float('inf'))[1], list(only))
 
@@ -213,10 +214,8 @@ class PhotoRestoreTests(unittest.TestCase):
         self.assertEqual(set(self.restored()), set(PHOTOS) - {'upload/ana/ab/beach.jpg'})
         self.assertEqual(self.names.read_text(), 'upload/ana/ab/beach.jpg\n')
 
-    def test_another_read_error_or_a_write_error_still_stops_the_restore(self):
+    def test_a_write_error_still_stops_the_restore(self):
         self.backup(self.archive, PHOTOS)
-        with self.bad_spots('beach.jpg', number=errno.ENODEV), self.assertRaises(OSError):
-            self.restore()
         failing = mock.patch.object(files_restore, 'copy_checked_into', side_effect=OSError(errno.EIO, 'write'))
         with failing, self.assertRaises(OSError):
             self.restore()
@@ -236,6 +235,53 @@ class PhotoRestoreTests(unittest.TestCase):
         photos = {f'upload/ana/{number:02}.jpg': b'photo %d' % number for number in range(count)}
         self.backup(root, photos)
         return photos
+
+    def test_files_in_a_folder_that_cannot_be_looked_at_are_unreadable_and_not_missing(self):
+        photos = self.many(self.archive, 40)
+        other = 'library/ben/cat.jpg'
+        shutil.rmtree(self.archive / saved_files.INVENTORY_DIR)
+        self.backup(self.archive, {**photos, other: b'cat'})
+        with unreadable(self.archive / 'upload/ana'), self.assertRaises(files_restore.DriveFailing) as failing:
+            self.restore()
+        self.assertIn('failing', str(failing.exception))
+        self.assertEqual(self.restored(), {other: b'cat'})
+        self.assertEqual(files_restore.names_in(self.names), 40)
+
+    def test_without_a_list_a_folder_that_cannot_be_read_is_never_called_whole(self):
+        for place in ('upload/ana', 'upload', ''):  # '': the whole drive
+            self.new_server(f'unlisted-{len(place)}')
+            self.backup(self.archive, PHOTOS)
+            lists = self.archive / saved_files.INVENTORY_DIR
+            with unreadable(lists, self.archive / place), self.assertRaises(files_restore.DriveFailing) as failing:
+                self.restore()
+            self.assertEqual(str(failing.exception), files_restore.DRIVE_UNLISTED)
+            self.assertNotIn('are back (', ' '.join(self.server.said))
+
+    def test_a_newest_list_that_cannot_be_read_never_makes_an_older_one_do(self):
+        """The photos since the older list would be missing without a word."""
+        self.backup(self.archive, PHOTOS)
+        older = self.archive / saved_files.INVENTORY_DIR / '20261213T020000Z.json.gz'
+        only = {'library/ben/2024/cat.jpg': {'copy': 'cat.jpg', 'sha256': digest(b'cat')}}
+        with gzip.open(older, 'wt') as out:
+            json.dump({'format': 'neko-inventory-v2', 'files': only}, out)
+        with mock.patch.object(saved_files.gzip, 'open', side_effect=self.newest_list_fails(gzip.open)):
+            self.restore()
+        self.assertEqual(self.restored(), PHOTOS)
+
+    def newest_list_fails(self, real):
+        def opened(path, *args, **kwargs):
+            if STAMP in str(path):
+                raise OSError(errno.EIO, 'Input/output error')
+            return real(path, *args, **kwargs)
+
+        return opened
+
+    def test_a_drive_that_went_while_it_was_listed_is_not_taken_for_a_whole_copy(self):
+        self.backup(self.archive, PHOTOS)
+        with mock.patch.object(files_restore, 'files_at_last_backup', return_value=([], [], [])):
+            with mock.patch.object(files_restore.Source, 'gone', return_value=True, create=True):
+                with self.assertRaisesRegex(RuntimeError, 'connected'):
+                    self.restore()
 
     def test_a_bad_spot_over_many_neighbours_costs_only_those(self):
         photos = self.many(self.archive)

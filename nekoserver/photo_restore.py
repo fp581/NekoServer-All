@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 import saved_files
-from files_restore import Words, bring_from, must_be_whole, write_names
+from files_restore import DRIVE_GONE, Words, bring_from, must_be_whole, write_names
 from neko_common import file_count, photo_library, relative_path
 from translatable import counted, filled, technical
 
@@ -56,8 +56,11 @@ def restore(config, log, on_usb, until):
     done = []
     if MEDIA in here:
         done.append(photos_from(media_copy(config), library, log, PLACES[MEDIA], until))
-    if USB in here and (not done or done[0].lost):
-        done.append(on_usb(lambda root: photos_from(root, library, log, PLACES[USB], until)))
+    if USB in here and (not done or done[0].lost or done[0].unlisted):
+        work = on_usb(lambda root: photos_from(root, library, log, PLACES[USB], until))
+        if work is None:
+            raise RuntimeError(DRIVE_GONE)  # it was there a moment ago
+        done.append(work)
     say_what_is_lost(config, library, done, log)
 
 
@@ -67,8 +70,8 @@ def say_what_is_lost(config, library, done, log):
     lost = sorted({path for work in done for path in work.lost if not os.path.lexists(library / path)})
     listed = Path(config['data_mount']) / LIST_FILE
     write_names(listed, lost)
+    if lost:
+        log(counted(len(lost), SOME_LOST, list=technical(str(listed))))
+    must_be_whole(library, done)
     if not lost:
         log(filled(ALL_BACK, files=file_count(sum(work.total for work in done))))
-        return
-    log(counted(len(lost), SOME_LOST, list=technical(str(listed))))
-    must_be_whole(library, done)

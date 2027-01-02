@@ -29,7 +29,7 @@ import saved_files  # noqa: E402
 from fake_postgres import FakePostgres, PowerCut  # noqa: E402
 from modules import nextcloud as nextcloud_step  # noqa: E402
 from neko_common import cloud_files  # noqa: E402
-from rebuilt_server import DAY, LAST_NIGHT, RebuiltServer, digest, failing_drive  # noqa: E402
+from rebuilt_server import DAY, LAST_NIGHT, RebuiltServer, digest, failing_drive, unreadable  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 SQL = b'CREATE TABLE oc_users;\nCREATE TABLE oc_calendars;\nCREATE TABLE oc_share;\n'
@@ -178,6 +178,24 @@ class NextcloudAnewTests(unittest.TestCase):
         self.assertTrue((cloud_files(self.config) / 'ana/files/letter.odt').exists())
         self.assertIn('ana/files/trip/map.pdf', (self.server.data / nextcloud_anew.LIST_FILE).read_text())
         self.assertEqual(self.postgres.databases, {'postgres': 0, 'nextcloud': 3})
+
+    def test_a_drive_whose_folders_cannot_be_read_is_never_taken_for_an_empty_one(self):
+        self.installed()
+        stop = mock.patch.object(bring_back.questions, 'ask', return_value=bring_back.RETRY)
+        with unreadable(self.server.usb / 'nextcloud'), stop, self.assertRaises(bring_back.StoppedHere):
+            self.run_once()
+        self.assertEqual(self.postgres.databases, {'postgres': 0, 'nextcloud': 0})
+
+    def test_a_drive_that_went_since_is_not_taken_for_an_empty_one(self):
+        self.dump(self.server.media / nextcloud_restore.DUMPS_DIR)
+        self.installed()
+        with (
+            mock.patch.object(nextcloud_anew, 'wait_for_files', return_value=None),
+            self.assertRaises(bring_back.StoppedHere),
+        ):
+            self.server.plugged_in = False
+            self.run_once()
+        self.assertEqual(self.postgres.databases, {'postgres': 0, 'nextcloud': 0})
 
     def test_a_failing_drive_can_be_tried_again_or_left_out(self):
         self.installed()

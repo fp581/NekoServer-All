@@ -7,7 +7,6 @@ after hours is finished by the next one without copying anything twice."""
 
 import contextlib
 from dataclasses import dataclass, field
-import errno
 import os
 from pathlib import Path
 import time
@@ -46,6 +45,11 @@ DRIVE_FAILING = (
     'another backup of these files if you have one. Otherwise clone the whole drive to a new one soon, before more is '
     'lost. Then try again'
 )
+DRIVE_UNLISTED = (
+    "the drive with the backup is failing: some of its folders can't be read, so setup can't tell every file that is "
+    'missing. All that could be read is back and stays. Connect another backup of these files if you have one. Otherwise '
+    'clone the whole drive to a new one soon, before more is lost. Then try again'
+)
 
 
 class Unreadable(Exception):
@@ -75,6 +79,7 @@ class Copying:
     lost: list = field(default_factory=list)  # paths in the folder they go to
     unreadable: list = field(default_factory=list)  # those of them the drive could not read
     stopped: RuntimeError | None = None  # why the drive could give nothing more
+    unlisted: RuntimeError | None = None  # why not every file it holds is known
 
     def said(self, still):
         return filled(still, done=self.done, total=self.total, size=size_words(self.size), whole=size_words(self.whole))
@@ -85,7 +90,15 @@ def checksums(root):
     backup's files has its own."""
     try:
         return read_ledger(root)
-    except RuntimeError:
+    except (OSError, RuntimeError):
+        return {}
+
+
+def dates_of(root):
+    """When each original was last changed; none when the list of them can't be read."""
+    try:
+        return ledger_dates(root)
+    except OSError:
         return {}
 
 
@@ -102,11 +115,14 @@ class Source:
     def read(self):
         self.failed = 0
 
+    def gone(self):
+        return self.seen and not self.connected.exists()
+
     def unreadable(self, left):
         """A file could not be read. Why the restore stops, when it is the drive; None for a bad
         spot. `left`: the saved copies still to be read."""
         self.failed += 1
-        if self.seen and not self.connected.exists():
+        if self.gone():
             return RuntimeError(DRIVE_GONE)
         if self.failed < UNREADABLE_IN_A_ROW:
             return None
@@ -135,7 +151,7 @@ def can_be_read(copy):
 
 
 class Reading:
-    """An open saved copy, whose read errors are Unreadable: an error in writing stays an OSError."""
+    """An open saved copy, whose errors are Unreadable: an error in writing stays an OSError."""
 
     def __init__(self, raw):
         self.raw = raw
@@ -150,8 +166,6 @@ def readable():
     try:
         yield
     except OSError as exc:
-        if exc.errno != errno.EIO:
-            raise
         raise Unreadable from exc
 
 
@@ -177,39 +191,56 @@ def last_list(journal, made=None):
 
 
 def files_at_last_backup(root, sources, until):
-    """([(saved copy, its path where it goes, checksum or None)], [paths no saved copy holds]) of
+    """([(saved copy, its path where it goes, checksum or None)], [paths no saved copy holds], [files
+    and folders that can't be read, where no list tells what is in them]) of
     the backup at `root`: the files its newest list names. When the last backup has no list that
     can be read, the newest version of everything it ever saved, as that one may hold files no
     list names. `sources`: [(the folder's name where it goes, the folder in the backup)].
     `until`: a list made after that time is of this server's files, and is not the one (last_list)."""
     sums = checksums(root)
-    listed = saved_files.inventories(root)
+    try:
+        listed = saved_files.inventories(root)
+    except OSError:
+        listed = []
     fitting = [row for row in listed if saved_files.list_time(row[0]) <= until]
     if fitting and (len(fitting) < len(listed) or saved_files.list_gap(root, listed) is None):
-        chosen = saved_files.newest_with_files(fitting) or fitting[0]
-        files = saved_files.read_inventory(chosen[0])
+        files = saved_files.read_inventory(fitting[0][0])
+        if files == {}:  # the files folder was empty at that backup; one that can't be read is no reason to go back
+            older = saved_files.newest_with_files(fitting)
+            files = older and saved_files.read_inventory(older[0])
         if files:
             found, missing, _ = saved_files.listed_versions(sources, root, files, sums)
-            return found, missing
-    newest = saved_files.latest_versions(sources)
-    return [(copy, target, sums.get(copy.relative_to(root).as_posix())) for copy, target, _, _ in newest], []
+            return found, missing, []
+    unread = []
+    newest = saved_files.latest_versions(sources, unread)
+    rows = [(copy, target, sums.get(copy.relative_to(root).as_posix())) for copy, target, _, _ in newest]
+    return rows, [], [path.relative_to(root).as_posix() for path in unread]
 
 
 def bring_from(root, sources, folder, words, log, until):
     """Every file of the backup at `root` that `folder` lacks, copied into it (`sources`, `until`:
     as for files_at_last_backup). Returns the Copying, with what this backup could not give: all that
     was left, when its drive gave nothing more (`stopped`)."""
-    found, missing = files_at_last_backup(root, sources, until)
+    try:
+        source = Source(root)
+    except OSError:
+        return Copying(unlisted=DriveFailing(DRIVE_UNLISTED))
+    found, missing, unread = files_at_last_backup(root, sources, until)
     clear_parts(folder, {path.parent for _, path, _ in found})
     left = [row for row in found if not os.path.lexists(folder / row[1])]
     sizes = [size_of(copy) for copy, _, _ in left]
     work = Copying(total=len(left), whole=sum(sizes))
-    work.lost += [path for path in missing if not os.path.lexists(folder / path)]
+    work.lost += [path for path in missing if not os.path.lexists(folder / path)] + unread
+    if unread:
+        work.unlisted = DriveFailing(DRIVE_UNLISTED)
+    if source.gone():
+        work.unlisted = RuntimeError(DRIVE_GONE)  # what it seemed to lack may be there
+        return work
     if not left:
         return work
     ensure_room(folder, work.whole, words.what)
     log(words.started)
-    dates, target, source = ledger_dates(root), Destination(folder), Source(root)
+    dates, target = dates_of(root), Destination(folder)
     try:
         with said_while(log, lambda: work.said(words.still)):
             for place, ((copy, path, expected), size) in enumerate(zip(left, sizes), 1):
@@ -244,6 +275,8 @@ def must_be_whole(folder, works):
         return [path for path in paths if not os.path.lexists(folder / path)]
 
     for work in works:
+        if work.unlisted:
+            raise work.unlisted
         if work.stopped and still_missing(work.lost):
             raise work.stopped
         unreadable = still_missing(work.unreadable)
