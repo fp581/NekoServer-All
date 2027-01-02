@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag.
 
+## v2.0.1-rc.1
+
+The first release candidate of 2.0.1: small fixes found in 2.0.0's tests and first days. Immich's database is copied every night now, so it pauses Immich for a short time each night. The work that lets a rebuilt server bring its apps back by itself follows in the next candidate.
+
 - **The weekly USB copy says that new photos are missing only when they are**: before, its card on the Backups page always said so, also after a good copy. Now it says so after a copy that failed, is overdue or left files out, and not when every file was copied and only a database copy is missing.
 - **Removing NekoServer no longer stands still when a drive is missing**: Docker, the program that runs your apps, does not start without its drives. The removal asked it twice all the same and waited a minute each time. Now it sees that Docker can't start, and goes on at once.
 - **Restoring app settings from the USB backup drive says that it is working**: before, the terminal showed nothing for a minute or more after you typed the backup password. Now a line says that the copy is being opened and can take a few minutes.
