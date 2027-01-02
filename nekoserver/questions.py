@@ -701,6 +701,16 @@ Q = {
         'yes': 'Start Immich empty',
         'no': 'Wait for the photos',
     },
+    'nextcloud_without_files': {
+        'screen': BRING_BACK,
+        'title': 'Bring Nextcloud back without its files?',
+        'hint': "Nextcloud's accounts, calendars and contacts are in the backup, but no connected USB backup drive holds its "
+        'files. Choose this only if the files are gone. The links people shared to their files are then gone too.',
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'yes': 'Bring it back without files',
+        'no': 'Wait for the USB drive',
+    },
     # ---- Family Nest: restoring this home's folders on a new server (modules/family_nest.py)
     'nest_restore': {
         'screen': NEST,

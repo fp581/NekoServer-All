@@ -83,6 +83,7 @@ Setup says how far it is while it works. The last screen says what came back, an
 - **Without the backup password**, choose **Go on without the logins**. The apps' settings still come back from the media drive or a Family Nest. Setup then asks for the login each app had before. The app settings on the USB backup drive open only with that password.
 - **An app that can't be brought back** (its part of the backup is damaged, say) is named with the reason. Setup asks before it goes on, and starts that app empty only if you say so.
 - **Immich needs its photos first.** A big library can take hours to come back. If setup finds no backup of the photos, it does not start Immich: connect your USB backup drive and run setup again. To load an older database copy by hand, see [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive).
+- **Nextcloud needs its files too** when they were lost. If the USB backup drive is not connected, setup waits for it. At the next run you can say that the files are gone.
 - **A photo that no backup has a good copy of** is counted at the end, and its name is in a list that setup names.
 - **Start with empty apps** is remembered, and the backup stays. If it was a mistake, run `sudo bash install.sh` again: once the apps have data, setup asks *Put your old apps in the place of the ones here?*
 - Setup asks this only when you run it yourself, never in an update from the dashboard.

@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bring_back  # noqa: E402
 import bring_back_journal as steps  # noqa: E402
+import bring_back_summary  # noqa: E402
 import nextcloud_anew  # noqa: E402
 import nextcloud_restore  # noqa: E402
 import postgres_copy  # noqa: E402
@@ -76,7 +77,9 @@ class NextcloudAnewTests(unittest.TestCase):
 
     def installed(self):
         """The journal after a yes, and a new Nextcloud as setup has just installed it."""
-        steps.Journal(self.config).begin(True, [steps.NEXTCLOUD], **{nextcloud_anew.COPY: self.found().nextcloud_copy})
+        steps.Journal(self.config).begin(
+            True, [steps.NEXTCLOUD], made=LAST_NIGHT, **{nextcloud_anew.COPY: self.found().nextcloud_copy}
+        )
         config_php = self.server.data / nextcloud_restore.CONFIG_PHP
         config_php.parent.mkdir(parents=True)
         config_php.write_text("<?php $CONFIG = array('dbuser' => 'oc_admin');")
@@ -91,7 +94,7 @@ class NextcloudAnewTests(unittest.TestCase):
             mock.patch.object(nextcloud_anew.guided_setup, 'interactive', return_value=True),
             mock.patch.object(bring_back.questions, 'yes_no', return_value=answer),
         ):
-            nextcloud_anew.bring_back_into(self.server.ctx, BASE, lambda base: ready, self.postgres)
+            self.waiting = nextcloud_anew.bring_back_into(self.server.ctx, BASE, lambda base: ready, self.postgres)
         return steps.Journal(self.config).state(steps.NEXTCLOUD)
 
     def assert_back(self):
@@ -169,6 +172,30 @@ class NextcloudAnewTests(unittest.TestCase):
         self.assertEqual(steps.Journal(self.config).state(steps.NEXTCLOUD), steps.HAS_DATA)
         self.assertEqual(self.postgres.databases, {'postgres': 0, 'nextcloud': 0})
         self.assertEqual(list(cloud_files(self.config).iterdir()), [])
+
+    def test_without_the_usb_drive_it_waits_for_the_files(self):
+        """The database copy is on the media drive: loaded alone, it would lose its files' list and
+        every share."""
+        self.dump(self.server.media / nextcloud_restore.DUMPS_DIR)
+        self.server.plugged_in = False
+        self.installed()
+        self.assertEqual(self.run_once(), steps.WAITING)
+        self.assertEqual((self.waiting['status'], self.postgres.databases['nextcloud']), ('needs_setup', 0))
+        self.assertTrue(nextcloud_anew.waits_for_files(self.config))
+        self.assertIn(nextcloud_anew.FILES_FIRST, ' '.join(bring_back_summary.lines(self.config)))
+        self.assertEqual(self.run_once(answer=False), steps.WAITING)
+        self.server.plugged_in = True
+        self.assertEqual(self.run_once(), steps.BACK)
+        self.assert_back()
+
+    def test_files_that_are_gone_are_waited_for_only_once(self):
+        self.dump(self.server.media / nextcloud_restore.DUMPS_DIR)
+        self.server.plugged_in = False
+        self.installed()
+        self.run_once(answer=True)  # the first run asks nothing
+        self.assertEqual(self.postgres.databases['nextcloud'], 0)
+        self.assertEqual(self.run_once(answer=True), steps.BACK)
+        self.assertEqual(self.postgres.databases['nextcloud'], 3)
 
     def test_stopping_to_try_again_leaves_it_stopped(self):
         """Also when the versions differ, which shows before anything is loaded."""

@@ -12,6 +12,7 @@ import immich_restore
 import nextcloud_anew
 import photo_restore
 from bring_back_journal import (
+    ASIDE,
     BACK,
     HAS_DATA,
     IMMICH,
@@ -126,7 +127,7 @@ def not_back(config, journal, part, state):
     if state == WITHOUT:
         todo = {LOGINS: LOGINS_BY_HAND, IMMICH: IMMICH_BY_HAND}.get(part, BY_HAND)
         return row_of(part, filled('It was not brought back, because {why}.', why=journal.why(part).rstrip('.')), todo)
-    if state in UNFINISHED:
+    if state in UNFINISHED or state == ASIDE:
         return unfinished_row(config, part)
     if part == IMMICH:
         return row_of(IMMICH, APP_HAS_DATA if state == HAS_DATA else IMMICH_HAS_NO_COPY, IMMICH_BY_HAND)
@@ -139,6 +140,8 @@ def unfinished_row(config, part):
     """A part an earlier step of this run stopped before."""
     if part == IMMICH and immich_restore.waits_for_photos(config):
         return immich_restore.PHOTOS_FIRST_SAID, ''
+    if part == NEXTCLOUD and nextcloud_anew.waits_for_files(config):
+        return nextcloud_anew.FILES_FIRST, ''
     return row_of(part, NEXTCLOUD_WAITS if part == NEXTCLOUD else 'It is not back yet.', RUN_AGAIN)
 
 

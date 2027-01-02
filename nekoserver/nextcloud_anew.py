@@ -19,9 +19,10 @@ import bring_back
 import files_restore
 import guided_setup
 import nextcloud_restore as nextcloud
+import questions
 import saved_files
 import snapshot_restore
-from bring_back_journal import BACK, HAS_DATA, NEXTCLOUD, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
+from bring_back_journal import ASIDE, BACK, HAS_DATA, NEXTCLOUD, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import app_named, checked_run, cloud_files, compose_up, ensure_directory, ensure_room, safe_path
 from postgres_copy import Postgres
 from still_working import said_while
@@ -30,6 +31,8 @@ from translatable import counted, filled, technical
 COPY = 'nextcloud_copy'  # the journal's name for the database copy to load (newest_copy)
 USB_FILES = 'nextcloud'  # on the USB backup drive: a folder for each person (backup.rs)
 USB_DUMPS = 'nextcloud-database'
+WAITED = 'nextcloud_waited'  # in the journal: a run ended with Nextcloud waiting for its files
+WITHOUT_FILES = 'nextcloud_without_files'  # ... and the person said that the files are gone
 LIST_FILE = 'reports/nextcloud-files-not-restored.txt'  # on the apps drive
 DATABASE = 'nextcloud'  # the database and its administrator in Nextcloud's Compose file
 STOP_SECONDS, UPGRADE_SECONDS = 300, 3600
@@ -52,7 +55,11 @@ IN_USE = (
 LOADING = 'Nextcloud: bringing back its accounts, calendars, contacts and shares from the backup of {date}.'
 STILL_LOADING = 'Nextcloud: still bringing back its accounts, calendars, contacts and shares.'
 LOADED = 'Nextcloud: its accounts, calendars, contacts and shares are back, from the backup of {date}.'
-NO_FILES = 'Nextcloud: no USB backup drive with its files is connected, so it comes back without the files.'
+FILES_FIRST = (
+    'Nextcloud waits for its files: its accounts, calendars, contacts and shares are in the backup, but the USB backup '
+    'drive with the files is not connected. Connect it, then run  sudo bash install.sh  again: setup brings back both.'
+)
+NO_FILES = 'Nextcloud: it comes back without its files, as you chose.'
 ENCRYPTED = (
     "Nextcloud: the files of {person} are encrypted by Nextcloud itself, and no backup holds the keys. They can't be read "
     'any more, so setup does not bring them back.'
@@ -182,24 +189,47 @@ def used(postgres):
 
 def bring_back_into(ctx, base, status, run=subprocess.run):
     """Called with a Nextcloud just installed and running (`base`: its docker compose command;
-    `status`: its own status). The caller starts Nextcloud again then. It stays stopped when the
+    `status`: its own status). Returns the step's result when it must wait for its files, else
+    None, and the caller then starts Nextcloud again. It stays stopped while it waits, and when the
     person stops setup here to try again, as the old database still takes its place."""
     copy = coming_back(ctx.config)
     if not copy:
-        return
+        return None
     journal = Journal(ctx.config)
     try:
-        restore(ctx, journal, copy, (base, status, run))
+        return restore(ctx, journal, copy, (base, status, run))
     except app_restore.FAILURES as exc:
         why = snapshot_restore.failure_reason(exc)
         replaced = app_replace.replaces(journal, NEXTCLOUD)
         bring_back.go_on_without(ctx, {NEXTCLOUD: why}, replaced)
         if not app_replace.put_back(ctx, NEXTCLOUD, why):
             journal.set(NEXTCLOUD, WITHOUT, why)
+    return None
+
+
+def wait_for_files(config, journal):
+    """The step's result while the USB backup drive with the files is not connected. Loaded without
+    them, the old database would lose its list of the files, and the shares with it. At a later
+    run that finds no files either, the person can say that they are gone: then None."""
+    if journal.fact(WITHOUT_FILES) or bring_back.on_usb(config, saved_files.cloud_users):
+        return None
+    if journal.fact(WAITED) and questions.yes_no('nextcloud_without_files'):
+        journal.note(**{WITHOUT_FILES: True})
+        return None
+    journal.note(**{WAITED: True})
+    return {'status': 'needs_setup', 'reason': FILES_FIRST}
+
+
+def waits_for_files(config):
+    """The last run ended with Nextcloud waiting for its files."""
+    journal = Journal(config)
+    left = journal.state(NEXTCLOUD) in (WAITING, ASIDE)
+    return left and bool(journal.fact(WAITED)) and not journal.fact(WITHOUT_FILES)
 
 
 def restore(ctx, journal, copy, app):
-    """The files, then the database, then Nextcloud started and told what changed."""
+    """The files, then the database, then Nextcloud started and told what changed. The step's result
+    when it must wait for the files."""
     base, status, run = app
     config, date = ctx.config, nextcloud.shown(copy['made'])
     # Redis too: it remembers the new Nextcloud's settings, and holds nothing else.
@@ -212,7 +242,10 @@ def restore(ctx, journal, copy, app):
         if used(postgres):
             journal.set(NEXTCLOUD, HAS_DATA)  # never replaced without the question about that (app_replace.py)
             ctx.log(IN_USE)
-            return
+            return None
+        waiting = wait_for_files(config, journal)
+        if waiting:
+            return waiting
         # Backups made here since hold the files of the Nextcloud that was replaced.
         restore_files(config, copy['made'] if app_replace.replaces(journal, NEXTCLOUD) else None, ctx.log)
         ctx.log(filled(LOADING, date=date))
@@ -230,6 +263,7 @@ def restore(ctx, journal, copy, app):
         account_store.mark_restored(config, NEXTCLOUD)
     journal.set(NEXTCLOUD, BACK)
     ctx.log(filled(LOADED, date=date))
+    return None
 
 
 def installed_major(config):

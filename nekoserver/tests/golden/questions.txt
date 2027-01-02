@@ -93,6 +93,8 @@ modules/tv.py
 music-setup.py
     Listener username:
     Listener password (this saves only a token made from it, not the password):
+nextcloud_anew.py
+    Bring Nextcloud back without its files? — Nextcloud's accounts, calendars and contacts are in the backup, but no connected USB backup drive holds its files. Choose this only if the files are gone. The links people shared to their files are then gone too.
 p2p_stream.py
     Paste your TMDB API key, to stream what the server does not have — Jellyfin looks up films and shows you do not have at TMDB, a free film database. Make an account at themoviedb.org, then open Settings, API, and copy the API key. Jellyfin saves it in its own settings.
 questions.py

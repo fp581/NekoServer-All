@@ -1071,7 +1071,9 @@ def run(ctx):
         compose_up(base, 'Nextcloud', ctx.log, 1800)
         finish_install(base, ctx.log)
         if nextcloud_anew.coming_back(config):
-            nextcloud_anew.bring_back_into(ctx, base, status)
+            waiting = nextcloud_anew.bring_back_into(ctx, base, status)
+            if waiting:
+                return waiting
             # Again: the Nextcloud set aside for the old one may be back, with its own files.
             base = compose_base(manifest, env)
             compose_up(base, 'Nextcloud', ctx.log, 1800)

@@ -232,6 +232,10 @@ def make_room(ctx, part, run=subprocess.run):
     journal = bring_back.Journal(ctx.config)
     if journal.state(part) != ASIDE or not guided_setup.interactive(ctx):
         return
+    # The Nextcloud here goes on working until the files of the old one can come too.
+    if part == NEXTCLOUD and journal.fact(FILES_TOO) and nextcloud_anew.wait_for_files(ctx.config, journal):
+        ctx.log(nextcloud_anew.FILES_FIRST)
+        return
     stopped(part, run)
     for folder in folders_of(ctx.config, journal, part):
         moved(folder, aside_of(folder, journal))

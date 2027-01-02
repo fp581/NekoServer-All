@@ -284,7 +284,12 @@ class WholeAppTests(unittest.TestCase):
         self.assertTrue(nextcloud_restore.untouched(self.server.data))
         self.assertTrue((files / 'someone.txt').is_file())
         self.replacing(steps.NEXTCLOUD, **{app_replace.FILES_TOO: True, app_replace.STAMP: 'T'})
-        app_replace.make_room(self.server.ctx, steps.NEXTCLOUD)
+        with self.server.in_place():
+            app_replace.make_room(self.server.ctx, steps.NEXTCLOUD)
+            self.assertTrue((files / 'someone.txt').is_file())  # not connected: the one here goes on
+            (self.server.usb / 'nextcloud/ana/files').mkdir(parents=True)
+            self.server.plugged_in = True
+            app_replace.make_room(self.server.ctx, steps.NEXTCLOUD)
         self.assertEqual(list(files.iterdir()), [])
         self.assertTrue((files.with_name('files.before-T') / 'someone.txt').is_file())
 
