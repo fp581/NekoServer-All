@@ -4,6 +4,7 @@ old database, finished by the next run wherever a run was cut off."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
+import inspect
 import json
 import sys
 import tempfile
@@ -21,6 +22,7 @@ import nextcloud_anew  # noqa: E402
 import nextcloud_restore  # noqa: E402
 import postgres_copy  # noqa: E402
 from fake_postgres import FakePostgres, PowerCut  # noqa: E402
+from modules import nextcloud as nextcloud_step  # noqa: E402
 from neko_common import cloud_files  # noqa: E402
 from rebuilt_server import DAY, LAST_NIGHT, RebuiltServer, digest  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
@@ -82,15 +84,15 @@ class NextcloudAnewTests(unittest.TestCase):
         version.write_text("<?php $OC_VersionString = '31.0.12';")
         cloud_files(self.config).mkdir(parents=True)
 
-    def run_once(self, interactive=True, answer=None):
+    def run_once(self, answer=None):
         ready = {'installed': True, 'maintenance': False, 'needsDbUpgrade': False}
         with (
             self.server.in_place(),
-            mock.patch.object(nextcloud_anew.guided_setup, 'interactive', return_value=interactive),
+            mock.patch.object(nextcloud_anew.guided_setup, 'interactive', return_value=True),
             mock.patch.object(bring_back.questions, 'yes_no', return_value=answer),
         ):
-            waiting = nextcloud_anew.bring_back_into(self.server.ctx, BASE, lambda base: ready, self.postgres)
-        return waiting, steps.Journal(self.config).state(steps.NEXTCLOUD)
+            nextcloud_anew.bring_back_into(self.server.ctx, BASE, lambda base: ready, self.postgres)
+        return steps.Journal(self.config).state(steps.NEXTCLOUD)
 
     def assert_back(self):
         files = cloud_files(self.config)
@@ -120,7 +122,7 @@ class NextcloudAnewTests(unittest.TestCase):
 
     def test_files_and_accounts_come_back_and_computers_keep_theirs(self):
         self.installed()
-        self.assertEqual(self.run_once(), (None, steps.BACK))
+        self.assertEqual(self.run_once(), steps.BACK)
         self.assert_back()
         self.assertEqual(self.postgres.owners['nextcloud_restoring'], 'oc_admin')
         self.assertIn(('letter.odt', nextcloud_restore.WWW_DATA), self.given)
@@ -139,16 +141,43 @@ class NextcloudAnewTests(unittest.TestCase):
             with contextlib.suppress(PowerCut):
                 self.run_once()
             whole = self.postgres.calls < cut
-            self.assertEqual(self.run_once(), (None, steps.BACK), cut)
+            self.assertEqual(self.run_once(), steps.BACK, cut)
             self.assert_back()
             if whole:
                 break
         self.assertGreater(cut, 10)
 
-    def test_nothing_is_restored_with_nobody_there(self):
+    def test_with_nobody_there_the_new_nextcloud_is_stopped_and_not_left_running(self):
+        """People would add to it what the old database then replaces."""
+        self.assertIsNone(nextcloud_anew.nobody_there(self.server.ctx))  # nothing waits
         self.installed()
-        waiting, state = self.run_once(interactive=False)
-        self.assertEqual((waiting['status'], state, self.postgres.calls), ('needs_setup', steps.WAITING, 0))
+        with (
+            mock.patch.object(nextcloud_anew.app_replace, 'stopped') as stopped,
+            mock.patch.object(nextcloud_anew.guided_setup, 'interactive', return_value=False) as interactive,
+        ):
+            self.assertEqual(nextcloud_anew.nobody_there(self.server.ctx)['status'], 'needs_setup')
+            stopped.assert_called_once_with('nextcloud')
+            interactive.return_value = True
+            self.assertIsNone(nextcloud_anew.nobody_there(self.server.ctx))
+        step = inspect.getsource(nextcloud_step.run)
+        self.assertLess(step.index('nobody_there(ctx)'), step.index('compose_up('))
+
+    def test_a_new_nextcloud_people_use_is_never_replaced(self):
+        self.installed()
+        self.postgres.people = 1
+        self.run_once()
+        self.assertEqual(steps.Journal(self.config).state(steps.NEXTCLOUD), steps.HAS_DATA)
+        self.assertEqual(self.postgres.databases, {'postgres': 0, 'nextcloud': 0})
+        self.assertEqual(list(cloud_files(self.config).iterdir()), [])
+
+    def test_stopping_to_try_again_leaves_it_stopped(self):
+        """Also when the versions differ, which shows before anything is loaded."""
+        self.installed()
+        (self.server.data / nextcloud_restore.VERSION_PHP).write_text("$OC_VersionString = '32.0.3';")
+        nextcloud_anew.checked_run.reset_mock()
+        with self.assertRaises(RuntimeError):
+            self.run_once(answer=False)
+        self.assertIn('stop', nextcloud_anew.checked_run.call_args.args[0])
 
     def test_a_copy_that_does_not_load_leaves_the_new_nextcloud_as_it_was(self):
         self.installed()
@@ -156,15 +185,15 @@ class NextcloudAnewTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.run_once(answer=False)
         self.assertEqual(self.postgres.databases['nextcloud'], 0)
-        self.assertEqual(self.run_once(answer=True), (None, steps.WITHOUT))
+        self.assertEqual(self.run_once(answer=True), steps.WITHOUT)
 
     def test_a_copy_of_another_major_version_is_not_loaded(self):
         """The person's settings named another image than the one the copy needs."""
         self.installed()
         (self.server.data / nextcloud_restore.VERSION_PHP).write_text("$OC_VersionString = '32.0.3';")
-        self.assertEqual(self.run_once(answer=True)[1], steps.WITHOUT)
+        self.assertEqual(self.run_once(answer=True), steps.WITHOUT)
         self.assertIn('31.0.8', steps.Journal(self.config).why(steps.NEXTCLOUD))
-        self.assertEqual(self.postgres.calls, 0)
+        self.assertEqual(self.postgres.databases['nextcloud'], 0)
 
     def test_files_nextcloud_encrypted_are_said_and_left(self):
         for path in FILES:

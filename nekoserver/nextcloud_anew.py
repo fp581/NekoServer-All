@@ -21,7 +21,7 @@ import guided_setup
 import nextcloud_restore as nextcloud
 import saved_files
 import snapshot_restore
-from bring_back_journal import BACK, NEXTCLOUD, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
+from bring_back_journal import BACK, HAS_DATA, NEXTCLOUD, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import app_named, checked_run, cloud_files, compose_up, ensure_directory, ensure_room, safe_path
 from postgres_copy import Postgres
 from still_working import said_while
@@ -39,6 +39,15 @@ FILES = files_restore.Words(
     "Nextcloud's files",
     "Nextcloud: bringing back everyone's files from the USB backup drive. Many files can take hours.",
     "Nextcloud: still bringing back everyone's files, {done} of {total} ({size} of {whole}).",
+)
+# How many accounts there are besides setup's own, and how many people signed in.
+USED = (
+    'SELECT (SELECT count(*) - 1 FROM oc_users) + '
+    "(SELECT count(*) FROM oc_preferences WHERE appid = 'login' AND configkey = 'lastLogin')"
+)
+IN_USE = (
+    'Nextcloud: someone uses the new one already, so setup left it as it is. Run  sudo bash install.sh  again: it asks '
+    'whether to put the old one in its place.'
 )
 LOADING = 'Nextcloud: bringing back its accounts, calendars, contacts and shares from the backup of {date}.'
 STILL_LOADING = 'Nextcloud: still bringing back its accounts, calendars, contacts and shares.'
@@ -155,15 +164,29 @@ def image(config, asked):
     return f'nextcloud:{major(copy)}-apache' if copy and free else asked
 
 
+def nobody_there(ctx):
+    """The step's result in a run with nobody at the terminal, while the old database still waits
+    to be loaded; else None. The new Nextcloud is stopped, not left running: what people add to it
+    would not be in the old one that takes its place."""
+    if not coming_back(ctx.config) or guided_setup.interactive(ctx):
+        return None
+    app_replace.stopped(NEXTCLOUD)
+    return {'status': 'needs_setup', 'reason': ONLY_WITH_YOU}
+
+
+def used(postgres):
+    """Someone uses the new Nextcloud: it has more accounts than the one setup made, or someone
+    signed in to it."""
+    return int(postgres.psql(DATABASE, ['-At', '-c', USED])) > 0
+
+
 def bring_back_into(ctx, base, status, run=subprocess.run):
     """Called with a Nextcloud just installed and running (`base`: its docker compose command;
-    `status`: its own status). Returns the step's result when it must wait, else None. The
-    caller starts Nextcloud again then."""
+    `status`: its own status). The caller starts Nextcloud again then. It stays stopped when the
+    person stops setup here to try again, as the old database still takes its place."""
     copy = coming_back(ctx.config)
     if not copy:
-        return None
-    if not guided_setup.interactive(ctx):
-        return {'status': 'needs_setup', 'reason': ONLY_WITH_YOU}
+        return
     journal = Journal(ctx.config)
     try:
         restore(ctx, journal, copy, (base, status, run))
@@ -173,20 +196,23 @@ def bring_back_into(ctx, base, status, run=subprocess.run):
         bring_back.go_on_without(ctx, {NEXTCLOUD: why}, replaced)
         if not app_replace.put_back(ctx, NEXTCLOUD, why):
             journal.set(NEXTCLOUD, WITHOUT, why)
-    return None
 
 
 def restore(ctx, journal, copy, app):
     """The files, then the database, then Nextcloud started and told what changed."""
     base, status, run = app
     config, date = ctx.config, nextcloud.shown(copy['made'])
-    if installed_major(config) != major(copy):
-        raise RuntimeError(filled(OTHER_VERSION, made=technical(copy['version'])))
     # Redis too: it remembers the new Nextcloud's settings, and holds nothing else.
     checked_run([*base, 'stop', 'nextcloud', 'cron', 'redis'], STOP_SECONDS, 'Nextcloud (docker compose stop)')
+    if installed_major(config) != major(copy):
+        raise RuntimeError(filled(OTHER_VERSION, made=technical(copy['version'])))
     postgres = Postgres(base, DATABASE, DATABASE, run)
     postgres.start(app_named(NEXTCLOUD))
     if journal.state(NEXTCLOUD) == WAITING:
+        if used(postgres):
+            journal.set(NEXTCLOUD, HAS_DATA)  # never replaced without the question about that (app_replace.py)
+            ctx.log(IN_USE)
+            return
         # Backups made here since hold the files of the Nextcloud that was replaced.
         restore_files(config, copy['made'] if app_replace.replaces(journal, NEXTCLOUD) else None, ctx.log)
         ctx.log(filled(LOADING, date=date))

@@ -35,7 +35,8 @@ BY_HAND = 'To put its settings back by hand, follow "Putting one app\'s settings
 IMMICH_BY_HAND = 'To bring them back by hand, follow "Rebuild Immich from the USB drive" in RECOVERY.md.'
 RUN_AGAIN = 'Run  sudo bash install.sh  again: setup goes on where it stopped.'
 NEW_APP = 'The backup does not hold it, so it starts as a new app. There is nothing you need to do.'
-APP_HAS_DATA = 'It already has data on this server, and setup never replaces that.'
+APP_HAS_DATA = 'It already has data on this server, so setup left it as it is.'
+ASKS_NEXT = 'To put the old one in its place, run  sudo bash install.sh  again: setup asks about it.'
 APP_NOT_CHOSEN = 'Its settings are in the backup, but it is not one of the apps you chose.'
 ADD_IT_FIRST = 'If you want it, add it on the Add apps page of the dashboard, then follow APP-BACKUPS.md.'
 IMMICH_HAS_NO_COPY = 'The backups hold no copy of its database that setup can use, so it starts empty.'
@@ -129,7 +130,9 @@ def not_back(config, journal, part, state):
         return unfinished_row(config, part)
     if part == IMMICH:
         return row_of(IMMICH, APP_HAS_DATA if state == HAS_DATA else IMMICH_HAS_NO_COPY, IMMICH_BY_HAND)
-    return row_of(part, APP_HAS_DATA, BY_HAND) if state == HAS_DATA else row_of(part, NEW_APP, '')
+    if state == HAS_DATA:
+        return row_of(part, APP_HAS_DATA, BY_HAND if journal.fact(app_replace.ASKED) else ASKS_NEXT)
+    return row_of(part, NEW_APP, '')
 
 
 def unfinished_row(config, part):

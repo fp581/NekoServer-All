@@ -21,6 +21,7 @@ class FakePostgres:
         self.calls = 0
         self.cut_at = None
         self.refuses_the_copy = False
+        self.people = 0  # who use the app besides setup (nextcloud_anew.USED)
 
     def __call__(self, argv, stdin=None, **kwargs):
         said = b''
@@ -49,6 +50,8 @@ class FakePostgres:
     def command(self, sql, database):
         if sql.startswith('SELECT datname'):
             return '\n'.join(self.databases)
+        if sql.startswith('SELECT (SELECT count'):
+            return str(self.people)
         if sql.startswith('SELECT count'):
             return str(self.databases[database])
         if made := re.fullmatch(r'CREATE DATABASE (\w+)(?: OWNER "(\w+)")?', sql):

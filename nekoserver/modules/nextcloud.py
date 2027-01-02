@@ -1026,6 +1026,9 @@ def run(ctx):
         data = Path(config['data_mount'])
         folder = safe_path(data / DEFINITION)
         app_replace.make_room(ctx, 'nextcloud')
+        waiting = nextcloud_anew.nobody_there(ctx)
+        if waiting:
+            return waiting
         manifest, env = folder / COMPOSE_FILE, folder / '.env'
         managed = folder / 'managed.json'
         partial = [f for f in (env, managed, manifest) if f.exists()]
@@ -1068,9 +1071,7 @@ def run(ctx):
         compose_up(base, 'Nextcloud', ctx.log, 1800)
         finish_install(base, ctx.log)
         if nextcloud_anew.coming_back(config):
-            waiting = nextcloud_anew.bring_back_into(ctx, base, status)
-            if waiting:
-                return waiting
+            nextcloud_anew.bring_back_into(ctx, base, status)
             # Again: the Nextcloud set aside for the old one may be back, with its own files.
             base = compose_base(manifest, env)
             compose_up(base, 'Nextcloud', ctx.log, 1800)

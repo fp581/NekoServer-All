@@ -75,7 +75,7 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(
             rows['Radarr: It was not brought back, because its copy is damaged.'], bring_back_summary.BY_HAND
         )
-        self.assertEqual(rows[f'Jellyfin: {bring_back_summary.APP_HAS_DATA}'], bring_back_summary.BY_HAND)
+        self.assertEqual(rows[f'Jellyfin: {bring_back_summary.APP_HAS_DATA}'], bring_back_summary.ASKS_NEXT)
         self.assertEqual(rows[f'Bazarr: {bring_back_summary.NEW_APP}'], '')
         self.assertEqual(rows['Nextcloud: Its own step says why.'], bring_back_summary.RUN_AGAIN)
         self.assertEqual(rows[f'Lidarr: {bring_back_summary.APP_NOT_CHOSEN}'], bring_back_summary.ADD_IT_FIRST)
