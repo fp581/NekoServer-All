@@ -164,7 +164,7 @@ class NextcloudAnewTests(unittest.TestCase):
             interactive.return_value = True
             self.assertIsNone(nextcloud_anew.nobody_there(self.server.ctx))
         step = inspect.getsource(nextcloud_step.run)
-        self.assertLess(step.index('nobody_there(ctx)'), step.index('installed(ctx'))
+        self.assertLess(step.index('nobody_there(ctx)'), step.index('or_put_back('))
 
     def test_a_new_nextcloud_people_use_is_never_replaced(self):
         self.installed()
