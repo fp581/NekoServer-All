@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import recovery_wizard as wizard
+import saved_files  # noqa: E402
 
 
 def sha(data):
@@ -106,26 +107,31 @@ class LocatedTests(TempCase):
 
     def test_a_recorded_checksum_is_trusted_without_reading_the_file(self):
         self.put('p/a.jpg', b'what is there now')
-        located = wizard.Located(self.tmp, {'p/a.jpg': 'recorded'})
+        located = saved_files.Located(self.tmp, {'p/a.jpg': 'recorded'})
         self.assertIs(located.holds('p/a.jpg', 'recorded'), True)
         self.assertIs(located.holds('p/a.jpg', sha(b'what is there now')), False)
 
     def test_an_unrecorded_copy_is_read_and_compared(self):
         self.put('p/a.jpg', b'photo')
-        located = wizard.Located(self.tmp, {})
+        located = saved_files.Located(self.tmp, {})
         self.assertIs(located.holds('p/a.jpg', sha(b'photo')), True)
         self.assertIs(located.holds('p/a.jpg', sha(b'other')), False)
         self.assertIs(located.holds('p/gone.jpg', sha(b'photo')), False)
 
     def test_a_copy_that_cannot_be_read_does_not_hold_it(self):
         self.put('p/a.jpg', b'photo')
-        located = wizard.Located(self.tmp, {})
-        with mock.patch.object(wizard, 'sha256_file', side_effect=OSError('read error')):
-            self.assertIs(located.holds('p/a.jpg', sha(b'photo')), False)
+        located = saved_files.Located(self.tmp, {})
+        with mock.patch.object(saved_files, 'sha256_file', side_effect=OSError('read error')):
+            self.assertIsNone(located.holds('p/a.jpg', sha(b'photo')))
+            self.assertIsNone(located.find('p/a.jpg', 'a.jpg', sha(b'photo')))
+            # Setup's own restore gets it all the same, unread: its copying finds out.
+            located = saved_files.Located(self.tmp, {}, reads=False)
+            self.assertEqual(located.find('p/a.jpg', 'a.jpg', sha(b'photo')), 'p/a.jpg')
+            self.assertIsNone(located.find('p/b.jpg', 'b.jpg', sha(b'photo')))
 
     def test_the_copy_beside_the_file_is_found_by_its_content(self):
         self.put('u/files/p/a.jpg.v2', b'photo')
-        located = wizard.Located(self.tmp, {})
+        located = saved_files.Located(self.tmp, {})
         self.assertEqual(located.find('u/files/p/a.jpg', 'a.jpg.v2', sha(b'photo')), 'u/files/p/a.jpg.v2')
         self.assertIsNone(located.find('u/files/p/a.jpg', 'a.jpg.v2', sha(b'other')))
 
@@ -136,7 +142,7 @@ class LocatedTests(TempCase):
         sums = {'a/x.other': content, 'top.jpg': content, 'z/a.jpg.v2': content}
         for key in sums:
             self.put(key, b'photo')
-        located = wizard.Located(self.tmp, sums)
+        located = saved_files.Located(self.tmp, sums)
         self.assertEqual(located.find('u/files/p/a.jpg', 'a.jpg.v2', content), 'z/a.jpg.v2')
 
     def test_without_one_of_the_same_name_the_first_by_name(self):
@@ -144,7 +150,7 @@ class LocatedTests(TempCase):
         sums = {'b/x.other': content, 'a/y.other': content}
         for key in sums:
             self.put(key, b'photo')
-        located = wizard.Located(self.tmp, sums)
+        located = saved_files.Located(self.tmp, sums)
         self.assertEqual(located.find('u/files/p/a.jpg', 'a.jpg.v2', content), 'a/y.other')
 
 
@@ -349,7 +355,7 @@ class InventoryTests(TempCase):
     STAMP = '20261101T020000Z'
 
     def inventory(self, name, value):
-        folder = self.tmp / wizard.INVENTORY_DIR
+        folder = self.tmp / saved_files.INVENTORY_DIR
         folder.mkdir(exist_ok=True)
         path = folder / name
         with gzip.open(path, 'wb') as stream:
@@ -357,45 +363,45 @@ class InventoryTests(TempCase):
         return path
 
     def note(self, **fields):
-        (self.tmp / wizard.INVENTORY_DIR).mkdir(exist_ok=True)
+        (self.tmp / saved_files.INVENTORY_DIR).mkdir(exist_ok=True)
         value = {'format': 'neko-last-run-v1', 'at': self.STAMP, **fields}
-        (self.tmp / wizard.INVENTORY_DIR / wizard.LAST_RUN).write_text(json.dumps(value))
+        (self.tmp / saved_files.INVENTORY_DIR / saved_files.LAST_RUN).write_text(json.dumps(value))
 
     def test_a_listed_saved_copy_is_a_plain_name_beside_the_file(self):
         good = '0' * 64
-        self.assertEqual(wizard.inventory_entry({'copy': 'a.jpg', 'sha256': good}), ('a.jpg', good))
-        self.assertEqual(wizard.inventory_entry('a.jpg'), ('a.jpg', None))
-        self.assertIsNone(wizard.inventory_entry({'copy': 'p/a.jpg', 'sha256': good}))
-        self.assertIsNone(wizard.inventory_entry('..'))
-        self.assertIsNone(wizard.inventory_entry({'copy': 5, 'sha256': good}))
+        self.assertEqual(saved_files.inventory_entry({'copy': 'a.jpg', 'sha256': good}), ('a.jpg', good))
+        self.assertEqual(saved_files.inventory_entry('a.jpg'), ('a.jpg', None))
+        self.assertIsNone(saved_files.inventory_entry({'copy': 'p/a.jpg', 'sha256': good}))
+        self.assertIsNone(saved_files.inventory_entry('..'))
+        self.assertIsNone(saved_files.inventory_entry({'copy': 5, 'sha256': good}))
 
     def test_a_list_right_at_the_size_limit_is_still_read(self):
         raw = json.dumps({'format': 'neko-inventory-v1', 'files': {'p/a.jpg': 'a.jpg'}}).encode()
         path = self.inventory('20261101T020000Z.json.gz', raw)
-        self.assertEqual(wizard.INVENTORY_LIMIT, 1 << 30)
-        with mock.patch.object(wizard, 'INVENTORY_LIMIT', len(raw)):
-            self.assertEqual(wizard.read_inventory(path), {'p/a.jpg': ('a.jpg', None)})
-        with mock.patch.object(wizard, 'INVENTORY_LIMIT', len(raw) - 1):
-            self.assertIsNone(wizard.read_inventory(path))
+        self.assertEqual(saved_files.INVENTORY_LIMIT, 1 << 30)
+        with mock.patch.object(saved_files, 'INVENTORY_LIMIT', len(raw)):
+            self.assertEqual(saved_files.read_inventory(path), {'p/a.jpg': ('a.jpg', None)})
+        with mock.patch.object(saved_files, 'INVENTORY_LIMIT', len(raw) - 1):
+            self.assertIsNone(saved_files.read_inventory(path))
 
     def test_a_newest_run_without_its_list_is_found(self):
         listed = [(self.tmp / 'L.json.gz', 'then')]
-        when = wizard.readable(self.STAMP)
+        when = saved_files.readable(self.STAMP)
         self.note(state='pending', list='L.json.gz')
-        self.assertEqual(wizard.list_gap(self.tmp, listed), when)
+        self.assertEqual(saved_files.list_gap(self.tmp, listed), when)
         self.note(state='complete', list='older.json.gz')
-        self.assertEqual(wizard.list_gap(self.tmp, listed), when)
+        self.assertEqual(saved_files.list_gap(self.tmp, listed), when)
         self.note(list='L.json.gz')  # no state: complete
-        self.assertIsNone(wizard.list_gap(self.tmp, listed))
+        self.assertIsNone(saved_files.list_gap(self.tmp, listed))
         self.note(state='pending', list='L.json.gz', at=5)
-        self.assertIsNone(wizard.list_gap(self.tmp, listed))
+        self.assertIsNone(saved_files.list_gap(self.tmp, listed))
 
     def test_a_note_put_there_as_a_link_is_not_read(self):
-        (self.tmp / wizard.INVENTORY_DIR).mkdir()
+        (self.tmp / saved_files.INVENTORY_DIR).mkdir()
         elsewhere = self.tmp / 'elsewhere.json'
         elsewhere.write_text(json.dumps({'format': 'neko-last-run-v1', 'at': self.STAMP, 'state': 'pending'}))
-        (self.tmp / wizard.INVENTORY_DIR / wizard.LAST_RUN).symlink_to(elsewhere)
-        self.assertIsNone(wizard.list_gap(self.tmp, [(self.tmp / 'L.json.gz', 'then')]))
+        (self.tmp / saved_files.INVENTORY_DIR / saved_files.LAST_RUN).symlink_to(elsewhere)
+        self.assertIsNone(saved_files.list_gap(self.tmp, [(self.tmp / 'L.json.gz', 'then')]))
 
     def offered(self, listed):
         """The keys of the "Which files?" choices restore_scope offers."""
@@ -429,9 +435,9 @@ class NewestVersionTests(TempCase):
     def test_the_newest_version_is_said_with_its_date(self):
         path = self.tmp / 'photo.neko-20261020T010000Z.jpg'
         group = {Path('p/photo.jpg'): [(('20261020T010000Z', 0), path, 'photo.jpg')]}
-        with mock.patch.object(wizard, 'version_groups', return_value=group):
-            chosen = wizard.latest_versions([])
-        self.assertEqual(chosen, [(path, Path('p/photo.jpg'), wizard.readable('20261020T010000Z'), 1)])
+        with mock.patch.object(saved_files, 'version_groups', return_value=group):
+            chosen = saved_files.latest_versions([])
+        self.assertEqual(chosen, [(path, Path('p/photo.jpg'), saved_files.readable('20261020T010000Z'), 1)])
 
     def test_only_files_with_several_versions_are_named(self):
         for name in ('a', 'b'):

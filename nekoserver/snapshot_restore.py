@@ -14,11 +14,13 @@ import shutil
 import sys
 
 from neko_common import Destination, safe_path, ensure_room, sha256_file
+from still_working import Progress, said_while
 from translatable import filled, technical
 
 
 # What the restore did, written into the new folder next to the files.
 REPORT_NAME = 'restore-report.json'
+STILL_RESTORING = 'Still restoring: {percent}% done.'
 
 
 @dataclass(frozen=True)
@@ -148,7 +150,33 @@ def check_row(kind, snapshot, row, inventory):
     return rel
 
 
-def verify(kind, snapshot):
+def inside(row, folder):
+    """Whether a line of the list is about `folder` or something in it. One that names nothing
+    readable counts too, so that check_row refuses it."""
+    path = row.get('path') if isinstance(row, dict) else None
+    return not isinstance(path, str) or path == folder or path.startswith(folder + '/')
+
+
+def file_bytes(rows):
+    return sum(row['size'] for row in rows if row['kind'] != 'directory')
+
+
+def counted_rows(rows, progress, before=0, passes=1):
+    """The rows one by one; `progress` (still_working.Progress) is told, after each, how many of
+    the bytes of all `passes` over them are done, `before` of them by an earlier pass."""
+    sizes = [row.get('size') if isinstance(row, dict) else 0 for row in rows]
+    total = sum(size for size in sizes if isinstance(size, int)) * passes
+    done = before
+    for row, size in zip(rows, sizes):
+        yield row
+        done += size if isinstance(size, int) else 0
+        progress(done, total)
+
+
+def verify(kind, snapshot, within=None, progress=None, passes=1):
+    """The snapshot's manifest, once every file it lists matches. `within`: only this folder of
+    it (appdata/sonarr, say) is looked at, and only its files are in the manifest returned.
+    `progress` and `passes`: as for counted_rows."""
     snapshot = safe_path(Path(snapshot))
     manifest_path = safe_path(snapshot / 'manifest.json')
     if not manifest_path.is_file() or manifest_path.stat().st_size > 128_000_000:
@@ -159,22 +187,27 @@ def verify(kind, snapshot):
     rows = manifest.get('files')
     if not isinstance(rows, list) or not rows or len(rows) > 200_000:
         raise RuntimeError('the snapshot\'s list of files is not valid, so it may be damaged')
+    if within is not None:
+        rows = [row for row in rows if inside(row, within)]
     inventory = {}
-    for row in rows:
+    for row in counted_rows(rows, progress or Progress(), passes=passes):
         inventory[str(check_row(kind, snapshot, row, inventory))] = row
     payload = safe_path(snapshot / 'payload')
-    actual = set()
-    for parent, dirs, files in os.walk(payload, followlinks=False):
+    actual = set() if within is None else {within}
+    for parent, dirs, files in os.walk(payload / (within or ''), followlinks=False):
         for name in dirs + files:
             actual.add(str(safe_path(Path(parent) / name).relative_to(payload)))
     # Top-level parents (app snapshots) are created privately by the worker, unlisted.
     synthetic = set(kind.roots)
     if actual - synthetic != set(inventory) - synthetic:
         raise RuntimeError('the snapshot has files missing, or files its list does not name, so it may be damaged')
-    return manifest
+    return {**manifest, 'files': rows}
 
 
-def restore(kind, snapshot, destination, preserve_owners=False):
+def restore(kind, snapshot, destination, preserve_owners=False, within=None, progress=None):
+    """The snapshot's files, checked, in the new folder `destination`; with `within` (as for
+    verify) only that folder's. `progress` is told how much of the checking and the copying
+    is done."""
     snapshot = safe_path(Path(snapshot))
     destination = safe_path(Path(destination))
     if not destination.is_absolute() or destination.exists():
@@ -187,8 +220,10 @@ def restore(kind, snapshot, destination, preserve_owners=False):
             f'The folder {destination.parent} does not exist, so nothing was restored. Create it first '
             f'(sudo mkdir -p "{destination.parent}"), or choose a new folder inside one that exists'
         )
-    manifest = verify(kind, snapshot)
-    ensure_room(destination.parent, sum(r['size'] for r in manifest['files'] if r['kind'] != 'directory'))
+    progress = progress or Progress()
+    manifest = verify(kind, snapshot, within, progress, passes=2)
+    size = file_bytes(manifest['files'])
+    ensure_room(destination.parent, size)
     if preserve_owners and os.geteuid() != 0:
         raise RuntimeError('giving the files back their owners needs sudo: run the command again with sudo')
     destination.mkdir(mode=0o700)  # Never create missing parents or reuse an existing directory.
@@ -198,7 +233,7 @@ def restore(kind, snapshot, destination, preserve_owners=False):
     # the restore; it never goes on in a folder made anew on the system disk or another drive.
     target = Destination(destination)
     try:
-        for done, row in enumerate(rows):
+        for done, row in enumerate(counted_rows(rows, progress, before=size, passes=2)):
             target.check(done)
             copy_row(kind, snapshot, target, row)
         target.check(len(rows))
@@ -343,7 +378,9 @@ def main(kind, description, argv=None):
             verify(kind, args.snapshot)
             print('NekoServer checked the snapshot: its list of files and every file match.')
         else:
-            restore(kind, args.snapshot, args.destination, args.preserve_owners)
+            progress = Progress()
+            with said_while(print, lambda: filled(STILL_RESTORING, percent=progress.percent)):
+                restore(kind, args.snapshot, args.destination, args.preserve_owners, progress=progress)
             print(kind.restored_message)
     # Ctrl+C too: said like any other stop, with what is left, not as a Python traceback.
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, KeyboardInterrupt) as exc:

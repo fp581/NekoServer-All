@@ -18,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import time
 from pathlib import Path
 
 import subtitles
@@ -96,6 +97,10 @@ ODD_ANSWER = (
     'again. If this keeps happening, update Bazarr on the Apps page, then run setup again.'
 )
 LINK_FAILED = "Couldn't connect Bazarr to Sonarr and Radarr. New subtitles aren't found until it is connected. {reason}"
+STILL_STARTING = 'Bazarr is still starting, so it is not connected to Sonarr and Radarr yet. Wait a few minutes, then run setup again.'
+# Seconds between the tries: a Bazarr that has just started gives no answer, or an error of its
+# own, while it reads the settings and updates its database.
+RETRY_AFTER = (5, 10, 20, 30)
 PREVIEW = 'Preview: Bazarr would be connected to Sonarr and Radarr.'
 # Bazarr's own list of problems, in its own words (each "<what>: <problem>").
 PROBLEMS = {
@@ -228,10 +233,12 @@ def checked_profiles(value):
 
 
 def our_profile_id(profiles, record):
-    """The id of NekoServer's profile: the one it made before (its record), else a new one."""
+    """The id of NekoServer's profile: the one it made before (its record, or its name when a try
+    was cut off before the record), else a new one."""
     if record is not None:
         return record['profile']
-    return max((p['profileId'] for p in profiles), default=0) + 1
+    made = [p['profileId'] for p in profiles if p.get('name') == PROFILE_NAME]
+    return made[0] if made else max((p['profileId'] for p in profiles), default=0) + 1
 
 
 def language_fields(profiles, profile_id, languages):
@@ -345,6 +352,22 @@ def connect(client, root, apps, config, key_of):
     return languages
 
 
+def connect_when_ready(connecting, pause=time.sleep):
+    """`connecting`, tried again while Bazarr gives no answer or a server error; SetupRequired when
+    it still does after the last try."""
+    from account_setup import HTTPFailure, answered
+
+    for seconds in (*RETRY_AFTER, None):
+        try:
+            return connecting()
+        except HTTPFailure as exc:
+            if answered(exc):
+                raise
+            if seconds is None:
+                raise SetupRequired(STILL_STARTING) from exc
+        pause(seconds)
+
+
 # ---- Health ---------------------------------------------------------------------------------
 
 
@@ -384,7 +407,7 @@ def configure(root, apply, apps, config, factory=None, key_of=None):
         client = client_for(bazarr_key(root), factory)
         if not apply:
             return [row(CHECK, 'needs_setup', PREVIEW)]
-        languages = connect(client, root, apps, config, key_of or app_key)
+        languages = connect_when_ready(lambda: connect(client, root, apps, config, key_of or app_key))
         print(filled(FINDS, languages=subtitles.languages_said(languages), guide=technical('SUBTITLES.md')))
         print(SOURCES_ADVICE)
         return [row(CHECK, 'pass'), *health_rows(client)]

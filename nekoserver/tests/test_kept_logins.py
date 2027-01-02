@@ -108,6 +108,28 @@ class KeptSettingsTests(unittest.TestCase):
         self.assertEqual((entry['username'], entry['password'], entry['allow_create']), ('dana', KEPT, False))
         self.assertIn('  This app already has data. Enter its current login. Setup does not reset it.', said)
 
+    def test_a_login_question_can_be_left_for_later(self):
+        """Its own button in the window, Ctrl+D in the terminal: the saved login stays, and the
+        other apps are asked about all the same."""
+        refused = {'username': 'ana', 'password': KEPT, 'state': 'needs_setup', 'allow_create': False}
+        self.store({'jellyfin': dict(refused), 'sonarr': dict(refused)})
+        asked = []
+
+        def ask(key, prompt=None, choices=None, leave=False, **values):
+            asked.append((key, leave, values['app']))
+            raise EOFError
+
+        with (
+            mock.patch.object(account_store.questions, 'ask', ask),
+            mock.patch.object(account_store, 'restored_login', return_value=None),
+        ):
+            account_store.collect(self.config, ['jellyfin', 'sonarr'], output=lambda line: None)
+        self.assertEqual([(key, leave) for key, leave, _ in asked], [('login_retry', True)] * 2)
+        for question in ('login_retry', 'login_from_list', 'login_restored'):
+            self.assertEqual(
+                account_store.questions.window(question, app='Jellyfin')['skip_label'], 'Leave this login for later'
+            )
+
     def test_the_login_comes_from_a_password_list_the_recovery_menu_restored(self):
         restored = self.top / 'root' / 'nekoserver-passwords-20261112-1200' / 'secrets' / 'accounts'
         restored.mkdir(parents=True)

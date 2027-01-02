@@ -374,6 +374,7 @@ h1 {
 .badge.warning,
 .badge.needs_setup,
 .badge.not_set_up,
+.badge.waiting,
 .badge.stale,
 .badge.partial,
 .badge.starting {

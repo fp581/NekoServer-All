@@ -2,5 +2,7 @@
 # servers never use them. The repository keeps them for developers and CI.
 nekoserver/tests export-ignore
 nekoserver/lab export-ignore
+nekoserver/runtime/src/**/tests_*.rs export-ignore
+nekoserver/runtime/src/**/testkit.rs export-ignore
 docs/media export-ignore
 .github export-ignore

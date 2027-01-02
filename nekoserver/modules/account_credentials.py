@@ -40,10 +40,10 @@ def run(ctx):
         ctx.log('This run only looked: no login was asked for or made.')
         return
     verify_storage(ctx.config)
-    plan = getattr(ctx, 'plan', ('media', 'photos', 'nextcloud'))
+    plan = getattr(ctx, 'plan', account_store.LOGIN_PLAN)
     apps = account_store.selected(ctx.config, plan)
     if not apps:
-        apps = account_store.selected(ctx.config, ('media', 'photos', 'nextcloud'))
+        apps = account_store.selected(ctx.config, account_store.LOGIN_PLAN)
     saved = account_store.load(ctx.config)['apps']
     missing = set(apps) - saved.keys()
     unattended = bool(missing) and not sys.stdin.isatty()

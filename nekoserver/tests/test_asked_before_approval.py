@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 import account_store  # noqa: E402
 import backup_secrets  # noqa: E402
+import bring_back_journal  # noqa: E402
 import drive_table  # noqa: E402
 import existing_page  # noqa: E402
 import explanations  # noqa: E402
@@ -490,6 +491,26 @@ class PlaybackLaterTests(unittest.TestCase):
             finish_states.tried(facts, 'play_video', 'jellyfin', needs_library=True),
             finish_states.row(finish_states.NOT_TESTED, 'nobody_tried_yet', do='try', test='play_video'),
         )
+
+    def test_no_download_sources_are_offered_when_prowlarr_came_back_with_its_own(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'installer').mkdir()
+            said = []
+            config = {'data_mount': folder, 'media': {'services': ['sonarr', 'prowlarr']}}
+            ctx = mock.Mock(config=config, log=said.append)
+            asked = []
+            with (
+                mock.patch.object(onboarding.guided_setup, 'optional_kept', return_value=[]),
+                mock.patch.object(onboarding.setup_progress, 'run_program', lambda script, args: asked.append(args)),
+                mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
+            ):
+                onboarding.connected_with_you(ctx, {}, ['python3', 'onboard.py'])
+                journal = bring_back_journal.Journal(config)
+                journal.begin(True, ['prowlarr'])
+                journal.set('prowlarr', bring_back_journal.BACK)
+                onboarding.connected_with_you(ctx, {}, ['python3', 'onboard.py'])
+            self.assertEqual(['--indexers' in args for args in asked], [True, False])
+            self.assertEqual(said, [onboarding.SOURCES_BACK])
 
     def test_a_rerun_is_not_asked_whether_to_ask_it_again(self):
         """With only the playback test kept from before (a server without Prowlarr),

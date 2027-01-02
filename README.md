@@ -10,7 +10,15 @@
 vibe coded project
 
 <p align="center">
-  <img src="docs/media/nekoserver-overview.webp" alt="NekoServer: films and shows, requests and downloads, music, phone photo backup, private files, a live hardware dashboard, backups and recovery, and private remote access." width="760">
+  <img src="docs/media/dashboard-home.webp" alt="The NekoServer dashboard's Home page: the server's status, its alerts, live hardware readings and a tile for each app." width="760">
+</p>
+
+The dashboard's Apps and Backups pages, and its Home page on a phone:
+
+<p align="center">
+  <img src="docs/media/dashboard-apps.webp" alt="The Apps page, with a card for each installed app." width="370">
+  <img src="docs/media/dashboard-backups.webp" alt="The Backups page, with the latest backup, the file check and the restore test." width="370">
+  <img src="docs/media/dashboard-phone.webp" alt="The Home page on a phone." width="190">
 </p>
 
 ## Features
@@ -26,6 +34,7 @@ vibe coded project
 | 🪺 **Family Nest** | Your photos, Nextcloud files and folders backed up every night to the NekoServer of someone you trust, in another house, encrypted before they leave, with what the apps need to come back; a Recovery Kit brings them back onto a new server |
 | 👪 **Sharing with family** | Films, shows and music shared with family members, each seeing only what you choose, with their own logins and requests you approve |
 | 📊 **Dashboard** | Apps, drives, backups, updates and hardware in one place, on the server and your phone |
+| ➕ **Add apps** | A dashboard page that sets up any app or extra you skipped in setup, and connects it to the others |
 | 📱 **Remote access** | A private address for each everyday app through [Tailscale](https://tailscale.com), on your own devices only |
 
 Optional extras: Steam on your TV, phone alerts, outage warnings when your server stops, downloads through a VPN, a local AI assistant (Ask Neko), backup cards (SD cards or USB sticks you store somewhere else), and network storage (NAS). Switch on any combination. You can also choose none of the apps.
@@ -56,7 +65,7 @@ New to the terminal, or `sudo` or `git` not working? **[The install manual](neko
 | Guide | What it covers |
 | --- | --- |
 | [Setup guide](nekoserver/GUIDED-SETUP.md) | Every page of setup, and what each answer does |
-| [Dashboard](nekoserver/DASHBOARD.md) | The dashboard's pages, the PIN and Ask Neko |
+| [Dashboard](nekoserver/DASHBOARD.md) | The dashboard's pages, the PIN and Ask Neko. The [wiki's dashboard tour](https://github.com/fp581/NekoServer-All/wiki/Dashboard) shows each page |
 | [App backups](nekoserver/APP-BACKUPS.md) · [Server settings backup](nekoserver/HOST-BACKUPS.md) | What is backed up, when, and how many copies are kept |
 | [Monthly check and updates](nekoserver/MONTHLY-MAINTENANCE.md) | The monthly check, app updates and NekoServer upgrades |
 | [Recovery](nekoserver/RECOVERY.md) | Getting files back, and rebuilding after a lost drive |

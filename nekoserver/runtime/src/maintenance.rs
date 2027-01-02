@@ -1273,7 +1273,15 @@ pub(crate) const SECRETS_ARCHIVE: &str = "secrets.tar.cms";
 /// config.php (database password, secret). With a backup key they are kept only in the
 /// encrypted archive; data.tar leaves them out.
 const SEALED_EXCLUDES: [&str; 2] = ["compose/*/.env", "appdata/nextcloud/html/config/config.php"];
+/// Everything the encrypted archive holds: the password files, and what the download VPN
+/// needs to come back. The VPN's files are never in data.tar, so without a backup key no
+/// backup holds them.
 pub(crate) fn sealed_members(data: &Path) -> Vec<String> {
+    let mut out = password_files(data);
+    out.extend(crate::download_vpn::sealed_files(data));
+    out
+}
+fn password_files(data: &Path) -> Vec<String> {
     let mut out = vec![];
     if data.join("secrets/accounts").exists() {
         out.push("secrets/accounts".to_string());
@@ -1301,9 +1309,11 @@ fn work_dir(data: &Path, run: &str) -> PathBuf {
     data.join("backups/maintenance-work").join(run)
 }
 const SEALED_COPY: &str = "sealed-config.tar";
-/// Keep the sealed files of this run on the SSD for an unattended rollback; returns its checksum.
+/// Keep the sealed config files of this run on the SSD for an unattended rollback; returns
+/// its checksum. An update changes neither the logins nor the download VPN's files: a
+/// rollback leaves both as they are.
 fn save_sealed_copy(data: &Path, work: &Path) -> Result<Option<String>> {
-    let members: Vec<String> = sealed_members(data)
+    let members: Vec<String> = password_files(data)
         .into_iter()
         .filter(|m| m != "secrets/accounts")
         .collect();
@@ -1399,7 +1409,7 @@ fn seal_as_decided(
     sealing: bool,
 ) -> Result<&'static str> {
     if !sealing {
-        return Ok(if sealed_members(data).is_empty() {
+        return Ok(if password_files(data).is_empty() {
             "none"
         } else {
             "unencrypted_in_data_tar"
@@ -9418,6 +9428,60 @@ pub(crate) mod tests {
         // Finished runs' work folders are removed.
         clear_work(&data);
         assert!(!work.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn the_download_vpn_travels_in_the_sealed_list_and_not_in_a_rollback() {
+        let root = scratch("seal-vpn");
+        let data = root.join("ssd");
+        for rel in [
+            "secrets/accounts/APP-CREDENTIALS.txt",
+            "secrets/download-vpn/wg0.conf",
+            "secrets/download-vpn/openvpn_user",
+            "secrets/download-vpn/openvpn_password",
+            "secrets/download-vpn/choice.json",
+            "secrets/download-vpn/control.toml",
+            "secrets/download-vpn/notes.txt",
+            "compose/qbittorrent/.env",
+        ] {
+            fs::create_dir_all(data.join(rel).parent().unwrap()).unwrap();
+            fs::write(data.join(rel), "x\n").unwrap();
+        }
+        // A link is never followed: what it leads to is not the VPN's file.
+        std::os::unix::fs::symlink(
+            data.join("secrets/download-vpn/notes.txt"),
+            data.join("secrets/download-vpn/custom.ovpn"),
+        )
+        .unwrap();
+        // The VPN file, its login and its switch, by name; nothing else of the folder.
+        assert_eq!(
+            sealed_members(&data),
+            [
+                "secrets/accounts",
+                "compose/qbittorrent/.env",
+                "secrets/download-vpn/wg0.conf",
+                "secrets/download-vpn/openvpn_user",
+                "secrets/download-vpn/openvpn_password",
+                "secrets/download-vpn/choice.json",
+            ]
+        );
+        // A rollback puts back only the config files: the plain copy it uses holds neither
+        // the logins nor the VPN's files.
+        let work = work_dir(&data, "run-1");
+        fs::create_dir_all(&work).unwrap();
+        assert!(save_sealed_copy(&data, &work).unwrap().is_some());
+        let listed = String::from_utf8(sh(
+            &["tar", "-t", "-f", &work.join(SEALED_COPY).to_string_lossy()],
+            None,
+        ))
+        .unwrap();
+        assert_eq!(listed.trim(), "compose/qbittorrent/.env");
+        // Without a backup key the snapshot never says it holds a VPN file it left out.
+        for left in ["secrets/accounts", "compose"] {
+            fs::remove_dir_all(data.join(left)).unwrap();
+        }
+        let keys = root.join("no-keys");
+        assert_eq!(seal_as_decided(&data, &root, &keys, false).unwrap(), "none");
         let _ = fs::remove_dir_all(root);
     }
     #[test]

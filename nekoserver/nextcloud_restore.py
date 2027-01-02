@@ -32,8 +32,10 @@ import tarfile
 import time
 
 import backup_origin
+import bring_back_journal
 import guided_setup
 from neko_common import (
+    atomic_json,
     checked_run,
     cloud_files,
     compose_services,
@@ -65,6 +67,7 @@ ENV = 'compose/nextcloud/.env'
 MANAGED = 'compose/nextcloud/managed.json'
 PINS = 'compose/nextcloud/maintenance-images.json'  # the monthly update's image IDs (sha256:...)
 STAGING = '.nextcloud-restoring'  # under the data SSD: the restore is put together here
+LOADED = 'loaded.json'  # in it, once the database is loaded and Nextcloud can start
 WWW_DATA = 33
 # Nextcloud's own folder in its files folder, named by its instance id (backup.rs nextcloud_internal).
 OWN_FOLDER = re.compile(r'appdata_([a-z0-9]{2,40})')
@@ -108,12 +111,12 @@ RESTORE_FAILED = (
     'went wrong: {why}.'
 )
 EARLIER_LEFT = (
-    'Nextcloud: the media drive also holds a backup of your earlier Nextcloud, from {date}. Setup did not bring it back, '
-    'because a new Nextcloud is already set up on this server. The accounts, calendars, contacts and shares from before are '
-    'missing in the new one. Files that a restore brought back are in {files}. To bring the rest back, follow "Nextcloud\'s '
-    'database" in RECOVERY.md, with this copy: {copy} . If you do not need it, press "Delete old backups" on the '
-    "dashboard's Backups page."
+    'Nextcloud: the media drive also holds a backup of your earlier Nextcloud, from {date}. The Nextcloud here is a new '
+    'one: the accounts, calendars, contacts and shares from before are missing in it. Files that a restore brought back are '
+    'in {files}. {next} To put it back by hand, follow "Nextcloud\'s database" in RECOVERY.md, with this copy: {copy} . If '
+    'you do not need it, press "Delete old backups" on the dashboard\'s Backups page.'
 )
+DOWNLOADING = '{app}: downloading the app. This can take a while on a slow connection.'
 DAMAGED = (
     'The Nextcloud backup on the media drive (of {dates}) is damaged: a file of it does not match its checksum, so it '
     'was not brought back'
@@ -425,17 +428,38 @@ def question(files, backup):
     return lines, f'Bring Nextcloud back from the backup of {backup.date}?'
 
 
-def offered(ctx, app, ask=None, interactive=None, run=None):
+def ids_to_restore(config):
+    """The instance ids in Nextcloud's files folder, when this drive has nothing of Nextcloud's
+    settings yet; else none."""
+    files = cloud_files(config)
+    if not files.is_dir() or not any(files.iterdir()) or not untouched(Path(config['data_mount'])):
+        return set()
+    return own_ids(files)
+
+
+def newest_made(config, accepted=None):
+    """When the newest nightly backup or monthly snapshot of a Nextcloud on the media drive was
+    made (seconds), or None without one. `accepted(origin, made)`: which ones count."""
+    media = Path(config['media_mount'])
+    runs = monthly_snapshots(media / NIGHTLY_DIR, nightly=True) + monthly_snapshots(media / MONTHLY_DIR)
+    made = [
+        manifest['created_at']
+        for _, manifest in runs
+        if accepted is None or accepted(manifest.get('origin'), manifest['created_at'])
+    ]
+    return max(made, default=None)
+
+
+def offered(ctx, app, ask=None, interactive=None, run=None, given=False, ask_password=None, replaced=None):
     """Setup's offer for the state above: (True, None) when Nextcloud was brought back, or
     (False, the line the refusal adds: what was found), (False, None) when that state is
     not this one. `app`: the Nextcloud step's own pieces (compose_base, status,
-    settings_problem)."""
+    settings_problem). `given`: the person said yes already, when setup asked about every app
+    (bring_back.py); `ask_password`: as for restore; `replaced`: the instance id
+    of a Nextcloud set aside for this one (app_replace.py), whose own backups are not it."""
     config = ctx.config
-    data = Path(config['data_mount'])
     files = cloud_files(config)
-    if not files.is_dir() or not any(files.iterdir()) or not untouched(data):
-        return False, None
-    ids = own_ids(files)
+    ids = ids_to_restore(config) - {replaced}
     if not ids:
         return False, None
     backup, said = found_backup(config, ids, ctx.log)
@@ -449,13 +473,13 @@ def offered(ctx, app, ask=None, interactive=None, run=None):
     lines, asked = question(files, backup)
     for line in lines:
         ctx.log(line)
-    if not (ask or guided_setup.yes_no)(asked):
+    if not given and not (ask or guided_setup.yes_no)(asked):
         return (
             False,
             f'This server\'s Nextcloud backup of {backup.date} is on the media drive. You chose not to bring it back.',
         )
     try:
-        restore(ctx, backup, ids, app, run or subprocess.run)
+        restore(ctx, backup, ids, app, run or subprocess.run, ask_password)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
         return False, TryAgain(RESTORE_FAILED.format(date=backup.date, why=str(exc).rstrip('.')))
     return True, None
@@ -638,6 +662,22 @@ def switched(data, stage):
         os.rename(stage / part, live)
 
 
+def cut_off(data):
+    """A restore was cut off after its folders were switched in, and before its database was loaded
+    and ready: Nextcloud must not start with what is there."""
+    stage = data / STAGING
+    return (stage / 'before').is_dir() and not (stage / LOADED).exists()
+
+
+def undone(data, base, run=subprocess.run):
+    """What a restore that was cut off switched in, taken out again, so that it can be offered anew.
+    `base`: its docker compose command, or None without its Compose files."""
+    stage = safe_path(data / STAGING)
+    shutil.rmtree(stage / 'failed', ignore_errors=True)  # restored copies, when this was cut off too
+    put_back(data, stage, base, run, ())
+    shutil.rmtree(stage)
+
+
 def put_back(data, stage, base, run, made):
     """A step after the switch failed: Nextcloud's containers removed and the SSD put back
     as it was (the restored copies go; the backup on the HDD stays). `made`: the folders
@@ -695,11 +735,12 @@ def pins_kept(data, base, run, log):
     return False
 
 
-def database_started(base, run):
-    """Waits until the database answers over the network. The Postgres image makes a new
-    database with a server that answers only inside its container, on its socket, then stops
-    that one and starts the real one. Its health check asks on the socket, so it can call the
-    first one healthy, and a copy loaded then would lose its server."""
+def database_started(base, run, user='nextcloud'):
+    """Waits until the database (Nextcloud's, or Immich's: immich_restore.py) answers over the
+    network. The Postgres image makes a new database with a server that answers only inside its
+    container, on its socket, then stops that one and starts the real one. Its health check asks
+    on the socket, so it can call the first one healthy, and a copy loaded then would lose its
+    server."""
     asked = base + [
         'exec',
         '-T',
@@ -709,7 +750,7 @@ def database_started(base, run):
         '-h',
         '127.0.0.1',
         '-U',
-        'nextcloud',
+        user,
         '-d',
         'postgres',
     ]
@@ -840,6 +881,9 @@ def earlier_left(config, base, log, run=subprocess.run):
     one, as when a Family Nest answered only after setup had installed a new one: `offered`
     brings a backup back only where no Nextcloud is. Not for backups the owner let go, nor
     once that database was loaded by hand (the running Nextcloud then has its install time)."""
+    about = bring_back_journal.about_earlier(config, bring_back_journal.NEXTCLOUD)
+    if not about:
+        return
     _, let_go = backup_origin.released(config, 'nextcloud')
     nights = [
         (path, manifest)
@@ -858,18 +902,19 @@ def earlier_left(config, base, log, run=subprocess.run):
                     EARLIER_LEFT,
                     date=shown(manifest['created_at']),
                     files=technical(str(cloud_files(config))),
+                    next=about,
                     copy=technical(str(copy)),
                 )
             )
             return
 
 
-def downloaded(base, log):
-    """Nextcloud's images on this PC, downloaded as compose_up does it (cut off, it goes on)."""
-    named = services_to_pull(base, 'Nextcloud', compose_services(base, 'Nextcloud'))
+def downloaded(base, log, app='Nextcloud'):
+    """The app's images on this PC, downloaded as compose_up does it (cut off, it goes on)."""
+    named = services_to_pull(base, app, compose_services(base, app))
     if named:
-        log('Nextcloud: downloading the app. This can take a while on a slow connection.')
-        pull_images([*base, 'pull', '--quiet', *named], 'Nextcloud', log)
+        log(filled(DOWNLOADING, app=app))
+        pull_images([*base, 'pull', '--quiet', *named], app, log)
 
 
 def scanned_all(base, run):
@@ -923,6 +968,7 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
             database_loaded(base, user, dump, run)
         downloaded(base, ctx.log)
         computers_keep_their_files(base, run, started=False)
+        atomic_json(stage / LOADED, {})  # from here people may use it: never undone by a later run
         compose_up(base, 'Nextcloud', ctx.log, 1800)
         ready(base, app.status)
         ctx.log('Nextcloud: finding its files again. This can take a while.')
@@ -931,6 +977,7 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
         put_back(data, stage, base, run, made)
         shutil.rmtree(stage, ignore_errors=True)
         raise
+    shutil.rmtree(stage / 'before', ignore_errors=True)  # first: without LOADED it would mean cut_off
     shutil.rmtree(stage, ignore_errors=True)
     app.adopt(admin)
     # Brought back from it: the Nextcloud backups of its drive (if another) may go now.

@@ -34,6 +34,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+from bring_back_journal import BACK, VPN_NEEDED, Journal
 from neko_common import (
     SETUP_LOCK,
     SHARED,
@@ -111,10 +112,26 @@ def wanted(config, data=None):
     return choice if choice is not None else setting(config)
 
 
+def held(config):
+    """qBittorrent is held back: its settings and downloads came back from an old server that
+    downloaded through a VPN, and the VPN's file did not. Until a file is kept here, or the VPN is
+    switched off on purpose, it would go on with the old downloads from the home address."""
+    data = config['data_mount']
+    journal = Journal(config)
+    return (
+        bool(journal.fact(VPN_NEEDED))
+        and journal.state('qbittorrent') == BACK
+        and kept(data) is None
+        and dashboard_choice(data) is not False
+    )
+
+
 def forget_dashboard_choice(config):
     """The first page answered again: setup's answer counts from now on, so the dashboard's
     switch is taken away (when the app SSD is there to hold one)."""
     try:
+        if dashboard_choice(config['data_mount']) is False and Journal(config).fact(VPN_NEEDED):
+            Journal(config).note(**{VPN_NEEDED: False})  # switched off on purpose: never held back again
         (folder(config['data_mount']) / FACTS['choice']).unlink(missing_ok=True)
     except (OSError, KeyError, RuntimeError, TypeError):
         pass
@@ -185,15 +202,15 @@ def offer_file(config, log, keep, path, login):
     return None
 
 
-def ask_for_file(config, log, ask=None, keep=None):
+def ask_for_file(config, log, ask=None, keep=None, variant='new'):
     """Asked during setup's media step while the VPN is on and no file is kept yet: the
     file's place (and an OpenVPN login), until one is kept or the question is skipped.
-    Returns the kind kept, or None (skipped)."""
+    Returns the kind kept, or None (skipped). `variant`: the question's words (questions.py)."""
     import getpass
 
     import questions
 
-    ask = ask or (lambda key, secret=False: questions.ask(key, getpass.getpass if secret else input))
+    ask = ask or (lambda key, secret=False: questions.ask(key, getpass.getpass if secret else input, variant=variant))
     keep = keep or keep_file
     while True:
         try:
@@ -223,6 +240,8 @@ def for_setup(config, log, interactive=None, asked=None):
     left without one, the VPN is switched off (the dashboard's switch says so too) rather
     than left waiting with qBittorrent stopped."""
     data = config['data_mount']
+    if held(config):
+        return for_old_downloads(config, log, interactive, asked)
     if not wanted(config, data):
         return None
     have = kept(data)
@@ -236,6 +255,30 @@ def for_setup(config, log, interactive=None, asked=None):
         )
         return None
     return have
+
+
+HELD_SAID = (
+    'qBittorrent is stopped. Your old server downloaded through a VPN, and its VPN file is not on this server. Add the '
+    'file here, and qBittorrent starts again. To download without the VPN, switch the VPN off.'
+)
+
+
+def for_old_downloads(config, log, interactive=None, asked=None):
+    """for_setup for a qBittorrent that is held back: its VPN file asked for, else whether to
+    download without the VPN from now on. Left without either answer, it stays stopped."""
+    import questions
+
+    if sys.stdin.isatty() if interactive is None else interactive:
+        have = (asked or (lambda config, log: ask_for_file(config, log, variant='back')))(config, log)
+        if have:
+            choose(config['data_mount'], True)
+            return have
+        if questions.yes_no('vpn_go_without'):
+            choose(config['data_mount'], False)
+            log('Downloads through a VPN: off, as you chose. qBittorrent downloads from your home address.')
+            return None
+    log('Downloads through a VPN: ' + HELD_SAID)
+    return None
 
 
 # ---- Prowlarr's proxy ---------------------------------------------------------------------
@@ -328,6 +371,8 @@ def prowlarr_proxy(config, on, log=print, opener=None):
     to say about it; nothing is raised: downloads go through the VPN either way."""
     if 'prowlarr' not in media_services(config):
         return ''
+    if held(config):
+        return HELD_SAID  # its searches wait for the VPN as well, as the old server sent them there
     key = prowlarr_key(config['data_mount'])
     if not key:
         # With the VPN off there is nothing to take away from a Prowlarr not set up yet.
@@ -536,6 +581,7 @@ def apply_once(config, log):
             if unfinished:
                 raise RuntimeError(filled('{busy}. Press Retry once it has finished.', busy=unfinished))
             vpn = kept(data) if wanted(config, data) else None  # as it stands once the wait is over
+            waits = held(config)
             try:
                 media.redeploy(Step(config, log), 'qbittorrent', vpn)
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
@@ -550,7 +596,8 @@ def apply_once(config, log):
         return 1
     said = prowlarr_proxy(config, vpn is not None, log)
     report(config, vpn is not None, said, asked_at)
-    log('Downloads through a VPN: on.' if vpn else 'Downloads through a VPN: off.')
+    if not waits:
+        log('Downloads through a VPN: on.' if vpn else 'Downloads through a VPN: off.')
     return 0
 
 

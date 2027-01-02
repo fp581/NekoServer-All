@@ -17,6 +17,7 @@ import guided_setup
 import questions
 import setup_progress
 from neko_common import cloud_files, photo_library, regular_files, sha256_file, usb_mount_command, version_parts
+from saved_files import ORIGINALS
 
 DEPENDENCIES = ['storage']
 DESCRIPTION = 'Check that the drives have enough free space before the apps are installed'
@@ -54,9 +55,6 @@ def used_bytes(path):
         return 0
 
 
-PHOTO_SECTIONS = ('upload', 'library')
-
-
 def archive_folder(config):
     """The permanent photo archive on the HDD (what the weekly USB job copies)."""
     return Path(config['media_mount']) / config.get('photos', {}).get('archive_dir', 'photos/archive')
@@ -90,7 +88,7 @@ def usb_sources(config):
     """(folder on this server, matching folder on the USB drive) for everything the weekly
     job copies there; mirrors the layout the server program writes. Photos come from the
     HDD archive, which keeps photos deleted from Immich and every saved version."""
-    pairs = [(archive_folder(config) / name, name) for name in PHOTO_SECTIONS]
+    pairs = [(archive_folder(config) / name, name) for name in ORIGINALS]
     cloud = cloud_files(config)
     internal = nextcloud_appdata(config)
     try:
@@ -113,7 +111,7 @@ def awaiting_archive(config):
     """Bytes of photos and videos on the SSD that the HDD archive does not hold yet; the
     nightly archive copy adds them there, and the weekly USB copy then adds them too."""
     library = photo_library(config)
-    return pending_bytes(archive_folder(config), [(library / name, name) for name in PHOTO_SECTIONS])
+    return pending_bytes(archive_folder(config), [(library / name, name) for name in ORIGINALS])
 
 
 def dated_in_future(name, now):
@@ -264,6 +262,12 @@ def look_on_usb(uuid, fstype, look, lock=USB_LOCK):
         os.close(fd)
 
 
+def look_on_chosen_usb(config, look):
+    """look_on_usb for the USB backup drive that the settings name."""
+    photos = config.get('photos') or {}
+    return look_on_usb(photos.get('external_backup_uuid', ''), photos.get('external_backup_fstype', 'ext4'), look)
+
+
 def opened_usb(uuid, fstype, look):
     """look_on_usb's look, with the USB lock held."""
     try:
@@ -295,7 +299,7 @@ def opened_usb(uuid, fstype, look):
 
 
 def measure(root, pairs):
-    return free_bytes(root), pending_bytes(root, pairs, mirror=PHOTO_SECTIONS)
+    return free_bytes(root), pending_bytes(root, pairs, mirror=ORIGINALS)
 
 
 def gib(value):

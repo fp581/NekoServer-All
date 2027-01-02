@@ -212,6 +212,8 @@ class AppIssueTests(unittest.TestCase):
             {'id': 'immich', 'name': 'Immich', 'state': 'unknown'},
             {'id': 'jellyfin', 'name': 'Jellyfin', 'state': 'running', 'health': 'starting'},
             {'id': 'seerr', 'name': 'Seerr', 'state': 'exited'},
+            # It waits for the person: its one alert, from the server, says what for.
+            {'id': 'qbittorrent', 'name': 'qBittorrent', 'state': 'created', 'waits_for': 'vpn', 'held': True},
         ]
         rows = run(
             stubs + code + f'\nconst rows = []; appIssues({{apps: {json.dumps(apps)}}}, id => rows.push(id));'

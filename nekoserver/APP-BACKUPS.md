@@ -6,6 +6,8 @@ The same nightly backup saves **Nextcloud** too. It does so whether or not you h
 
 You do nothing for it. It runs at the daily backup time (04:15 unless you chose another). It stops the media apps for a short while as it copies, so a film playing at that moment stops. The dashboard's **Backups** page shows how the last backup went.
 
+**On a new apps drive you do not need the steps below.** Setup finds the newest night of your old server, asks once, and puts every app's settings back before the apps start ([RECOVERY.md](RECOVERY.md#setup-brings-your-apps-back)).
+
 ## Putting one app's settings back
 
 When a change went wrong (a setting you regret, a library that got muddled), you can bring that app's settings back from the night before:

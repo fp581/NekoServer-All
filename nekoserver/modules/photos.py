@@ -1,6 +1,8 @@
 """Immich upstream Compose deployment and additive photo archive configuration."""
 
+import app_replace
 import immich_copies
+import immich_restore
 from translatable import counted, filled, listed, technical
 from neko_common import SHARED, checked_run, compose_image_override, compose_up, fetch, findmnt
 import os, re, secrets, stat, subprocess, urllib.request, json, shutil
@@ -17,7 +19,8 @@ from neko_common import (
     immich_wanted,
 )
 
-DEPENDENCIES = ['docker', 'account_credentials']  # Immich's login is chosen before it first starts
+# Immich's login is chosen, and setup asked about a rebuilt server's backup, before it first starts.
+DEPENDENCIES = ['docker', 'account_credentials', 'bring_back']
 DESCRIPTION = 'Install Immich: photos and videos from your phones'
 IMMICH_COMPOSE = 'https://github.com/immich-app/immich/releases/download/{version}/docker-compose.yml'
 IMMICH_MAJOR = SHARED['immich_major']['supported']
@@ -42,6 +45,16 @@ def version_ok(value):
 
 def major(tag):
     return int(tag[1:].split('.')[0])
+
+
+def version_supported(value):
+    """A release name of a major version this NekoServer can run."""
+    return version_ok(value) and major(value) <= IMMICH_MAJOR
+
+
+def database_folder(config):
+    """Where Immich's database lives, on the apps drive."""
+    return Path(config['data_mount']) / 'appdata' / 'immich' / 'postgres'
 
 
 def immich_api(path, opener):
@@ -291,6 +304,12 @@ def usable_additions(compose, log=print, gpu=None):
     return kept
 
 
+def compose_base(compose, env, log=lambda line: None):
+    """Docker Compose for Immich's project, with its settings files."""
+    files = ['-f', str(compose), '--env-file', str(env), *usable_additions(compose, log)]
+    return ['docker', 'compose', '-p', 'neko-immich', *files]
+
+
 ASKS_TOO_MUCH = (
     'This Immich release asks for more access to the server than NekoServer gives Immich, so setup did not start it. Upgrade '
     'NekoServer if a newer release is out, then run setup again. What it asks for: {why}'
@@ -435,12 +454,14 @@ def version_of_copy(ctx, wanted):
     None. A version in the settings is the person's own (setup never writes one), and wins."""
     if wanted != 'auto':
         return None
-    found = immich_copies.newest(ctx.config, lambda v: version_ok(v) and major(v) <= IMMICH_MAJOR)
+    needed = immich_restore.version_to_install(ctx.config)
+    if needed:
+        return needed
+    found = immich_copies.newest(ctx.config, version_supported)
     if found is None:
         return None
-    version, made = found
-    ctx.log(filled(VERSION_OF_COPY, version=version, day=made.date().isoformat()))
-    return version
+    ctx.log(filled(VERSION_OF_COPY, version=found.version, day=found.made.date().isoformat()))
+    return found.version
 
 
 def immich_release(ctx, env, wanted, places):
@@ -537,13 +558,24 @@ def _run(ctx):
         )
     subprocess.run(['docker', 'info'], check=True, stdout=subprocess.DEVNULL, timeout=120)
     compose_dir = data / 'compose' / 'immich'
-    db = data / 'appdata' / 'immich' / 'postgres'
+    db = database_folder(cfg)
     # Where setup put the photos: the SSD, or the media drive ("locations").
     upload = photo_library(cfg)
     archive = media / relative_path(opts.get('archive_dir', 'photos/archive'))
     inbox = media / relative_path(opts.get('inbox_dir', 'photos/inbox'))
     for target in (compose_dir, db, upload, archive, inbox):
         safe_path(target)
+    app_replace.make_room(ctx, 'immich')
+    folders = (compose_dir, db, upload, archive, inbox)
+    return app_replace.or_put_back(ctx, 'immich', lambda: installed(ctx, ver, folders))
+
+
+def installed(ctx, ver, folders):
+    """Immich's files written when they are missing, an old one brought back into it when there is
+    one, and Immich started. `folders`: of its Compose files, its database, the library, the
+    archive and the inbox."""
+    cfg = ctx.config
+    compose_dir, db, upload, archive, inbox = folders
     compose = safe_path(compose_dir / 'compose.yaml')
     env = safe_path(compose_dir / '.env')
     follow_drives_move(env, upload, cfg, ctx.log)
@@ -558,21 +590,15 @@ def _run(ctx):
     for target in (upload, archive, inbox):
         ensure_directory(target, 0o755)
     verify_storage(cfg)
-    immich_folders_back(upload, db, ctx.log)
     atomic_write(compose_dir / HARDENING, hardening(), 0o600)
-    base = [
-        'docker',
-        'compose',
-        '-p',
-        'neko-immich',
-        '-f',
-        str(compose),
-        '--env-file',
-        str(env),
-        *usable_additions(compose, ctx.log),
-    ]
+    base = compose_base(compose, env, ctx.log)
     shown = checked_run([*base, 'config', '--format', 'json'], 60, 'Immich (docker compose config)')
     checked_model(json.loads(shown.stdout), upload, db, cfg)
+    waiting = immich_restore.before_first_start(ctx, base, upload, env_value(env.read_text(), 'IMMICH_VERSION'))
+    if waiting:
+        return waiting
+    base = compose_base(compose, env)  # again: the Immich set aside may be back, with its own files
+    immich_folders_back(upload, db, ctx.log)
     compose_up(base, 'Immich', ctx.log, 1200)
     ctx.log(
         f'Immich is running. It keeps your photos in {upload}. A nightly copy of them goes to {archive}, a separate folder: a '

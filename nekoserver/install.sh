@@ -239,6 +239,10 @@ for arg in "$@"; do
   [[ "$arg" == --profile=full ]] && full=true
   previous="$arg"
 done
+# How this run was started, for the messages that say to start it again: the recovery menu's
+# way back is the recovery menu, not a setup.
+same_way='bash install.sh'
+! "$recover" || same_way='bash install.sh --recover'
 if "$apply" && "$readonly_mode"; then
   echo 'Use --apply separately from --check, --dry-run, or --help.' >&2
   exit 2
@@ -265,26 +269,26 @@ if "$apply"; then
   fi
   if ((EUID != 0)); then
     if command -v sudo >/dev/null; then
-      echo 'Run it with sudo:  sudo bash install.sh' >&2
+      echo "Run it with sudo:  sudo $same_way" >&2
     elif command -v doas >/dev/null; then
-      echo 'Run it with doas:  doas bash install.sh' >&2
+      echo "Run it with doas:  doas $same_way" >&2
     else
       # Debian set up with a root password has no sudo at first.
       echo 'Setup needs administrator rights, and this server has no sudo yet. Become root with  su -  (it asks for the root password), then either:' >&2
       if command -v apt-get >/dev/null; then
-        echo "  install sudo:  apt install sudo  and  usermod -aG sudo $(id -un)  then log out, log in again and run  sudo bash install.sh  here, or" >&2
+        echo "  install sudo:  apt install sudo  and  usermod -aG sudo $(id -un)  then log out, log in again and run  sudo $same_way  here, or" >&2
       else
         # (apt is Debian's: Arch, say, installs sudo with pacman and lets the wheel group use it.)
-        echo "  install sudo with your Linux's package manager and let your account use it, then log out, log in again and run  sudo bash install.sh  here, or" >&2
+        echo "  install sudo with your Linux's package manager and let your account use it, then log out, log in again and run  sudo $same_way  here, or" >&2
       fi
-      echo "  run it as root with your account named:  cd $ROOT && SUDO_USER=$(id -un) bash install.sh" >&2
+      echo "  run it as root with your account named:  cd $ROOT && SUDO_USER=$(id -un) $same_way" >&2
     fi
     exit 1
   fi
   if [[ -z "${SUDO_USER:-}" || "$SUDO_USER" == root ]] && [[ ! -e "$ROOT/my-config.json" ]]; then
     # Started as root, not with sudo from someone's account: setup cannot tell whose
     # account the server is for (the apps' files, the shared folder, the build).
-    echo 'Started as root, not with sudo from your own account. To set the server up for your account, stop now (Ctrl+C) and run  SUDO_USER=<your account name> bash install.sh  instead (or  sudo bash install.sh  from your account).'
+    echo "Started as root, not with sudo from your own account. To set the server up for your account, stop now (Ctrl+C) and run  SUDO_USER=<your account name> $same_way  instead (or  sudo $same_way  from your account)."
     if [[ -t 0 ]]; then
       # A moment to read it and stop, before the package lists scroll it away.
       # (Without a terminal nobody is there to read it: no wait.)
@@ -296,7 +300,7 @@ if "$apply"; then
   # one stops here, before it touches packages, their records or any service.
   exec 9>>/run/nekoserver-setup.lock
   if ! flock -n 9; then
-    echo 'Another NekoServer setup is running. Let it finish, then run  sudo bash install.sh  again.' >&2
+    echo "Another NekoServer setup is running. Let it finish, then run  sudo $same_way  again." >&2
     exit 1
   fi
   # Never use a package manager on an unsupported distribution, and never a partial
@@ -389,7 +393,7 @@ if "$apply"; then
   fi
   if ! command -v systemctl >/dev/null; then
     echo 'NekoServer needs a Linux that starts with systemd, and this one does not (no systemctl).' >&2
-    echo 'Under WSL, turn systemd on in /etc/wsl.conf ([boot] systemd=true), restart WSL, then run  sudo bash install.sh  again.' >&2
+    echo "Under WSL, turn systemd on in /etc/wsl.conf ([boot] systemd=true), restart WSL, then run  sudo $same_way  again." >&2
     exit 1
   fi
   if [[ "$family" == debian && -e /run/reboot-required ]]; then
@@ -397,6 +401,7 @@ if "$apply"; then
     # be one setup itself installed on an earlier run (capabilities.py RESTART_FIRST).
     echo 'NekoServer setup cannot run on this server yet.' >&2
     echo 'A restart is needed first. A Linux update, which can be one setup itself has just installed, changed parts of Linux that only take effect after a restart, and setup cannot continue safely before then. Restart this server (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.' >&2
+    ! "$recover" || echo "To open the recovery menu after the restart, run  sudo $same_way  instead." >&2
     exit 3
   fi
   if [[ "$family" == debian ]] && ! "$recover" && command -v python3 >/dev/null; then

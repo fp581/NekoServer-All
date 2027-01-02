@@ -234,7 +234,7 @@ def signin(settings, app, output=print):
 def deployed_apps(config):
     """The chosen apps that setup has put on this server (each has its Compose file)."""
     apps = []
-    for app in account_store.selected(config, ('media', 'photos', 'nextcloud')):
+    for app in account_store.selected(config, account_store.LOGIN_PLAN):
         deployment = 'navidrome' if app == 'navidrome_listener' else app
         if safe_path(Path(config['data_mount']) / 'compose' / deployment / 'compose.yaml').is_file():
             apps.append(app)

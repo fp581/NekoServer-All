@@ -290,6 +290,7 @@ TRUSTED = {
     'recovery': 'a copy of NekoServer on the apps drive, checked by the recovery menu when used',
     'account_credentials': 'logins chosen by you, kept in a file; the accounts step proves they sign in',
     'server_os': 'system settings (sleep, log size) that only change when someone changes them',
+    'bring_back': 'keeps its own record of what is back, and goes on from it each time it runs',
     'recovery_checkpoint': 'a snapshot taken once; it is not something that runs',
     'photo_preservation': OWN_REPORT,
     'photo_backup': OWN_REPORT,

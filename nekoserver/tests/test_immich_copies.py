@@ -15,6 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import bring_back_journal  # noqa: E402
 import immich_copies  # noqa: E402
 from modules import capacity, photos  # noqa: E402
 
@@ -28,7 +29,11 @@ class CopiesTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.top = Path(folder.name)
         self.media, self.usb = self.top / 'media/backups/immich-database', self.top / 'usb/immich-database'
-        self.config = {'media_mount': str(self.top / 'media'), 'photos': {'external_backup_uuid': 'usb-1234'}}
+        self.config = {
+            'data_mount': str(self.top / 'ssd'),
+            'media_mount': str(self.top / 'media'),
+            'photos': {'external_backup_uuid': 'usb-1234'},
+        }
         self.said = []
         self.plugged_in = None  # the USB drive's folder, when it can be opened
         for target, name, value in (
@@ -156,6 +161,17 @@ class EarlierImmichLeftTests(unittest.TestCase):
         self.assertIn('### Rebuild Immich from the USB drive', (ROOT / 'RECOVERY.md').read_text())
         # Loaded by hand: the running Immich is the earlier one now.
         self.assertEqual(self.left(self.OLD), [])
+
+    def test_it_says_what_setup_does_about_it_and_nothing_while_it_comes_back(self):
+        self.copy(NEWER, self.OLD, self.OLD_DRIVE)
+        journal = bring_back_journal.Journal(self.config)
+        self.assertIn(bring_back_journal.ASKS_ABOUT_IT, *self.left(self.NEW))
+        journal.begin(False)
+        journal.note(**{bring_back_journal.REPLACE_ASKED: True})
+        self.assertIn(bring_back_journal.ASKED_ALREADY, *self.left(self.NEW))
+        for coming in (bring_back_journal.ASIDE, bring_back_journal.WAITING):
+            journal.set(bring_back_journal.IMMICH, coming)
+            self.assertEqual(self.left(self.NEW), [])
 
     def test_nothing_is_said_when_it_cannot_be_told_or_was_let_go(self):
         immich_copies.earlier_left(self.config, ['compose'], '/photos', self.said.append, self.fail)  # no copies

@@ -84,6 +84,7 @@ class SetupRunTests(unittest.TestCase):
             mock.patch.object(installer, 'note_unfinished'),
             mock.patch.object(installer, 'tidy_old_releases'),
             mock.patch.object(installer, 'settle_upgrade'),
+            mock.patch.object(installer.bring_back, 'settle'),
             mock.patch.object(installer.backup_secrets, 'seal_password_list') as sealed,
         ):
             installer.after_the_steps(mock.Mock(apply=apply), {}, states, print)

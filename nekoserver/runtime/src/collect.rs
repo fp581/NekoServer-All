@@ -5,6 +5,7 @@ use crate::{
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
     job_pause,
     origin::RESTORED_BY_HAND,
+    waiting_apps,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
     Args, VERSION,
 };
@@ -3551,15 +3552,17 @@ fn docker_down_advice(apps: &[&str], command: &str) -> String {
         ],
     )
 }
-/// Marks the apps stopped on purpose (`held`), for a drive or by a job at work, so the
-/// page says the drive's one alert, or nothing, instead of one "stopped" per app: decided
-/// here, once.
+/// Marks the apps stopped on purpose (`held`), for a drive, by a job at work or until the
+/// person did something (waiting_apps.rs), so the page says the one alert about that, or
+/// nothing, instead of one "stopped" per app: decided here, once.
 fn mark_held(s: &mut Value) {
     apps_without_docker(s);
     let held: Vec<Value> = held_apps(s).iter().map(|a| a["id"].clone()).collect();
     if let Some(apps) = s["applications"].as_array_mut() {
         for a in apps {
-            let on_hold = held.contains(&a["id"]) || a[job_pause::PAUSED] == true;
+            let on_hold = held.contains(&a["id"])
+                || a[job_pause::PAUSED] == true
+                || a[waiting_apps::WAITS_FOR].is_string();
             a["held"] = json!(on_hold);
         }
     }
@@ -4860,6 +4863,10 @@ fn nas_hold_alert(out: &mut Alerts, s: &Value, held: &[&str], named: bool) {
 }
 /// An app that stopped, is unhealthy or does not answer.
 fn app_alert(out: &mut Alerts, a: &Value) {
+    if let Some((title, detail)) = waiting_apps::said(a) {
+        out.add(format!("app:{}", text(&a["id"])), "warning", title, &detail);
+        return;
+    }
     if [
         "exited",
         "restarting",
@@ -5233,6 +5240,9 @@ fn held_elsewhere(s: &Value) -> Vec<String> {
     found
 }
 fn vpn_alerts(out: &mut Alerts, s: &Value) {
+    if waiting_apps::for_the_vpn(&s["applications"]) {
+        return;
+    }
     let stopped = s["applications"].as_array().into_iter().flatten().any(|a| {
         a["id"] == "qbittorrent"
             && !["running", "restarting", "created"].contains(&text(&a["state"]))
@@ -5693,6 +5703,9 @@ pub fn run(a: &Args) -> Result<()> {
         vec![]
     };
     let apps_down = job_pause::mark(&mut apps, &previous["apps_down"], &by_jobs, now);
+    if ok {
+        waiting_apps::mark(&mut apps, data);
+    }
     let silent = apps
         .as_array()
         .into_iter()

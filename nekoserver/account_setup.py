@@ -1244,7 +1244,7 @@ def not_verified(config, app, entry, exc, output, pending, broken=False):
         admin = store.APPS[WAITS_FOR[app]][0]
         advice = filled(ADMIN_FIRST, admin=admin)
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
-        reason, advice = PHOTOS_FIRST
+        reason, advice = photos_first(config)
     output(filled(NOT_VERIFIED, app=store.APPS[app][0], reason=without_stop(reason), advice=advice))
 
 
@@ -1262,27 +1262,37 @@ ADMIN_FIRST = 'Do what the line of {admin} says first: once that login is right,
 NOT_VERIFIED = '{app}: login details not verified: {reason}. The saved login stays saved. {advice}'
 
 
-# After a new HDD, Immich restarts over and over until its photos are back, so
-# waiting for it never helps.
+# After a new HDD, Immich restarts over and over until its photos are back, and on a server
+# built again setup doesn't start it before (immich_restore.py), so waiting for it never helps.
 PHOTOS_FIRST = (
-    'Immich cannot start yet: its photos are not on this drive (a new or emptied drive), and it restarts '
-    'over and over until they are back',
+    'Immich cannot start yet: its photos are not on this drive (a new or emptied drive), and it cannot run until '
+    'they are back',
     'Restore the photos first: sudo bash install.sh --recover, "Restore something from a backup", '
     '"Photos and videos (Immich)", and copy them back as it says. Immich starts once you run  '
     'sudo bash install.sh  again after that.',
 )
-# The same as whole sentences, for the accounts step's own reason (modules/accounts.py).
-PHOTOS_FIRST_SAID = '. '.join(PHOTOS_FIRST)
+
+
+def photos_first(config):
+    """Why an Immich without its photos can't start, and what to do: on a server built again,
+    setup brings them back itself (immich_restore.py)."""
+    import immich_restore
+
+    return immich_restore.PHOTOS_FIRST if immich_restore.waits_for_photos(config) else PHOTOS_FIRST
 
 
 def immich_waits_for_its_photos(config):
-    """None of Immich's folders is on the photo drive, and Immich's own log says it stops
+    """Setup holds Immich back until its photos are here (a server built again), or none of
+    Immich's folders is on the photo drive, and Immich's own log says it stops
     for a missing folder marker ("Failed to read (/data/encoded-video/.immich): ENOENT"):
     its database knows photos that are not there. A new Immich, still starting or stopped
     for another reason, never logs that (it makes its folders itself once it is up)."""
+    import immich_restore
     from modules import photos
 
     try:
+        if immich_restore.waits_for_photos(config):
+            return True
         if any((photo_library(config) / name).is_dir() for name in photos.IMMICH_FOLDERS):
             return False
         ids = docker(

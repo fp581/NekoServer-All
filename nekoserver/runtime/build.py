@@ -12,6 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 STATIC = 'x86_64-unknown-linux-musl'
+# Not part of the program: left out of a release download and of the record (native_runtime.py has
+# the same, and compares the record with the files there).
+TEST_ONLY = re.compile(r'(tests_\w+|testkit)\.rs')
 
 
 def oldest_rust():
@@ -354,7 +357,7 @@ def main():
         ROOT / 'Cargo.lock',
         ROOT / 'build.py',
         ROOT / 'src/shared.json',
-        *sorted((ROOT / 'src').rglob('*.rs')),  # src/cardset/ too
+        *sorted(p for p in (ROOT / 'src').rglob('*.rs') if not TEST_ONLY.fullmatch(p.name)),  # src/cardset/ too
     ]
     version = subprocess.check_output([out, '--version'], text=True, timeout=60).strip().split()[-1]
     metadata = {'version': version}

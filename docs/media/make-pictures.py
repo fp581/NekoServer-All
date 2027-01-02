@@ -7,8 +7,6 @@ done, backup cards in):
   setup-window.webp    The setup window: apps, review, progress, a question, finish (animated)
   setup-terminal.webp  The terminal setup's first page
 
-nekoserver-overview.webp is drawn by hand and is not made here.
-
 The dashboard is the runtime's own web server (`nekoserver-runtime serve`, as
 nekoserver/tests/test_dashboard_browser.py runs it) with a made-up status file and a
 stand-in control service; Ask Neko's answer is a fixed one (no model runs). The setup

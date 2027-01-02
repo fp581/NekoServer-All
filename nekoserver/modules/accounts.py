@@ -26,7 +26,7 @@ def why_waiting(config, pending):
     its photos are restored has an account all the same: its own reason is said."""
     without_photos = 'immich' in pending and account_setup.immich_waits_for_its_photos(config)
     others = [app for app in pending if app != 'immich' or not without_photos]
-    said = [account_setup.PHOTOS_FIRST_SAID] if without_photos else []
+    said = ['. '.join(account_setup.photos_first(config))] if without_photos else []
     if others:
         said.append(counted(len(others), NOT_SET_UP, apps=listed([technical(app) for app in others])))
     return ' '.join(said)
@@ -39,11 +39,11 @@ def run(ctx):
         ctx.log('This run only looked: no app account was set up or changed.')
         return
     verify_storage(ctx.config)
-    apps = account_store.selected(ctx.config, getattr(ctx, 'plan', ('media', 'photos', 'nextcloud')))
+    apps = account_store.selected(ctx.config, getattr(ctx, 'plan', account_store.LOGIN_PLAN))
     if not apps:
         # Only this step is running (the accounts profile, or a retry): every app set up
         # in the settings, never an app switched off since (its saved login stays saved).
-        apps = account_store.selected(ctx.config, ('media', 'photos', 'nextcloud'))
+        apps = account_store.selected(ctx.config, account_store.LOGIN_PLAN)
     failures = {}
     with lock(ctx.config):
         pending = account_setup.provision(ctx.config, apps, output=ctx.log, failures=failures)

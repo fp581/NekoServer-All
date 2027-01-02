@@ -7,9 +7,11 @@ import datetime as dt
 from pathlib import Path
 import re
 import subprocess
+from typing import NamedTuple
 
 import backup_origin
 from backup_origin import own_path, read
+import bring_back_journal
 from neko_common import sha256_file
 from translatable import filled, technical
 
@@ -31,12 +33,20 @@ END_OF_ROWS = b'\\.\n'
 WRITTEN_TIME = re.compile(r'(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:\.\d+)?([+-]\d\d):?(\d\d)?', re.ASCII)
 EARLIER_LEFT = (
     "Immich: the media drive also holds a copy of your earlier Immich's database, from {day}, made by Immich {version}. "
-    'Setup does not put it back by itself, so Immich does not show your earlier photos, albums and people yet. Photo '
-    'files that a restore brought back are in {files}. To see them in Immich again, follow "Rebuild Immich from the USB '
-    'drive" in RECOVERY.md from step 3, with this copy: {copy} . Upload nothing to Immich before that, because the copy '
-    'replaces what the new Immich holds. If you do not need the copy, press "Delete old backups" on the dashboard\'s '
-    'Backups page.'
+    'The Immich here is a new one, so it does not show your earlier photos, albums and people yet. Photo files that a '
+    'restore brought back are in {files}. {next} What you add to Immich until then is not in the earlier one. '
+    'To put it back by hand, follow "Rebuild Immich from the USB drive" in RECOVERY.md from step 3, with this copy: {copy} '
+    '. If you do not need the copy, press "Delete old backups" on the dashboard\'s Backups page.'
 )
+
+
+class Copy(NamedTuple):
+    """A copy of Immich's database that can be trusted."""
+
+    version: str  # the Immich release that made it
+    made: dt.datetime
+    path: Path
+    on_usb: bool = False  # its path is then the one inside the USB backup drive
 
 
 def made_at(name):
@@ -48,49 +58,52 @@ def made_at(name):
         return None
 
 
-def version_noted(copy, usable):
+def version_noted(copy, usable, accepted=None):
     """The Immich version in a copy's note, when the copy still matches the checksum there
-    and `usable` accepts the version; else None."""
+    and `usable` accepts the version; else None. `accepted(origin, made)`, when given, must
+    take the apps drive the note names, and the time the copy was made, too."""
     note = read(copy.with_name(copy.name + '.json'), NOTE_LIMIT)
     version = note.get('immich_version')
     if note.get('format') != NOTE_FORMAT or not isinstance(version, str) or not usable(version):
         return None
+    if accepted and not accepted(note.get('origin'), made_at(copy.name).timestamp()):
+        return None
     return version if own_path(copy) and sha256_file(copy) == note.get('sha256') else None
 
 
-def newest_in(folder, usable):
-    """(version, when it was made) of the newest copy in `folder` that can be trusted, or None."""
+def newest_in(folder, usable, accepted=None):
+    """The newest copy in `folder` that can be trusted (Copy), or None. `accepted`: as for
+    version_noted."""
     if not folder.is_dir():
         return None
     latest = dt.datetime.now(dt.timezone.utc) + CLOCK_WRONG
     dated = [(made_at(copy.name), copy) for copy in folder.iterdir()]
     for made, copy in sorted(((made, copy) for made, copy in dated if made and made <= latest), reverse=True):
-        version = version_noted(copy, usable)
+        version = version_noted(copy, usable, accepted)
         if version:
-            return version, made
+            return Copy(version, made, copy)
     return None
 
 
-def newest_on_usb(config, usable):
+def newest_on_usb(config, usable, accepted=None):
     """newest_in the USB backup drive the settings name, which is only read."""
-    from modules.capacity import look_on_usb
+    from modules.capacity import look_on_chosen_usb
 
-    photos = config.get('photos') or {}
-    return look_on_usb(
-        photos.get('external_backup_uuid', ''),
-        photos.get('external_backup_fstype', 'ext4'),
-        lambda root: newest_in(root / FOLDER, usable),
-    )
+    def look(root):
+        found = newest_in(root / FOLDER, usable, accepted)
+        return found and found._replace(path=found.path.relative_to(root), on_usb=True)
+
+    return look_on_chosen_usb(config, look)
 
 
-def newest(config, usable):
-    """(version, when it was made) of the newest copy on the media drive, else on the USB
-    backup drive; None without one, or when a drive can't be read."""
+def newest(config, usable, accepted=None):
+    """The newest copy on the media drive, else on the USB backup drive (Copy); None without
+    one, or when a drive can't be read. `accepted`: as for version_noted."""
     try:
-        found = newest_in(Path(config['media_mount']) / 'backups' / FOLDER, usable)
+        found = newest_in(Path(config['media_mount']) / 'backups' / FOLDER, usable, accepted)
     except OSError:
         found = None
-    return found or newest_on_usb(config, usable)
+    return found or newest_on_usb(config, usable, accepted)
 
 
 def oldest_time(text):
@@ -149,7 +162,8 @@ def earlier_left(config, base, files, log, run=subprocess.run):
     when a Family Nest answered only after setup had installed a new one: its photos are in
     `files`, but Immich shows none of them. Not once the copy was loaded by hand (the running
     Immich is then the earlier one)."""
-    copies = from_before(config)
+    about = bring_back_journal.about_earlier(config, bring_back_journal.IMMICH)
+    copies = from_before(config) if about else []
     running = running_since(base, run) if copies else None
     if running is None:
         return
@@ -162,6 +176,7 @@ def earlier_left(config, base, files, log, run=subprocess.run):
                     day=made.date().isoformat(),
                     version=technical(str(note.get('immich_version'))),
                     files=technical(str(files)),
+                    next=about,
                     copy=technical(str(copy)),
                 )
             )

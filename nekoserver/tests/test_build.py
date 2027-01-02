@@ -433,6 +433,7 @@ class BuildNeededTests(unittest.TestCase):
         # The real runtime: build.py writes the same list native_runtime expects.
         real = native_runtime.expected_sources(ROOT / 'runtime')
         self.assertIn('src/cardset/store.rs', real)
+        self.assertEqual(build.TEST_ONLY.pattern, native_runtime.TEST_ONLY.pattern)
 
     def test_none_yet_other_sources_or_a_matching_build(self):
         import native_runtime

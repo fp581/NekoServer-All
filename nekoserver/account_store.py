@@ -401,10 +401,35 @@ def update(config, app, **changes):
 
 def mark_restored(config, app):
     """Setup brought the app back from its backup, with the accounts it had then: the login
-    made for it in this setup is not the app's, so it is never used to make an account, and
-    the login the app had before is asked for (correct_unverified)."""
+    made for it in this setup is not the app's, so it is never used to make an account. The
+    login the app had before is taken from an opened list of app passwords (restored_login);
+    without one it is asked for (correct_unverified)."""
     if get(config, app):
-        update(config, app, allow_create=False, restored=True)
+        update(config, app, **{'allow_create': False, 'restored': True, 'state': 'planned', **login_from_list(app)})
+
+
+def login_from_list(app):
+    """The changes that give an app's saved login the one from an opened list of app passwords."""
+    found = restored_login(app)
+    if not found:
+        return {}
+    return {'username': found[0], 'password': found[1], 'state': 'planned', 'source': 'custom-existing'}
+
+
+def keep_old_login(config, app):
+    """An app that starts empty on a rebuilt server gets its first account with the login the
+    old server had, from an opened list of app passwords, so phones and computers go on with it.
+    Only while setup has not made that account yet, and only a login setup may make. True when
+    it was taken."""
+    entry, found = get(config, app), restored_login(app)
+    if not found or not entry or entry['state'] != 'planned' or not entry['allow_create']:
+        return False
+    try:
+        validate_login(app, *found)
+    except ValueError:
+        return False
+    update(config, app, username=found[0], password=found[1], source='custom')
+    return True
 
 
 def restored(entry):
@@ -584,6 +609,7 @@ def existing_login(config, app, value, prompt, password_prompt, output, on_page=
 # Where the backups keep the lists of app passwords on the HDD (recovery_wizard.py
 # MONTHLY_DIR and PASSWORD_LISTS: each list is <run>/secrets.tar.cms). Only looked at here:
 # the recovery menu itself is started by  install.sh --recover  alone.
+LOGIN_PLAN = ('media', 'photos', 'nextcloud')  # the steps of setup whose apps have a login
 PASSWORD_LIST_FOLDERS = ('backups/monthly', 'backups/password-lists')
 
 
@@ -723,12 +749,14 @@ def correct_all_unverified(config, apps, value, asking):
     for app in apps:
         entry = value['apps'].get(app)
         if entry and entry['state'] == 'needs_setup':
-            correct_unverified(config, app, entry, value, asking)
+            with contextlib.suppress(EOFError):  # left for later: the next run asks again
+                correct_unverified(config, app, entry, value, asking)
 
 
 def correct_unverified(config, app, entry, value, asking):
     """A saved login the app did not take: kept (Enter alone), or replaced by the login
-    the app really has (c), which is then saved. True when it was replaced."""
+    the app really has (c), which is then saved. True when it was replaced. Left for later
+    (EOFError, from the question's own button or Ctrl+D), nothing has changed."""
     prompt, password_prompt, output = asking
     output(filled("{app}: the saved login didn't work.", app=APPS[app][0]))
     from_list = listed_login(app, entry) is not None
@@ -746,11 +774,11 @@ def correct_unverified(config, app, entry, value, asking):
         )
     while True:
         if from_list:
-            answer = questions.ask('login_from_list', prompt, app=APPS[app][0]).strip().lower()
+            answer = questions.ask('login_from_list', prompt, leave=True, app=APPS[app][0]).strip().lower()
         elif restored(entry):
-            answer = questions.ask('login_restored', prompt, app=CATALOG[app][0]).strip().lower()
+            answer = questions.ask('login_restored', prompt, leave=True, app=CATALOG[app][0]).strip().lower()
         else:
-            answer = questions.ask('login_retry', prompt, app=APPS[app][0]).strip().lower()
+            answer = questions.ask('login_retry', prompt, leave=True, app=APPS[app][0]).strip().lower()
         if answer in ('', 'c'):
             break
         setup_progress.say_as(setup_progress.TERMINAL, output, 'Press Enter alone, or type c.')
@@ -918,7 +946,7 @@ def ask_ahead(config, prompt=input, password_prompt=getpass.getpass, output=prin
         stored = load(config)
     except RuntimeError:
         return  # a store that cannot be read is said by the accounts step itself
-    apps = [app for app in selected(config, ('media', 'photos', 'nextcloud')) if app not in stored['apps']]
+    apps = [app for app in selected(config, LOGIN_PLAN) if app not in stored['apps']]
     others = others_wanted(config)
     backup = backup_wanted()
     if not apps and not others and not backup:

@@ -46,7 +46,7 @@ def command_failed(argv, said):
     )
 
 
-VERSION = '2.0.1-rc.1'
+VERSION = '2.0.1-rc.2'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -1191,10 +1191,11 @@ ENTRIES_UNREAD = {
 
 class UnreadableEntries(RuntimeError):
     """Some entries of a folder tree could not be listed or read; `problems` holds
-    (path, why) for each. Raised after the whole tree was walked, so all are named."""
+    (path, why) for each. Raised after the whole tree was walked, so all are named, and
+    `found` holds the files that could be."""
 
-    def __init__(self, problems):
-        self.problems = problems
+    def __init__(self, problems, found=()):
+        self.problems, self.found = problems, found
         shown = listed([filled('{entry}: {why}', entry=technical(str(p)), why=why) for p, why in problems[:5]], 'plain')
         more = len(problems) - 5
         # the entries, as the restore names them
@@ -1275,11 +1276,13 @@ def strict_files(root, skip=None, skip_dirs=()):
         here = Path(folder)
         if here == root:
             dirs[:] = [d for d in dirs if d not in skip_dirs]
-        problems.extend((here / d, 'a link') for d in dirs if (here / d).is_symlink())
+        problems.extend(
+            (here / d, 'a link') for d in dirs if os.path.islink(here / d)
+        )  # one unreadable: `unreadable` gets it
         wanted = (name for name in files if not (skip and skip(here, name)))
         out.extend(entry for entry in (file_entry(here / name, problems) for name in wanted) if entry)
     if problems:
-        raise UnreadableEntries(problems)
+        raise UnreadableEntries(problems, out)
     return out
 
 
@@ -1298,13 +1301,14 @@ def not_backup_data(here, root, name):
     return name == NAMES_FILE or name.endswith((LATEST_SUFFIX, '.neko-part')) or ATOMIC_TEMP.fullmatch(name) is not None
 
 
-def backup_files(root, tree_root=None):
+def backup_files(root, tree_root=None, unread=None):
     """Every data file under `root`, a folder of a backup tree, strictly (see
     strict_files). Notes, partial files and, at the tree's own root (`tree_root`, where
     its ledger is), the ledger and the folder of damaged copies are not data. A restore
     reads folders below the tree's root (a user's files, a photo section): there a
     folder named neko-damaged or a file named like the ledger is someone's own (the
-    backup program draws the same line)."""
+    backup program draws the same line). `unread`: a list that gets the files and folders
+    that can't be read, for a caller that goes on with the others."""
     root = Path(root)
     at_root = tree_root is not None and Path(tree_root) == root
     try:
@@ -1314,6 +1318,9 @@ def backup_files(root, tree_root=None):
             (QUARANTINE,) if at_root else (),
         )
     except UnreadableEntries as exc:
+        if unread is not None:
+            unread += [Path(path) for path, _ in exc.problems]
+            return exc.found
         raise RuntimeError(
             filled(
                 'NekoServer could not read every file of this backup, so nothing was restored. Not read: {files}',

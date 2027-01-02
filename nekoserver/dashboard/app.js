@@ -359,6 +359,7 @@ const LABELS = {
   dead: 'Stopped',
   ambiguous: 'Status unknown',
   docker_down: 'Docker not responding',
+  waiting: 'Waiting for you',
   disabled: 'Off',
   pending: 'Not finished',
   outdated: 'Out of date',
@@ -830,6 +831,10 @@ function integrityBad(check) {
  * check that asks it for a page). Processor use never counts: converting a video can
  * rightly keep every core busy, and that is not "not responding". */
 function appState(app) {
+  // Setup keeps it stopped until the person did something, which its alert names.
+  if (app.waits_for) {
+    return 'waiting';
+  }
   if (app.state !== 'running') {
     return text(app.state, 'unknown');
   }
@@ -950,7 +955,8 @@ function alertIssues(s, add) {
   }
 }
 /* An app stopped on purpose. A drive it needs is missing or the NAS check holds the apps:
- * the drive's one alert names them. Or a backup, the monthly check or an update stopped it
+ * the drive's one alert names them. Or it waits for the person: its own alert says what for.
+ * Or a backup, the monthly check or an update stopped it
  * for a moment: nothing is said. The collector decides it (collect.rs mark_held). */
 function stoppedOnPurpose(app) {
   return app.held === true;
@@ -9154,10 +9160,11 @@ function restartItem(id) {
 }
 function appMenu(app) {
   const st = appState(app);
-  const restart =
-    st === 'not_set_up'
-      ? { label: 'Restart app', detail: 'Not set up yet. Run setup again first', disabled: true }
-      : restartItem(app.id);
+  const cannot = {
+    not_set_up: 'Not set up yet. Run setup again first',
+    waiting: 'A restart doesn’t help. Needs attention says what it waits for'
+  }[st];
+  const restart = cannot ? { label: 'Restart app', detail: cannot, disabled: true } : restartItem(app.id);
   return { title: appSpec(app.id, app).name, subtitle: appStateLabel(st), items: [restart] };
 }
 /* A program started from another app (Firefox from a terminal, say) belongs to that

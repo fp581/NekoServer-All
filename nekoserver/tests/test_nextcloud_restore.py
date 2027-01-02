@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import nextcloud_restore  # noqa: E402
+from fake_postgres import PowerCut  # noqa: E402
 from modules import nextcloud  # noqa: E402
 
 OWN = 'ocabc1234567'
@@ -739,6 +740,94 @@ class FailedStepTests(unittest.TestCase):
 DAY = 86400
 
 
+class PowerCutTests(unittest.TestCase):
+    """The power goes in the middle of a restore: nothing in the code may catch it and go on."""
+
+    def cut_at(self, server, count):
+        """The restore, with the power gone at its `count`th command or folder switched in. False when
+        it came to its end before that."""
+        left = [count]
+
+        def counted(real):
+            def call(*args, **kwargs):
+                left[0] -= 1
+                if left[0] <= 0:
+                    raise PowerCut
+                return real(*args, **kwargs)
+
+            return call
+
+        rename, run = os.rename, server.run()
+        with (
+            mock.patch.object(nextcloud_restore.os, 'rename', counted(rename)),
+            mock.patch.object(nextcloud_restore, 'put_back'),  # no time for it
+            mock.patch.object(server, 'run', return_value=counted(run)),
+        ):
+            real = shutil.rmtree
+            with mock.patch.object(nextcloud_restore.shutil, 'rmtree', lambda path, **how: left[0] > 0 and real(path)):
+                try:
+                    server.offer()
+                except PowerCut:
+                    return True
+        return False
+
+    def test_a_restore_cut_off_before_its_database_was_loaded_is_undone_and_offered_again(self):
+        undone = 0
+        for count in range(1, 60):
+            with tempfile.TemporaryDirectory() as tmp:
+                server = Server(tmp)
+                if not self.cut_at(server, count):
+                    break
+                files = server.tree(server.files)
+                if nextcloud_restore.cut_off(server.data):
+                    undone += 1
+                    calls = []
+                    nextcloud_restore.undone(server.data, ['compose'], lambda argv, **kw: calls.append(argv))
+                    self.assertEqual(calls, [['compose', 'down']])
+                    self.assertFalse((server.data / 'compose/nextcloud/compose.yaml').exists())
+                if not (server.data / 'compose/nextcloud/compose.yaml').exists():
+                    self.assertEqual(server.offer(), (True, None), count)
+                    self.assertEqual(server.tree(server.files), files)
+                self.assertTrue((server.data / 'compose/nextcloud/compose.yaml').is_file())
+                self.assertFalse(nextcloud_restore.cut_off(server.data))
+        self.assertGreater(undone, 5)
+
+    def test_one_that_was_ready_to_use_is_never_undone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+
+            def cut(*_):
+                raise PowerCut
+
+            with (
+                mock.patch.object(nextcloud_restore, 'put_back'),
+                mock.patch.object(nextcloud_restore.shutil, 'rmtree'),
+                self.assertRaises(PowerCut),
+            ):
+                server.offer(up=cut)
+            self.assertTrue((server.data / nextcloud_restore.STAGING / 'before').is_dir())
+            self.assertFalse(nextcloud_restore.cut_off(server.data))
+
+    def test_the_step_undoes_it_only_with_you_there_and_only_while_it_is_still_to_come(self):
+        step = nextcloud
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            (server.data / nextcloud_restore.STAGING / 'before').mkdir(parents=True)
+            for given, there, undone in ((True, False, 0), (False, True, 0), (True, True, 1)):
+                with (
+                    mock.patch.object(step, 'verify_storage'),
+                    mock.patch.object(step, 'lock', return_value=contextlib.nullcontext()),
+                    mock.patch.object(step.app_replace, 'make_room'),
+                    mock.patch.object(step.app_replace, 'or_put_back', return_value='installed'),
+                    mock.patch.object(step.bring_back, 'nextcloud_given', return_value=given),
+                    mock.patch.object(step.guided_setup, 'interactive', return_value=there),
+                    mock.patch.object(nextcloud_restore, 'undone') as undo,
+                ):
+                    end = step.run(server.ctx)
+                self.assertEqual(undo.call_count, undone)
+                self.assertEqual(end, 'installed' if there else {'status': 'needs_setup', 'reason': mock.ANY})
+
+
 class EarlierNextcloudLeftTests(unittest.TestCase):
     """The Family Nest answered only after setup had made a new, empty Nextcloud: the earlier
     one's nightly backup came back beside it, and setup says that it was not brought back."""
@@ -770,11 +859,16 @@ class EarlierNextcloudLeftTests(unittest.TestCase):
             self.assertIn(f'with this copy: {newest / "nextcloud.sql"} .', said)
             self.assertIn('accounts, calendars, contacts and shares from before are missing', said)
             self.assertIn(str(server.files), said)
+            self.assertIn(nextcloud_restore.bring_back_journal.ASKS_ABOUT_IT, said)
             # The section it names is there.
             self.assertIn("### Nextcloud's database", (ROOT / 'RECOVERY.md').read_text())
             # Loaded by hand: the running Nextcloud is the earlier one now, and the backup of
             # the empty one beside it is nothing to bring back.
             self.assertEqual(self.said(server, self.OLD), [])
+            # While setup brings it back, that is said instead.
+            journal = nextcloud_restore.bring_back_journal.Journal(server.config)
+            journal.extend({'nextcloud': nextcloud_restore.bring_back_journal.ASIDE})
+            self.assertEqual(self.said(server, self.NEW), [])
 
     def test_nothing_is_said_without_an_earlier_nextcloud_or_when_it_cannot_be_told(self):
         with tempfile.TemporaryDirectory() as tmp:

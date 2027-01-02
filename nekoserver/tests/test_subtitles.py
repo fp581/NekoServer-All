@@ -307,6 +307,37 @@ class ConnectTests(unittest.TestCase):
         self.assertIn('Bazarr finds Hebrew and English subtitles', self.said[0])
         self.assertEqual(self.said[1], neko_common.SOURCES_ADVICE)
 
+    def slow(self, bazarr, failures, code=0):
+        """Bazarr saves what it is sent, but its first `failures` answers do not arrive."""
+        real, left = bazarr.call, [failures]
+
+        def call(endpoint, method='GET', **kwargs):
+            answer = real(endpoint, method, **kwargs)
+            if method == 'POST' and left[0]:
+                left[0] -= 1
+                raise account_setup.HTTPFailure(code)
+            return answer
+
+        bazarr.call = call
+        return bazarr
+
+    def test_a_bazarr_still_starting_is_asked_again(self):
+        bazarr = self.slow(FakeBazarr(), 2)
+        with mock.patch.object(bazarr_setup.connect_when_ready, '__defaults__', (mock.Mock(),)):
+            self.assertEqual(self.configure(bazarr)[0]['status'], 'pass')
+        self.assertEqual(len(bazarr.profiles), 1)  # what a lost answer saved is not made twice
+
+    def test_one_that_never_gets_ready_is_said_to_be_starting(self):
+        waited = mock.Mock()
+        with mock.patch.object(bazarr_setup.connect_when_ready, '__defaults__', (waited,)):
+            rows = self.configure(self.slow(FakeBazarr(), 99, code=500))
+            self.assertEqual((rows[0]['status'], rows[0]['reason']), ('needs_setup', bazarr_setup.STILL_STARTING))
+            self.assertEqual([c.args[0] for c in waited.call_args_list], list(bazarr_setup.RETRY_AFTER))
+            waited.reset_mock()
+            refused = self.configure(self.slow(FakeBazarr(), 99, code=400))  # an answer: no reason to wait
+        self.assertEqual(refused[0]['status'], 'fail')
+        waited.assert_not_called()
+
     def test_a_later_run_sends_only_the_link_and_keeps_the_persons_changes(self):
         bazarr = FakeBazarr()
         self.configure(bazarr)

@@ -32,6 +32,9 @@ OPTIONAL = ' Press Enter alone to skip this.'
 # The skip button of a step's own question, which leaves the step for the next run of setup
 # (shown with leave=True, as Ctrl+D in the terminal), when the question has no label of its own.
 FINISH_LATER = 'Finish this step later'
+# The same on a question about one app's login: the app keeps running, and the next run asks again.
+LEAVE_LOGIN = 'Leave this login for later'
+LEAVE_LOGIN_HOW = ' Ctrl+D leaves this login for later.'
 
 # Words several questions share: the screens they come on and their answers.
 NAS = 'A NAS (a storage device on your home network)'
@@ -47,6 +50,7 @@ CONNECTING = 'Connecting your apps'
 ALERTS = 'Alerts on your phone'
 YOUR_MEDIA = 'Media you already have'
 NEST = 'Family Nest'
+BRING_BACK = 'Your apps from before'
 VPN = 'Downloads through a VPN'
 STEAM = 'Steam on your TV'
 
@@ -220,7 +224,8 @@ Q = {
         'hint': 'If you changed the password in {app} yourself, tell NekoServer the new one.',
         'kind': 'choice',
         'choices': [('', TRY_SAVED_LOGIN), ('c', 'I changed it: here is the new one')],
-        'how': 'Press Enter alone to try again, or type c and press Enter to enter the new login.',
+        'how': 'Press Enter alone to try again, or type c and press Enter to enter the new login.' + LEAVE_LOGIN_HOW,
+        'skip_label': LEAVE_LOGIN,
         'example': {'app': 'Jellyfin'},
     },
     # The list of app passwords restored from a backup has a login for the app that has not
@@ -235,7 +240,9 @@ Q = {
             ('', TRY_SAVED_LOGIN),
         ],
         'main': 'c',
-        'how': 'Type c and press Enter to use the login from the list, or press Enter alone to try the saved login again.',
+        'how': 'Type c and press Enter to use the login from the list, or press Enter alone to try the saved login again.'
+        + LEAVE_LOGIN_HOW,
+        'skip_label': LEAVE_LOGIN,
         'example': {'app': 'Jellyfin'},
     },
     # After setup brought the app back from its backup (account_store.mark_restored).
@@ -246,7 +253,9 @@ Q = {
         'kind': 'choice',
         'choices': [('c', 'Enter the login it had before (recommended)'), ('', TRY_SAVED_LOGIN)],
         'main': 'c',
-        'how': 'Type c and press Enter to enter the login it had before, or press Enter alone to try the saved login again.',
+        'how': 'Type c and press Enter to enter the login it had before, or press Enter alone to try the saved login again.'
+        + LEAVE_LOGIN_HOW,
+        'skip_label': LEAVE_LOGIN,
         'example': {'app': 'Nextcloud'},
     },
     'app_signed_in': {
@@ -364,6 +373,28 @@ Q = {
         'send': 'Use this file',
         'skip': '',
         'skip_label': 'Continue without a VPN',
+        'variants': {
+            'new': {},
+            # A rebuilt server whose old one used a VPN (download_vpn.held).
+            'back': {
+                'hint': 'Your old server downloaded through a VPN, and the backup does not hold its file. On your VPN '
+                'provider\'s website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server, save it '
+                'on this server, and enter where it is, for example /home/you/Downloads/vpn.conf. Without it, '
+                'qBittorrent stays stopped.',
+                'skip_label': 'I do not have the file now',
+            },
+        },
+    },
+    'vpn_go_without': {
+        'screen': VPN,
+        'title': 'Download without the VPN from now on?',
+        'hint': 'qBittorrent came back with the downloads of your old server. Without the VPN it goes on with them from your '
+        'home address, which others can see. If you keep it stopped, you can add the VPN file later on the Apps page of '
+        'the dashboard.',
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'yes': 'Download without the VPN',
+        'no': 'Keep qBittorrent stopped',
     },
     'vpn_user': {
         'screen': VPN,
@@ -592,6 +623,141 @@ Q = {
         'no': NOT_YET,
         'example': {'name': 'A photo taken on the phone appears in Immich'},
     },
+    # ---- a server built again: its apps brought back from the backups (bring_back.py)
+    'bring_back': {
+        'screen': BRING_BACK,
+        'title': 'Bring your apps back as they were on {date}?',
+        'hint': 'Setup found a backup of your old server on {place}. It holds {held}. Setup puts everything in place '
+        'before the apps start. The backup is not changed. If you start with empty apps, setup does not ask again.',
+        'kind': 'yesno',
+        'yes': 'Bring everything back',
+        'no': 'Start with empty apps',
+        'example': {
+            'date': '2026-12-30 04:15 CET',
+            'place': 'the media drive',
+            'held': "the settings and lists of Jellyfin and Sonarr, Immich's albums and people, and your app logins, and "
+            'the download VPN if you used it',
+        },
+        'variants': {
+            'old': {},
+            # Backups that name no drive, on a server with nothing on it yet (bring_back.perhaps_found).
+            'perhaps': {
+                'hint': "Setup found a backup on {place}, but it can't tell which server made it. It holds {held}. Choose "
+                '"Bring everything back" if you built your server again or gave it a new apps drive. If you have only just '
+                'chosen your first apps, choose "Start with empty apps": you lose nothing. The backup is not changed.',
+            },
+        },
+    },
+    'old_backup_password': {
+        'screen': BRING_BACK,
+        'title': 'What is the backup password of your old server?',
+        'hint': "You chose it when you set that server up. It opens your app logins. It is not the dashboard PIN or an app's "
+        'password.',
+        'kind': 'secret',
+        'send': 'Open the backup',
+        'skip': '',
+        'skip_label': 'Go on without the logins',
+        'variants': {
+            'logins': {},
+            'usb': {
+                'hint': 'You chose it when you set that server up. The app settings on the USB backup drive open only with '
+                "it. It is not the dashboard PIN or an app's password.",
+                'skip_label': 'Go on without the app settings',
+            },
+        },
+    },
+    'bring_back_without': {
+        'screen': BRING_BACK,
+        'title': 'Go on without {parts}?',
+        'hint': 'Setup could not bring this back; the reason is above. Going on starts it empty, and setup does not '
+        'offer to bring it back again. The backup stays, and RECOVERY.md says how to use it by hand.',
+        # The safe answer stands out: nothing starts empty while it can still be tried again.
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'above': True,
+        'yes': 'Go on without it',
+        'no': 'Stop here, to try again',
+        'example': {'parts': 'Sonarr'},
+        'variants': {
+            'empty': {},
+            'kept': {
+                'hint': 'Setup could not bring this back; the reason is above. Going on keeps what it has on this server now, '
+                'and setup does not offer to bring the old one back again. The backup stays, and RECOVERY.md says how to '
+                'use it by hand.',
+            },
+        },
+    },
+    'bring_back_with_losses': {
+        'screen': BRING_BACK,
+        'title': "What should setup do about the files it can't read?",
+        'hint': 'Setup can still bring {app} back with everything that can be read. The names of the other files are in '
+        '{names} . The old backups stay until you delete them.',
+        'kind': 'choice',
+        'above': True,
+        'first': True,
+        'how': 'Type 1, 2 or 3, then press Enter. Enter alone takes the first.',
+        'choices': [],
+        'example': {'app': 'Immich', 'names': '/srv/nekoserver/reports/photos-not-restored.txt'},
+        'variants': {
+            'empty': {
+                'choices': [
+                    ('1', 'Stop here, to connect another backup and try again'),
+                    ('2', 'Bring back everything else, without these files'),
+                    ('3', 'Go on without the old {app}: it starts empty'),
+                ],
+            },
+            'kept': {
+                'choices': [
+                    ('1', 'Stop here, to connect another backup and try again'),
+                    ('2', 'Bring back everything else, without these files'),
+                    ('3', 'Go on without the old {app}: the one here stays'),
+                ],
+            },
+        },
+    },
+    'bring_back_replace': {
+        'screen': BRING_BACK,
+        'title': 'Put your old apps in the place of the ones here?',
+        'hint': 'Setup found a backup of your old server, from {date}, with apps that already have data on this server: '
+        '{apps}. Yes puts the old ones back. What you added to these apps on this server is then no longer in them: '
+        'setup sets it aside in a folder of its own and deletes nothing. The backup is not changed.',
+        # The safe answer stands out: what the apps have now goes on.
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'yes': 'Put the old apps back',
+        'no': 'Keep the apps as they are',
+        'example': {'date': '2026-12-30 04:15 CET', 'apps': 'Sonarr and Immich'},
+    },
+    'immich_without_photos': {
+        'screen': BRING_BACK,
+        'title': 'Start Immich empty, without your old albums?',
+        'hint': "Immich's albums and people are in the backup, but its photos are not on this server yet. Choose this "
+        'only if you do not have the photos any more. The backup stays.',
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'yes': 'Start Immich empty',
+        'no': 'Wait for the photos',
+    },
+    'immich_replace_without_photos': {
+        'screen': BRING_BACK,
+        'title': 'Put your old Immich back without a backup of its photos?',
+        'hint': 'Setup found neither the old photos on this server nor a backup of them. Albums and people come back, and '
+        'every photo that is not here shows as missing. The Immich here is set aside, and nothing is deleted.',
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'yes': 'Put it back without them',
+        'no': 'Wait for the USB drive',
+    },
+    'nextcloud_without_files': {
+        'screen': BRING_BACK,
+        'title': 'Bring Nextcloud back without its files?',
+        'hint': "Nextcloud's accounts, calendars and contacts are in the backup, but no connected USB backup drive holds its "
+        'files. Choose this only if the files are gone. The links people shared to their files are then gone too.',
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'yes': 'Bring it back without files',
+        'no': 'Wait for the USB drive',
+    },
     # ---- Family Nest: restoring this home's folders on a new server (modules/family_nest.py)
     'nest_restore': {
         'screen': NEST,
@@ -773,13 +939,13 @@ def shown(key, choices=None, leave=False, extra=None, **values):
         yield
 
 
-def ask(key, prompt=None, choices=None, **values):
+def ask(key, prompt=None, choices=None, leave=False, **values):
     """Ask the question in both places and return what was answered, as typed: the window's
     buttons give the same answers the terminal takes. `choices`: [(answer, label)] for a
-    list made at run time (the connections of this PC, the drives). EOFError when the
-    question was left (Ctrl+D, or the window's Skip on a step that can be left)."""
+    list made at run time (the connections of this PC, the drives). `leave`: as for shown.
+    EOFError when the question was left (Ctrl+D, or the window's button for it)."""
     prompt = prompt or input
-    with shown(key, choices, **values):
+    with shown(key, choices, leave=leave, **values):
         return prompt(terminal(key, choices, **values))
 
 

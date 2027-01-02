@@ -17,6 +17,7 @@ import select
 import sys
 import termios
 
+import bring_back_summary
 import download_vpn
 import explanations
 import guided_setup
@@ -52,6 +53,7 @@ STEPS = {
     'server_os': 'No-sleep and log limits',
     'docker': 'Docker',
     'recovery_checkpoint': 'Recovery checkpoint',
+    'bring_back': 'Your apps from before',
     'media': 'Media apps',
     'photos': 'Immich (photos)',
     'photo_preservation': JOB_NAMES['archive'],
@@ -90,6 +92,7 @@ STEP_GROUPS = (
         'Your apps',
         (
             'account_credentials',
+            'bring_back',
             'media',
             'photos',
             'nextcloud',
@@ -1297,6 +1300,8 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     setup_progress.say_as(setup_progress.TITLE, output, '  ' + said)
     setup_progress.say_as(setup_progress.RULE, output, line)
     output(counted(total, STEPS_DONE, done=len(by_status['done'])))
+    for said in bring_back_summary.lines(config):
+        output(said)
     show_steps(ACTION_REQUIRED, by_status['broken'] + by_status['waiting'], states, 'stopped before finishing', output)
     show_waiting(blocked, states, output)
     show_steps(
@@ -1438,11 +1443,17 @@ STARTED_EMPTY_SAID = (
 )
 
 
-def started_empty_lines():
-    """The groups this run set up again with empty settings, in words."""
+def started_empty_lines(config):
+    """The groups this run set up again with empty settings, in words. Not one whose apps came
+    back from the backup since (bring_back.py)."""
+    import bring_back
     import drive_table
 
-    return [STARTED_EMPTY_SAID.format(what=said['what']) for said in drive_table.STARTED_EMPTY.values()]
+    if not drive_table.STARTED_EMPTY:
+        return []
+    back = bring_back.apps_back(config)
+    empty = [said for said in drive_table.STARTED_EMPTY.values() if not back.issuperset(said.get('apps') or [None])]
+    return [STARTED_EMPTY_SAID.format(what=said['what']) for said in empty]
 
 
 # The nightly music backup is off, but the backups' drive has music backups, as after installing
@@ -1468,7 +1479,7 @@ def music_backup_now_off(config):
 def after_a_rebuild(config):
     """What the end of setup says of a rebuilt server: groups set up again with empty settings,
     and a music backup that is not on any more."""
-    return started_empty_lines() + ([MUSIC_BACKUP_NOW_OFF] if music_backup_now_off(config) else [])
+    return started_empty_lines(config) + ([MUSIC_BACKUP_NOW_OFF] if music_backup_now_off(config) else [])
 
 
 def found_said(found):

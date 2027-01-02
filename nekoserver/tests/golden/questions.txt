@@ -15,16 +15,24 @@ account_store.py
     {secret} (it is not shown while you type):
     Confirm PIN: | Confirm password:
     Backup password (at least {least} characters; it is not shown while you type):
+app_replace.py
+    Put your old apps in the place of the ones here? — Setup found a backup of your old server, from {date}, with apps that already have data on this server: {apps}. Yes puts the old ones back. What you added to these apps on this server is then no longer in them: setup sets it aside in a folder of its own and deletes nothing. The backup is not changed.
 backup_origin.py
     Type yes to allow deleting them:
 backup_secrets.py
     Backup password:
     Confirm backup password:
     Backup password that protected this backup (for backups made before 0.28.5: your sudo password at the time):
+bring_back.py
+    Bring your apps back as they were on {date}? — Setup found a backup of your old server on {place}. It holds {held}. Setup puts everything in place before the apps start. The backup is not changed. If you start with empty apps, setup does not ask again. | Bring your apps back as they were on {date}? — Setup found a backup on {place}, but it can't tell which server made it. It holds {held}. Choose "Bring everything back" if you built your server again or gave it a new apps drive. If you have only just chosen your first apps, choose "Start with empty apps": you lose nothing. The backup is not changed.
+    What is the backup password of your old server? — You chose it when you set that server up. It opens your app logins. It is not the dashboard PIN or an app's password. | What is the backup password of your old server? — You chose it when you set that server up. The app settings on the USB backup drive open only with it. It is not the dashboard PIN or an app's password.
+    Go on without {parts}? — Setup could not bring this back; the reason is above. Going on starts it empty, and setup does not offer to bring it back again. The backup stays, and RECOVERY.md says how to use it by hand. | Go on without {parts}? — Setup could not bring this back; the reason is above. Going on keeps what it has on this server now, and setup does not offer to bring the old one back again. The backup stays, and RECOVERY.md says how to use it by hand.
+    What should setup do about the files it can't read? — Setup can still bring {app} back with everything that can be read. The names of the other files are in {names} . The old backups stay until you delete them. | What should setup do about the files it can't read? — Setup can still bring {app} back with everything that can be read. The names of the other files are in {names} . The old backups stay until you delete them.
 download_vpn.py
     What is the password for this VPN file? — Setup saves it with the VPN file, where only the system can read it.
     What is the username for this VPN file? — Your OpenVPN file asks for a username and password. Many providers give special ones for this (called "service credentials" or "manual setup"), not the ones you sign in to their website with.
-    Where is the file from your VPN provider? — On your VPN provider's website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server, save it on this server, and enter where it is, for example /home/you/Downloads/vpn.conf. Setup saves a copy that only the system can read. Without a file, the VPN stays off. You can add the file on the dashboard later.
+    Where is the file from your VPN provider? — On your VPN provider's website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server, save it on this server, and enter where it is, for example /home/you/Downloads/vpn.conf. Setup saves a copy that only the system can read. Without a file, the VPN stays off. You can add the file on the dashboard later. | Where is the file from your VPN provider? — Your old server downloaded through a VPN, and the backup does not hold its file. On your VPN provider's website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server, save it on this server, and enter where it is, for example /home/you/Downloads/vpn.conf. Without it, qBittorrent stays stopped.
+    Download without the VPN from now on? — qBittorrent came back with the downloads of your old server. Without the VPN it goes on with them from your home address, which others can see. If you keep it stopped, you can add the VPN file later on the Apps page of the dashboard.
 drive_table.py
     Press Enter when the drive is ready and setup looks again (type stop to end setup):
 existing_page.py
@@ -44,6 +52,9 @@ guided_setup.py
     {keep}: press Enter. To choose your own times, type change:
     When should the daily backups run? (HH:MM, Enter for {now['app']}):
     At what time should the monthly check start? (HH:MM before {night_end}:00, Enter for {offered}{why}):
+immich_restore.py
+    Put your old Immich back without a backup of its photos? — Setup found neither the old photos on this server nor a backup of them. Albums and people come back, and every photo that is not here shows as missing. The Immich here is set aside, and nothing is deleted.
+    Start Immich empty, without your old albums? — Immich's albums and people are in the backup, but its photos are not on this server yet. Choose this only if you do not have the photos any more. The backup stays.
 installer.py
     {said} Keep the newest {backup_plan.DEFAULT} {what} from now on?
 media-connect.py
@@ -84,6 +95,8 @@ modules/tv.py
 music-setup.py
     Listener username:
     Listener password (this saves only a token made from it, not the password):
+nextcloud_anew.py
+    Bring Nextcloud back without its files? — Nextcloud's accounts, calendars and contacts are in the backup, but no connected USB backup drive holds its files. Choose this only if the files are gone. The links people shared to their files are then gone too.
 p2p_stream.py
     Paste your TMDB API key, to stream what the server does not have — Jellyfin looks up films and shows you do not have at TMDB, a free film database. Make an account at themoviedb.org, then open Settings, API, and copy the API key. Jellyfin saves it in its own settings.
 questions.py
