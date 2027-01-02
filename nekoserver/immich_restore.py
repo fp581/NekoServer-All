@@ -19,6 +19,7 @@ import account_store
 import app_replace
 import app_restore
 import bring_back
+import files_restore
 import guided_setup
 import immich_copies
 import nextcloud_restore
@@ -124,7 +125,8 @@ def photos_back(ctx, journal, upload):
     journal.set(PHOTOS, PLACING)
     # Backups made here since hold the photos of the Immich that was replaced.
     made = immich_copies.made_at(journal.fact(COPY)['name']).timestamp() if replacing else None
-    photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look), made)
+    until = files_restore.last_list(journal, made)
+    photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look), until)
     journal.set(PHOTOS, BACK)
     return True
 

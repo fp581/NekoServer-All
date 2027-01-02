@@ -10,9 +10,11 @@ from dataclasses import dataclass, field
 import errno
 import os
 from pathlib import Path
+import time
 from typing import NamedTuple
 
 import saved_files
+from bring_back_journal import BEGAN
 from neko_common import BackupDamaged, Destination, copy_checked_into, ensure_room, ledger_dates, read_ledger
 from still_working import said_while
 from translatable import filled, size_words
@@ -117,16 +119,27 @@ def size_of(copy):
         return 0
 
 
-def files_at_last_backup(root, sources, made=None):
+def last_list(journal, made=None):
+    """How new a list of a backup's files may be, to be one of the old server's (seconds): from
+    before its restore began, as the jobs of this server list only what is back so far. `made`:
+    given when an app here is replaced, and lists of its files may be older than that: when the old
+    database copy was made."""
+    began = journal.fact(BEGAN)
+    if began is None:  # a record of an earlier release
+        began = time.time()
+        journal.note(**{BEGAN: began})
+    return began if made is None else min(began, made + SAME_RUN)
+
+
+def files_at_last_backup(root, sources, until):
     """([(saved copy, its path where it goes, checksum or None)], [paths no saved copy holds]) of
     the backup at `root`: the files its newest list names. When the last backup has no list that
     can be read, the newest version of everything it ever saved, as that one may hold files no
     list names. `sources`: [(the folder's name where it goes, the folder in the backup)].
-    `made`: given when this server has made backups of its own since the old one's: a list from
-    long after that time is of this server's files, and is not the one."""
+    `until`: a list made after that time is of this server's files, and is not the one (last_list)."""
     sums = checksums(root)
     listed = saved_files.inventories(root)
-    fitting = [row for row in listed if made is None or saved_files.list_time(row[0]) <= made + SAME_RUN]
+    fitting = [row for row in listed if saved_files.list_time(row[0]) <= until]
     if fitting and (len(fitting) < len(listed) or saved_files.list_gap(root, listed) is None):
         chosen = saved_files.newest_with_files(fitting) or fitting[0]
         files = saved_files.read_inventory(chosen[0])
@@ -137,10 +150,10 @@ def files_at_last_backup(root, sources, made=None):
     return [(copy, target, sums.get(copy.relative_to(root).as_posix())) for copy, target, _, _ in newest], []
 
 
-def bring_from(root, sources, folder, words, log, made=None):
-    """Every file of the backup at `root` that `folder` lacks, copied into it (`sources`, `made`:
+def bring_from(root, sources, folder, words, log, until):
+    """Every file of the backup at `root` that `folder` lacks, copied into it (`sources`, `until`:
     as for files_at_last_backup). Returns the Copying, with what this backup could not give."""
-    found, missing = files_at_last_backup(root, sources, made)
+    found, missing = files_at_last_backup(root, sources, until)
     clear_parts(folder, {path.parent for _, path, _ in found})
     left = [row for row in found if not os.path.lexists(folder / row[1])]
     sizes = [size_of(copy) for copy, _, _ in left]

@@ -3,7 +3,7 @@ use crate::{
     backup_here,
     common::{self, Error, ErrorKind, Result},
     inventory::{self, Inventory},
-    origin,
+    origin, waiting_apps,
     words::{counted, filled, listed, listed_first, sentences, Forms, Given, How, Technical},
     Args,
 };
@@ -5724,6 +5724,10 @@ pub fn monthly_archive_check(
     )?;
     guard(cfg, data, media)?;
     let _drives = (common::expect_drive(media)?, common::expect_drive(data)?);
+    // Said in the month's result, which goes on without this check.
+    if let Err(wait) = waiting_apps::all_files_back(data, true, false) {
+        return Ok(Some(wait.to_string()));
+    }
     let settings = common::json(cfg, 64000);
     let library = common::photo_library(&settings)?;
     let listed = archive_step(
@@ -5865,6 +5869,7 @@ pub fn preservation(a: &Args) -> Result<()> {
         guard(&cfg, &data, &media)?;
         // A drive that drops out mid-run stops the run (see common::expect_drive).
         let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
+        waiting_apps::all_files_back(&data, true, false)?;
         let archive_dir = common::relative(&a.value("archive-dir", "photos/archive"))?;
         let archive = media.join(archive_dir);
         let min_age = a.number("min-age", 600)?;
@@ -6514,6 +6519,7 @@ fn usb_copy(a: &Args, check: Check, weekly: bool) -> Result<()> {
         if check == Check::Quick {
             monthly_admission(&unit_state, Path::new(*crate::maintenance::JOURNAL))?;
         }
+        waiting_apps::all_files_back(&run.data, run.source.is_some(), run.cloud.is_some())?;
         // What it copies and keeps on the drive follows the apps drive's origin.
         origin::working_for_apps(&run.data)?;
         let already = run.usb_ready()?;

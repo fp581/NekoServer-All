@@ -5,7 +5,8 @@
 //! each waits for instead of "stopped". Setup's record of what came back says which they are
 //! (bring_back_journal.py).
 use crate::{
-    common, download_vpn,
+    common::{self, Error, ErrorKind, Result},
+    download_vpn,
     words::{filled, Technical},
 };
 use serde_json::{json, Value};
@@ -66,6 +67,28 @@ fn waits_for(app: &str, record: &Value, data: &Path) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+/// Postpones a backup of files that are not all back yet, as setup's record says (`photos`:
+/// Immich's, `cloud`: Nextcloud's). Its list of the files there are would take the place of the
+/// old server's, which says what is still to come. An Immich that is to be replaced and still
+/// works (its part is "aside") is backed up as always.
+pub(crate) fn all_files_back(data: &Path, photos: bool, cloud: bool) -> Result<()> {
+    let record = common::json(&data.join(RECORD), RECORD_LIMIT);
+    let unfinished = |part: &str| {
+        let state = record["parts"][part]["state"].as_str().unwrap_or("");
+        record["format"] == FORMAT && TO_BRING_BACK.contains(&state)
+    };
+    let photos = photos && unfinished("photos") && record["parts"]["immich"]["state"] != "aside";
+    if !photos && !(cloud && unfinished("nextcloud")) {
+        return Ok(());
+    }
+    Err(Error::of(
+        ErrorKind::Postponed,
+        &filled(
+            "Postponed: setup has not finished bringing your old files back from this backup. The backup goes on once it has. Run setup again in the NekoServer folder: {command}",
+            &[("command", &Technical("sudo bash install.sh"))],
+        ),
+    ))
 }
 /// Whether qBittorrent waits for its VPN: its alert then speaks for the VPN's own.
 pub(crate) fn for_the_vpn(apps: &Value) -> bool {
@@ -158,6 +181,52 @@ mod tests {
             assert!(!detail.contains('{'), "{detail}");
         }
         fs::remove_dir_all(&data).unwrap();
+    }
+    #[test]
+    fn a_backup_waits_until_the_files_it_lists_are_all_back() {
+        let parts = |photos: &str, immich: &str, cloud: &str| {
+            json!({"format": FORMAT, "parts": {"photos": {"state": photos},
+                "immich": {"state": immich}, "nextcloud": {"state": cloud}}})
+        };
+        for (record, photos_go, cloud_goes) in [
+            (json!({}), true, true),
+            (parts("back", "waiting", "back"), true, true),
+            (parts("waiting", "waiting", "back"), false, true),
+            (parts("placing", "waiting", "without"), false, true),
+            (parts("waiting", "aside", "aside"), true, true),
+            (parts("back", "back", "waiting"), true, false),
+            (parts("back", "back", "placing"), true, false),
+        ] {
+            let data = apps_drive("lists", &record);
+            assert_eq!(
+                all_files_back(&data, true, false).is_ok(),
+                photos_go,
+                "{record}"
+            );
+            assert_eq!(
+                all_files_back(&data, false, true).is_ok(),
+                cloud_goes,
+                "{record}"
+            );
+            if let Err(e) = all_files_back(&data, true, true) {
+                assert!(common::postponed(&e), "{e}");
+            }
+            fs::remove_dir_all(&data).unwrap();
+        }
+    }
+    #[test]
+    fn every_job_that_lists_the_files_looks_first() {
+        let source = include_str!("backup.rs");
+        for (job, lists) in [
+            ("pub fn preservation(", "quick_archive_step("),
+            ("pub fn monthly_archive_check(", "archive_step("),
+            ("fn usb_copy(", "copy_to_usb("),
+        ] {
+            let body = &source[source.find(job).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let looked = body.find("waiting_apps::all_files_back(").expect(job);
+            assert!(looked < body.find(lists).unwrap(), "{job}");
+        }
     }
     #[test]
     fn an_app_that_waits_for_nothing_is_an_alert_as_before() {

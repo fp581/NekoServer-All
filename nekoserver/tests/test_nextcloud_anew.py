@@ -4,11 +4,13 @@ old database, finished by the next run wherever a run was cut off."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
+import gzip
 import inspect
 import json
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,6 +25,7 @@ import bring_back_summary  # noqa: E402
 import nextcloud_anew  # noqa: E402
 import nextcloud_restore  # noqa: E402
 import postgres_copy  # noqa: E402
+import saved_files  # noqa: E402
 from fake_postgres import FakePostgres, PowerCut  # noqa: E402
 from modules import nextcloud as nextcloud_step  # noqa: E402
 from neko_common import cloud_files  # noqa: E402
@@ -150,6 +153,18 @@ class NextcloudAnewTests(unittest.TestCase):
             if whole:
                 break
         self.assertGreater(cut, 10)
+
+    def test_a_list_this_server_made_of_half_the_files_is_never_the_one(self):
+        """The restore was cut off, and the weekly copy then listed the files back by that time."""
+        self.installed()
+        lists = self.server.usb / 'nextcloud' / saved_files.INVENTORY_DIR
+        lists.mkdir()
+        for made, listed in ((LAST_NIGHT, FILES), (time.time() + 60, ['ben/files/list.txt'])):
+            entries = {name: {'copy': Path(name).name, 'sha256': digest(FILES[name])} for name in listed}
+            with gzip.open(lists / time.strftime('%Y%m%dT%H%M%SZ.json.gz', time.gmtime(made)), 'wt') as out:
+                json.dump({'format': 'neko-inventory-v2', 'files': entries}, out)
+        self.assertEqual(self.run_once(), steps.BACK)
+        self.assert_back()
 
     def test_with_nobody_there_the_new_nextcloud_is_stopped_and_not_left_running(self):
         """People would add to it what the old database then replaces."""

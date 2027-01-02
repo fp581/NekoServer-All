@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,7 +19,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bring_back  # noqa: E402
+import bring_back_journal as steps  # noqa: E402
 import files_restore  # noqa: E402
+import immich_restore  # noqa: E402
 import neko_common  # noqa: E402
 import photo_restore  # noqa: E402
 import saved_files  # noqa: E402
@@ -68,10 +71,10 @@ class PhotoRestoreTests(unittest.TestCase):
         with gzip.open(folder / f'{STAMP}.json.gz', 'wt') as out:
             json.dump({'format': 'neko-inventory-v2', 'files': entries}, out)
 
-    def restore(self):
+    def restore(self, until=float('inf')):
         with self.server.in_place():
             photo_restore.restore(
-                self.config, self.server.said.append, lambda look: bring_back.on_usb(self.config, look)
+                self.config, self.server.said.append, lambda look: bring_back.on_usb(self.config, look), until
             )
 
     def restored(self):
@@ -120,9 +123,29 @@ class PhotoRestoreTests(unittest.TestCase):
             json.dump({'format': 'neko-inventory-v2', 'files': only}, out)
         sources = [(name, self.archive / name) for name in photo_restore.FOLDERS]
         made = saved_files.list_time(self.archive / f'{STAMP}.json.gz')
-        found, _ = files_restore.files_at_last_backup(self.archive, sources, made)
+        journal = steps.Journal(self.config)
+        journal.begin(True)
+        until = files_restore.last_list(journal, made)
+        found, _ = files_restore.files_at_last_backup(self.archive, sources, until)
         self.assertEqual({str(path) for _, path, _ in found}, set(PHOTOS))
-        self.assertEqual(files_restore.files_at_last_backup(self.archive, sources)[1], list(only))
+        self.assertEqual(files_restore.files_at_last_backup(self.archive, sources, float('inf'))[1], list(only))
+
+    def test_a_list_this_server_made_of_a_half_restored_library_is_never_the_one(self):
+        """The restore was cut off, and a job then listed the files that were back by that time."""
+        self.backup(self.archive, PHOTOS)
+        journal = steps.Journal(self.config)
+        journal.begin(True, [steps.PHOTOS, steps.IMMICH])
+        journal.set(steps.PHOTOS, steps.PLACING)
+        back = 'library/ben/2024/cat.jpg'
+        (self.library / back).parent.mkdir(parents=True)
+        (self.library / back).write_bytes(PHOTOS[back])
+        later = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(time.time() + 60))
+        with gzip.open(self.archive / saved_files.INVENTORY_DIR / f'{later}.json.gz', 'wt') as out:
+            entry = {'copy': 'cat.jpg', 'sha256': digest(PHOTOS[back])}
+            json.dump({'format': 'neko-inventory-v2', 'files': {back: entry}}, out)
+        with self.server.in_place():
+            self.assertTrue(immich_restore.photos_back(self.server.ctx, journal, self.library))
+        self.assertEqual(self.restored(), PHOTOS)
 
     def test_a_damaged_list_of_checksums_does_not_keep_the_photos_away(self):
         self.backup(self.archive, PHOTOS)

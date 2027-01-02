@@ -3,6 +3,7 @@ on the apps drive after each part: after a power cut the next setup run goes on 
 one stopped, without asking again, and nothing is brought back twice."""
 
 from pathlib import Path
+import time
 
 from neko_common import atomic_json, read_journal, safe_path
 
@@ -36,6 +37,10 @@ ASKS_ABOUT_IT = (
 )
 ASKED_ALREADY = 'Setup asked about your old apps once, and does not ask again.'
 
+# In the journal: when the person's first answer came (seconds). A backup's list of files made later
+# may be this server's own, of the files restored so far (files_restore.last_list).
+BEGAN = 'began'
+
 # The records a part was brought back, or tried, in by this run: its last screen sums that up.
 WORKED_ON = set()
 
@@ -58,6 +63,7 @@ class Journal:
             'format': FORMAT,
             'answer': answer,
             'parts': {part: {'state': WAITING} for part in parts},
+            BEGAN: time.time(),
             **facts,
         }
         self.worked_on()
@@ -66,6 +72,7 @@ class Journal:
     def extend(self, states, **facts):
         """More parts to bring back, with what they come from, in one line of the record."""
         self.saved.setdefault('parts', {}).update({part: {'state': state} for part, state in states.items()})
+        self.saved.setdefault(BEGAN, time.time())
         self.worked_on()
         self.note(**facts)
 

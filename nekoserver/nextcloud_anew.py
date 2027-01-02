@@ -269,7 +269,8 @@ def restore(ctx, journal, copy, app):
         if waiting:
             return waiting
         # Backups made here since hold the files of the Nextcloud that was replaced.
-        restore_files(config, copy['made'] if app_replace.replaces(journal, NEXTCLOUD) else None, ctx.log)
+        made = copy['made'] if app_replace.replaces(journal, NEXTCLOUD) else None
+        restore_files(config, files_restore.last_list(journal, made), ctx.log)
         ctx.log(filled(LOADING, date=date))
         with said_while(ctx.log, lambda: STILL_LOADING):
             loaded_beside(config, postgres, copy)
@@ -376,9 +377,9 @@ def upgraded(base, run):
 # ---- The files ----------------------------------------------------------------------------
 
 
-def restore_files(config, made, log):
+def restore_files(config, until, log):
     """Everyone's files put back from the USB backup drive, the only backup that holds them:
-    the ones there were at the last backup (`made`: as for files_restore.files_at_last_backup)."""
+    the ones there were at the last backup (`until`: as for files_restore.files_at_last_backup)."""
     target = cloud_files(config)
 
     def from_usb(root):
@@ -386,7 +387,7 @@ def restore_files(config, made, log):
         if not people:
             return None
         sources = [(f'{person}/files', root / USB_FILES / person / 'files') for person in people]
-        work = files_restore.bring_from(root / USB_FILES, sources, target, FILES, log, made)
+        work = files_restore.bring_from(root / USB_FILES, sources, target, FILES, log, until)
         return people, work.lost
 
     found = bring_back.on_usb(config, from_usb)
