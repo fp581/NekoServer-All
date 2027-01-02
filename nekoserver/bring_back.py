@@ -823,10 +823,10 @@ def go_on_without(ctx, failed, keeps_its_data=False):
         raise StoppedHere(filled(STOPPED_HERE, parts=listed(names)))
 
 
-def said_gone(journal, waited, question):
+def said_gone(journal, waited, ask):
     """What an app waits for is gone for good, as the person says. Asked from the second run on that
-    does not find it: the first one only notes that (`waited`)."""
-    if journal.fact(waited) and questions.yes_no(question):
+    does not find it (`ask()`): the first one only notes that (`waited`)."""
+    if journal.fact(waited) and ask():
         return True
     journal.note(**{waited: True})
     return False

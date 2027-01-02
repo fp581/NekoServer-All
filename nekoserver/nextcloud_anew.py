@@ -23,6 +23,7 @@ import files_restore
 import guided_setup
 import nextcloud_restore as nextcloud
 import old_logins
+import questions
 import saved_files
 from bring_back_journal import ASIDE, BACK, HAS_DATA, NEXTCLOUD, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import (
@@ -249,7 +250,7 @@ def wait_for_files(config, journal):
     run that finds no files either, the person can say that they are gone: then None."""
     if journal.fact(WITHOUT_FILES) or bring_back.on_usb(config, saved_files.cloud_users):
         return None
-    if bring_back.said_gone(journal, WAITED, 'nextcloud_without_files'):
+    if bring_back.said_gone(journal, WAITED, lambda: questions.yes_no('nextcloud_without_files')):
         journal.note(**{WITHOUT_FILES: True})
         return None
     return {'status': 'needs_setup', 'reason': FILES_FIRST}

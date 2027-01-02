@@ -25,6 +25,7 @@ import guided_setup
 import immich_copies
 import nextcloud_restore
 import photo_restore
+import questions
 from bring_back_journal import ASIDE, BACK, HAS_DATA, IMMICH, PHOTOS, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import app_named, ensure_directory, ensure_room, json_object, photo_library, safe_path
 from postgres_copy import COPY_CHANGED, Postgres
@@ -171,7 +172,7 @@ def wait_before_replacing(config, journal):
     here or a backup of them is. At a later run that finds neither, the person can go on."""
     if photo_restore.sources(config, partial(bring_back.on_usb, config)) or old_photos_settled(config, journal):
         return None
-    if bring_back.said_gone(journal, WAITED, 'immich_replace_without_photos'):
+    if bring_back.said_gone(journal, WAITED, lambda: questions.yes_no('immich_replace_without_photos')):
         journal.note(**{WITHOUT_PHOTOS: True})
         return None
     return GOES_ON
@@ -180,7 +181,7 @@ def wait_before_replacing(config, journal):
 def wait_for_photos(journal):
     """No backup of the photos is connected: Immich is not started, or, at a later run that finds
     none either, started empty when the person says the photos are gone."""
-    if bring_back.said_gone(journal, WAITED, 'immich_without_photos'):
+    if bring_back.said_gone(journal, WAITED, lambda: questions.yes_no('immich_without_photos')):
         go_on_empty(journal, NO_PHOTOS)
         return None
     return {'status': 'needs_setup', 'reason': PHOTOS_FIRST_SAID}
