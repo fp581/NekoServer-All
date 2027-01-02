@@ -11,6 +11,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **Bazarr gets time to start**: setup asks a slow Bazarr again before it says that Bazarr is still starting.
 - **The recovery menu is named in its own messages**: when `install.sh --recover` can't start, the message gives back that command, not the one for setup.
 - **The download VPN is in the backups now**: the VPN file, its login and its switch travel in the encrypted list of app passwords, which only your backup password opens. Without a backup password they are in no backup, as before.
+- **A failing backup drive does not keep the rest away**: when it can't read more than 20 of your photos or files and no other backup has them, setup says so and lets you choose: connect another backup and try again, bring back everything else, or go on without the old app.
 - **The dashboard says what an app waits for**: while qBittorrent waits for its VPN file, Immich for its photos or Nextcloud for its files, the alert names that and what to do, instead of telling you to restart the app.
 
 ## v2.0.1-rc.1

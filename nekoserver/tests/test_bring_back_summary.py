@@ -192,6 +192,14 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(self.settled(), {})
         self.assertFalse(steps.Journal(self.config).fact(bring_back.SETTLED))
 
+    def test_files_nobody_could_read_keep_the_old_backups(self):
+        self.everything_back()
+        journal = steps.Journal(self.config)
+        journal.note(**{bring_back.LOSSES: [steps.IMMICH]})
+        self.assertEqual(self.settled(), {})
+        journal.note(**{bring_back.LOSSES: []})
+        self.assertEqual(self.settled(), {'apps': [OLD]})
+
     def test_a_usb_drive_that_is_not_connected_keeps_them_until_it_was_looked_at(self):
         self.everything_back()
         self.server.plugged_in = False

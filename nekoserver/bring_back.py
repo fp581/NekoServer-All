@@ -33,6 +33,7 @@ import nextcloud_restore
 import old_logins
 import questions
 import saved_files
+import snapshot_restore
 from bring_back_journal import (
     BACK,
     IMMICH,
@@ -75,6 +76,8 @@ NOT_APPS = (LOGINS, VPN, *OWN_STEP)
 DONE = 'done'  # in the journal: this step has nothing left to do
 TAKEN = 'logins_taken'  # in the journal: the apps that were given their old logins
 SETTLED = 'settled'  # in the journal: every login works, and the old backups may go
+LOSSES = 'losses'  # in the journal: the parts that are back without files nobody could read
+RETRY, WITH_LOSSES, WITHOUT_IT = '1', '2', '3'  # the answers to 'bring_back_with_losses'
 PASSWORD_TRIES = 3
 # The old server's backup password, once it opened something in this run: kept in memory only,
 # for the other backups it opens. Never written anywhere.
@@ -107,6 +110,7 @@ LEFT_OUT_UNATTENDED = {
 STILL_OPENING = 'Still opening the app settings on the USB backup drive.'
 OPENING_NIGHT = 'Opening the app settings on the USB backup drive. This can take a few minutes.'
 PART_NAMES = {LOGINS: 'Your app logins', VPN: 'The download VPN', PHOTOS: 'Your photos and videos'}
+FAILING = '{part}: {why}.'
 NOT_BACK = '{part}: not brought back, because {why}.'
 STOPPED_HERE = (
     'Setup stops here, so nothing starts empty: {parts}. The backup is not changed. Fix the problem named above, then '
@@ -116,6 +120,10 @@ STOPPED_HERE = (
 
 class StoppedHere(RuntimeError):
     """The person chose to stop setup rather than go on without something: nothing else is asked."""
+
+
+class WithoutIt(RuntimeError):
+    """The person chose to go on without the part: it is not asked again. Its text says why."""
 
 
 @dataclass(frozen=True)
@@ -633,6 +641,7 @@ def settle(config):
     whole = (
         set(journal.parts().values()) <= {BACK, NOT_HELD}
         and not journal.fact('not_chosen')
+        and not journal.fact(LOSSES)  # a later try may read what this one could not
         and not still_in_older_nights(config, journal)
     )
     # This drive's id is written by the first backup job: without it nothing is let go yet.
@@ -729,6 +738,52 @@ def go_on_without(ctx, failed, keeps_its_data=False):
         ctx.log(filled(NOT_BACK, part=name, why=why.rstrip('.')))
     if not questions.yes_no('bring_back_without', parts=listed(names), variant='kept' if keeps_its_data else 'empty'):
         raise StoppedHere(filled(STOPPED_HERE, parts=listed(names)))
+
+
+def given_up(ctx, journal, part, exc):
+    """Why Immich or Nextcloud could not be brought back (`exc`), once the person goes on without
+    it. StoppedHere when they do not."""
+    import app_replace
+
+    if isinstance(exc, StoppedHere):
+        raise exc
+    why = snapshot_restore.failure_reason(exc)
+    if not isinstance(exc, WithoutIt):
+        go_on_without(ctx, {part: why}, app_replace.replaces(journal, part))
+    return why
+
+
+def go_on_with_losses(ctx, journal, part, why, names):
+    """The backup's drive is failing (`why`), and the person brings `part` back without the files it
+    can't read, whose names are in `names` on the apps drive. Asked once. StoppedHere to try again
+    with another backup, WithoutIt to go on without the part."""
+    import app_replace
+
+    accepted = journal.fact(LOSSES) or []
+    if part in accepted:
+        return
+    app = part_name(part)
+    ctx.log(filled(FAILING, part=app, why=why.rstrip('.')))
+    answer = asked_about_losses(
+        app=app,
+        names=Path(ctx.config['data_mount']) / names,
+        variant='kept' if app_replace.replaces(journal, part) else 'empty',
+    )
+    if answer == RETRY:
+        raise StoppedHere(filled(STOPPED_HERE, parts=app))
+    if answer == WITHOUT_IT:
+        raise WithoutIt(why)
+    journal.note(**{LOSSES: [*accepted, part]})
+
+
+def asked_about_losses(**values):
+    while True:
+        try:
+            answer = questions.ask('bring_back_with_losses', **values).strip() or RETRY
+        except EOFError:
+            return RETRY
+        if answer in (RETRY, WITH_LOSSES, WITHOUT_IT):
+            return answer
 
 
 def part_name(part):

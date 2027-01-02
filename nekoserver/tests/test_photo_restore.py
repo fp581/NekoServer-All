@@ -227,9 +227,10 @@ class PhotoRestoreTests(unittest.TestCase):
         connected = drives / f'{os.major(device)}:{os.minor(device)}'
         connected.mkdir(parents=True)
         source = files_restore.Source(self.server.media, drives)
-        self.assertEqual(source.unreadable([]), '')  # a bad spot: the drive is still there
+        self.assertIsNone(source.unreadable([]))  # a bad spot: the drive is still there
         connected.rmdir()
-        self.assertEqual(source.unreadable([]), files_restore.DRIVE_GONE)
+        gone = source.unreadable([])
+        self.assertEqual((type(gone), str(gone)), (RuntimeError, files_restore.DRIVE_GONE))
 
     def many(self, root, count=40):
         photos = {f'upload/ana/{number:02}.jpg': b'photo %d' % number for number in range(count)}
@@ -249,9 +250,10 @@ class PhotoRestoreTests(unittest.TestCase):
         few = bad[: files_restore.MOST_UNREADABLE]
         journal = steps.Journal(self.config)
         journal.begin(True, [steps.PHOTOS, steps.IMMICH])
-        with self.server.in_place(), self.bad_spots(*bad), self.assertRaises(RuntimeError) as failing:
+        again = mock.patch.object(bring_back.questions, 'ask', return_value=bring_back.RETRY)
+        with self.server.in_place(), self.bad_spots(*bad), again, self.assertRaises(bring_back.StoppedHere):
             immich_restore.photos_back(self.server.ctx, journal, self.library)
-        self.assertIn(f"{len(bad)} files on it can't be read", str(failing.exception))
+        self.assertIn(f"{len(bad)} files on it can't be read", self.server.said[-1])
         self.assertEqual(journal.state(steps.PHOTOS), steps.PLACING)
         self.assertEqual(len(self.restored()), len(photos) - len(bad))  # all the others are back
         self.assertEqual(files_restore.names_in(self.names), len(bad))

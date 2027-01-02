@@ -25,7 +25,6 @@ import immich_copies
 import nextcloud_restore
 import photo_restore
 import questions
-import snapshot_restore
 from bring_back_journal import BACK, HAS_DATA, IMMICH, PHOTOS, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import app_named, ensure_directory, ensure_room, json_object, photo_library, safe_path
 from postgres_copy import Postgres
@@ -91,8 +90,7 @@ def before_first_start(ctx, base, upload, installed):
             return wait_for_photos(ctx, journal)
         load(ctx, journal, base, installed)
     except app_restore.FAILURES as exc:
-        why = snapshot_restore.failure_reason(exc)
-        bring_back.go_on_without(ctx, {IMMICH: why}, app_replace.replaces(journal, IMMICH))
+        why = bring_back.given_up(ctx, journal, IMMICH, exc)
         if not app_replace.put_back(ctx, IMMICH, why):
             go_on_empty(journal, why)
     return None
@@ -126,7 +124,10 @@ def photos_back(ctx, journal, upload):
     # Backups made here since hold the photos of the Immich that was replaced.
     made = immich_copies.made_at(journal.fact(COPY)['name']).timestamp() if replacing else None
     until = files_restore.last_list(journal, made)
-    photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look), until)
+    try:
+        photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look), until)
+    except files_restore.DriveFailing as failing:
+        bring_back.go_on_with_losses(ctx, journal, IMMICH, str(failing), photo_restore.LIST_FILE)
     journal.set(PHOTOS, BACK)
     return True
 

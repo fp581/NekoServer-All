@@ -29,7 +29,7 @@ import saved_files  # noqa: E402
 from fake_postgres import FakePostgres, PowerCut  # noqa: E402
 from modules import nextcloud as nextcloud_step  # noqa: E402
 from neko_common import cloud_files  # noqa: E402
-from rebuilt_server import DAY, LAST_NIGHT, RebuiltServer, digest  # noqa: E402
+from rebuilt_server import DAY, LAST_NIGHT, RebuiltServer, digest, failing_drive  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 SQL = b'CREATE TABLE oc_users;\nCREATE TABLE oc_calendars;\nCREATE TABLE oc_share;\n'
@@ -165,6 +165,28 @@ class NextcloudAnewTests(unittest.TestCase):
                 json.dump({'format': 'neko-inventory-v2', 'files': entries}, out)
         self.assertEqual(self.run_once(), steps.BACK)
         self.assert_back()
+
+    def test_it_is_brought_back_without_the_files_nobody_can_read(self):
+        self.installed()
+        with failing_drive({'map.pdf'}, ['2']) as asked:
+            self.postgres.cut_at = 3  # the power goes while the database loads
+            with contextlib.suppress(PowerCut):
+                self.run_once()
+            self.assertEqual(self.run_once(), steps.BACK)
+        self.assertEqual(len(asked), 1)  # remembered over the power cut
+        self.assertEqual(steps.Journal(self.config).fact(bring_back.LOSSES), [steps.NEXTCLOUD])
+        self.assertTrue((cloud_files(self.config) / 'ana/files/letter.odt').exists())
+        self.assertIn('ana/files/trip/map.pdf', (self.server.data / nextcloud_anew.LIST_FILE).read_text())
+        self.assertEqual(self.postgres.databases, {'postgres': 0, 'nextcloud': 3})
+
+    def test_a_failing_drive_can_be_tried_again_or_left_out(self):
+        self.installed()
+        with failing_drive({'map.pdf'}, ['1', '3']), self.assertRaises(bring_back.StoppedHere):
+            self.run_once()
+        self.assertEqual(steps.Journal(self.config).state(steps.NEXTCLOUD), steps.WAITING)
+        with failing_drive({'map.pdf'}, ['3']):
+            self.assertEqual(self.run_once(), steps.WITHOUT)
+        self.assertEqual(self.postgres.databases, {'postgres': 0, 'nextcloud': 0})
 
     def test_with_nobody_there_the_new_nextcloud_is_stopped_and_not_left_running(self):
         """People would add to it what the old database then replaces."""

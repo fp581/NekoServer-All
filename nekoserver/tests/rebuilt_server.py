@@ -12,7 +12,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 import backup_secrets
+import files_restore
 import immich_copies
+import questions
 import snapshot_restore
 
 OLD, NEW = 'a' * 32, 'b' * 32  # the ids of the apps drive that is gone, and of this one
@@ -23,6 +25,29 @@ PASSWORD = 'the old backup password'
 
 def digest(body):
     return hashlib.sha256(body).hexdigest()
+
+
+@contextlib.contextmanager
+def failing_drive(names, answers):
+    """The backup's drive can't read the files `names`, which are too many, and the person gives
+    `answers` to what setup asks then. Yields the questions asked."""
+    real, left, asked = files_restore.put, list(answers), []
+
+    def put(copy, *rest):
+        if copy.name in names:
+            raise files_restore.Unreadable
+        return real(copy, *rest)
+
+    def ask(key, **values):
+        asked.append(questions.window(key, **values))
+        return left.pop(0)
+
+    with (
+        mock.patch.object(files_restore, 'put', put),
+        mock.patch.object(files_restore, 'MOST_UNREADABLE', len(names) - 1),
+        mock.patch.object(questions, 'ask', ask),
+    ):
+        yield asked
 
 
 class RebuiltServer:

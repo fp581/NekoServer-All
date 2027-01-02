@@ -17,12 +17,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import account_setup  # noqa: E402
 import bring_back  # noqa: E402
 import bring_back_journal as steps  # noqa: E402
+import bring_back_summary  # noqa: E402
 import immich_restore  # noqa: E402
+import photo_restore  # noqa: E402
 import postgres_copy  # noqa: E402
 import recovery_tools  # noqa: E402
 from fake_postgres import FakePostgres, PowerCut  # noqa: E402
 from neko_common import photo_library  # noqa: E402
-from rebuilt_server import RebuiltServer  # noqa: E402
+from rebuilt_server import LAST_NIGHT, RebuiltServer, failing_drive  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 VERSION = 'v3.4.3'
@@ -131,6 +133,53 @@ class ImmichRestoreTests(unittest.TestCase):
         self.assertEqual((self.upload / 'upload/ana/beach.jpg').read_bytes(), b'photo')
         self.assertEqual(steps.Journal(self.config).state(steps.PHOTOS), steps.BACK)
         self.assert_back()
+
+    def on_a_failing_drive(self, *answers):
+        """A run whose USB backup drive reads one photo and not the other."""
+        self.new_server('-'.join(['failing', *filter(None, answers)]), photos=False)
+        self.server.plugged_in = True
+        for name in ('beach.jpg', 'cat.jpg'):
+            photo = self.server.usb / 'upload/ana' / name
+            photo.parent.mkdir(parents=True, exist_ok=True)
+            photo.write_bytes(b'photo')
+        with failing_drive({'cat.jpg'}, answers) as questions_asked:
+            try:
+                return self.run_once(), questions_asked
+            finally:
+                self.journal = steps.Journal(self.config)
+                self.assertEqual(len(questions_asked), len(answers))
+                self.assertIn("1 files on it can't be read", ' '.join(self.server.said))  # whatever is chosen
+                self.assertEqual(self.asked.call_count, 0)
+
+    def test_an_immich_is_brought_back_without_the_photos_nobody_can_read(self):
+        outcome, asked = self.on_a_failing_drive('x', '2')
+        self.assertEqual(outcome, (None, steps.BACK))
+        self.assertTrue(asked[0]['first'])
+        self.assert_back()
+        self.assertEqual(self.journal.state(steps.PHOTOS), steps.BACK)
+        self.assertEqual(self.journal.fact(bring_back.LOSSES), [steps.IMMICH])
+        self.assertTrue((self.upload / 'upload/ana/beach.jpg').exists())
+        names = self.server.data / photo_restore.LIST_FILE
+        self.assertEqual(names.read_text(), 'upload/ana/cat.jpg\n')
+        self.assertIn(str(names), asked[0]['hint'])
+        self.journal.note(made=LAST_NIGHT)
+        said = ' '.join(bring_back_summary.lines(self.config))
+        self.assertIn('1 photo or video could not be brought back', said)
+
+    def test_first_of_all_setup_stops_to_try_another_backup(self):
+        for answer in ('1', ''):
+            with self.assertRaises(bring_back.StoppedHere):
+                self.on_a_failing_drive(answer)
+            states = self.journal.state(steps.PHOTOS), self.journal.state(steps.IMMICH)
+            self.assertEqual(states, (steps.PLACING, steps.WAITING))
+            self.assertEqual(self.run_once(), (None, steps.BACK))  # the drive reads it now
+            self.assertTrue((self.upload / 'upload/ana/cat.jpg').exists())
+            self.assertIsNone(steps.Journal(self.config).fact(bring_back.LOSSES))
+
+    def test_the_old_immich_can_be_left_out_as_before(self):
+        outcome, _ = self.on_a_failing_drive('3')
+        self.assertEqual(outcome, (None, steps.WITHOUT))
+        self.assertEqual(self.postgres.calls, 0)
 
     def test_a_library_that_is_only_partly_back_never_gets_its_albums(self):
         """The USB drive was unplugged half way: the next run waits for it again."""

@@ -678,6 +678,34 @@ Q = {
             },
         },
     },
+    'bring_back_with_losses': {
+        'screen': BRING_BACK,
+        'title': "What should setup do about the files it can't read?",
+        'hint': 'Setup can still bring {app} back with everything that can be read. The names of the other files are in '
+        '{names} . The old backups stay until you delete them.',
+        'kind': 'choice',
+        'above': True,
+        'first': True,
+        'how': 'Type 1, 2 or 3, then press Enter. Enter alone takes the first.',
+        'choices': [],
+        'example': {'app': 'Immich', 'names': '/srv/nekoserver/reports/photos-not-restored.txt'},
+        'variants': {
+            'empty': {
+                'choices': [
+                    ('1', 'Stop here, to connect another backup and try again'),
+                    ('2', 'Bring back everything else, without these files'),
+                    ('3', 'Go on without the old {app}: it starts empty'),
+                ],
+            },
+            'kept': {
+                'choices': [
+                    ('1', 'Stop here, to connect another backup and try again'),
+                    ('2', 'Bring back everything else, without these files'),
+                    ('3', 'Go on without the old {app}: the one here stays'),
+                ],
+            },
+        },
+    },
     'bring_back_replace': {
         'screen': BRING_BACK,
         'title': 'Put your old apps in the place of the ones here?',

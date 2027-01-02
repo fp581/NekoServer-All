@@ -52,6 +52,10 @@ class Unreadable(Exception):
     """A saved copy the backup's drive can't read: a bad spot on it."""
 
 
+class DriveFailing(RuntimeError):
+    """The backup's drive could not read too many files, and no other backup gave them."""
+
+
 class Words(NamedTuple):
     """What a restore says: what needs the room, that it started, and that it goes on."""
 
@@ -70,7 +74,7 @@ class Copying:
     size: int = 0
     lost: list = field(default_factory=list)  # paths in the folder they go to
     unreadable: list = field(default_factory=list)  # those of them the drive could not read
-    stopped: str = ''  # why the drive could give nothing more, in words
+    stopped: RuntimeError | None = None  # why the drive could give nothing more
 
     def said(self, still):
         return filled(still, done=self.done, total=self.total, size=size_words(self.size), whole=size_words(self.whole))
@@ -99,17 +103,17 @@ class Source:
         self.failed = 0
 
     def unreadable(self, left):
-        """A file could not be read. Why the restore stops, in words, when it is the drive; '' for
-        a bad spot. `left`: the saved copies still to be read."""
+        """A file could not be read. Why the restore stops, when it is the drive; None for a bad
+        spot. `left`: the saved copies still to be read."""
         self.failed += 1
         if self.seen and not self.connected.exists():
-            return DRIVE_GONE
+            return RuntimeError(DRIVE_GONE)
         if self.failed < UNREADABLE_IN_A_ROW:
-            return ''
+            return None
         if not any(map(can_be_read, spread(left, UNREADABLE_IN_A_ROW))):
-            return DRIVE_FAILED
+            return DriveFailing(DRIVE_FAILED)
         self.failed = 0
-        return ''
+        return None
 
 
 def spread(rows, count):
@@ -232,7 +236,7 @@ def bring_from(root, sources, folder, words, log, until):
 
 
 def must_be_whole(folder, works):
-    """RuntimeError when a backup's drive stopped giving files, or could not read too many, and
+    """DriveFailing when a backup's drive stopped giving files, or could not read too many, and
     `folder` still lacks them as no other backup gave them (`works`: what bring_from returned for
     each)."""
 
@@ -241,10 +245,10 @@ def must_be_whole(folder, works):
 
     for work in works:
         if work.stopped and still_missing(work.lost):
-            raise RuntimeError(work.stopped)
+            raise work.stopped
         unreadable = still_missing(work.unreadable)
         if len(unreadable) > MOST_UNREADABLE:
-            raise RuntimeError(filled(DRIVE_FAILING, count=len(unreadable)))
+            raise DriveFailing(filled(DRIVE_FAILING, count=len(unreadable)))
 
 
 def clear_parts(folder, inside):

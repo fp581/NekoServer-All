@@ -25,7 +25,6 @@ import nextcloud_restore as nextcloud
 import old_logins
 import questions
 import saved_files
-import snapshot_restore
 from bring_back_journal import ASIDE, BACK, HAS_DATA, NEXTCLOUD, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import (
     app_named,
@@ -240,9 +239,7 @@ def bring_back_into(ctx, base, status, run=subprocess.run):
     try:
         return restore(ctx, journal, copy, (base, status, run))
     except app_restore.FAILURES as exc:
-        why = snapshot_restore.failure_reason(exc)
-        replaced = app_replace.replaces(journal, NEXTCLOUD)
-        bring_back.go_on_without(ctx, {NEXTCLOUD: why}, replaced)
+        why = bring_back.given_up(ctx, journal, NEXTCLOUD, exc)
         if not app_replace.put_back(ctx, NEXTCLOUD, why):
             journal.set(NEXTCLOUD, WITHOUT, why)
     return None
@@ -288,7 +285,10 @@ def restore(ctx, journal, copy, app):
             return waiting
         # Backups made here since hold the files of the Nextcloud that was replaced.
         made = copy['made'] if app_replace.replaces(journal, NEXTCLOUD) else None
-        restore_files(config, files_restore.last_list(journal, made), ctx.log)
+        try:
+            restore_files(config, files_restore.last_list(journal, made), ctx.log)
+        except files_restore.DriveFailing as failing:
+            bring_back.go_on_with_losses(ctx, journal, NEXTCLOUD, str(failing), LIST_FILE)
         ctx.log(filled(LOADING, date=date))
         with said_while(ctx.log, lambda: STILL_LOADING):
             loaded_beside(config, postgres, copy)
@@ -417,9 +417,9 @@ def restore_files(config, until, log):
         given_to_nextcloud(target / person)
     names = Path(config['data_mount']) / LIST_FILE
     files_restore.write_names(names, work.lost)
-    files_restore.must_be_whole(target, [work])
     if work.lost:
         log(counted(len(work.lost), SOME_LOST, list=technical(str(names))))
+    files_restore.must_be_whole(target, [work])
 
 
 def readable(root, person, log):
