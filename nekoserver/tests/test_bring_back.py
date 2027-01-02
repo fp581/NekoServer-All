@@ -28,16 +28,12 @@ import questions  # noqa: E402
 import recovery_tools  # noqa: E402
 import snapshot_restore  # noqa: E402
 from modules import nextcloud as nextcloud_step  # noqa: E402
-from rebuilt_server import DAY, LAST_NIGHT, NEW, OLD, PASSWORD, RebuiltServer  # noqa: E402
+from rebuilt_server import DAY, LAST_NIGHT, NEW, OLD, PASSWORD, RebuiltServer, cut_off_after, stand_in_for  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 HELD = {'sonarr/sonarr.db': b'shows', 'radarr/radarr.db': b'films', 'jellyfin/data/jellyfin.db': b'users'}
 VPN_FILE = f'{download_vpn.FACTS["folder"]}/{download_vpn.FACTS["wireguard"]}'
 APPS = ('jellyfin', 'sonarr', 'radarr')
-
-
-class PowerCut(BaseException):
-    """The computer stops: nothing in the code under test may catch it and go on."""
 
 
 def store(*apps):
@@ -66,7 +62,8 @@ class StepTests(unittest.TestCase):
         self.asked, self.variants = [], []
         self.logins = {}
         real_stat = Path.stat
-        stand_ins = (
+        stand_in_for(
+            self,
             (snapshot_restore.os, 'geteuid', lambda: 0),
             (bring_back, 'verify_storage', lambda config: None),
             (recovery_tools, 'lock', lambda config: contextlib.nullcontext()),
@@ -80,10 +77,6 @@ class StepTests(unittest.TestCase):
             (account_store, 'save', lambda config, value: self.logins.update(value)),
             (download_vpn, 'keep_file', self.keep_file),
         )
-        for target, name, stand_in in stand_ins:
-            patch = mock.patch.object(target, name, stand_in)
-            patch.start()
-            self.addCleanup(patch.stop)
         self.addCleanup(bring_back.GIVEN.clear)
         self.new_server()
 
@@ -152,7 +145,7 @@ class StepTests(unittest.TestCase):
             self.new_server(f'cut-{cut}')
             self.with_backups()
             self.passwords = [PASSWORD]
-            whole = not self.cut_off_after(cut)
+            whole = not cut_off_after(steps.Journal, 'save', cut, self.run_step)
             answered = steps.Journal(self.config).answer
             self.passwords = [PASSWORD]
             self.assertIsNone(self.run_step())
@@ -161,22 +154,6 @@ class StepTests(unittest.TestCase):
             if whole:
                 break
         self.assertGreater(cut, 10)
-
-    def cut_off_after(self, count):
-        left, save = [count], steps.Journal.save
-
-        def counted(journal):
-            save(journal)
-            left[0] -= 1
-            if left[0] == 0:
-                raise PowerCut
-
-        with mock.patch.object(steps.Journal, 'save', counted):
-            try:
-                self.run_step()
-            except PowerCut:
-                return True
-        return False
 
     def test_starting_with_empty_apps_is_remembered(self):
         self.with_backups()

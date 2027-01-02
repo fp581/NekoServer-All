@@ -18,6 +18,7 @@ import immich_copies
 import questions
 import saved_files
 import snapshot_restore
+from fake_postgres import PowerCut
 
 OLD, NEW = 'a' * 32, 'b' * 32  # the ids of the apps drive that is gone, and of this one
 LAST_NIGHT = 1_798_000_000  # when the old server made its newest backup
@@ -27,6 +28,33 @@ PASSWORD = 'the old backup password'
 
 def digest(body):
     return hashlib.sha256(body).hexdigest()
+
+
+def stand_in_for(test, *rows):
+    """(where, name, stand-in) rows patched for the whole of `test`."""
+    for target, name, stand_in in rows:
+        patch = mock.patch.object(target, name, stand_in)
+        patch.start()
+        test.addCleanup(patch.stop)
+
+
+def cut_off_after(target, name, count, work):
+    """Whether `work()` was cut off by a power cut right after the `count`th call of `target`.`name`."""
+    real, left = getattr(target, name), [count]
+
+    def counted(*args, **kwargs):
+        done = real(*args, **kwargs)
+        left[0] -= 1
+        if left[0] == 0:
+            raise PowerCut
+        return done
+
+    with mock.patch.object(target, name, counted):
+        try:
+            work()
+        except PowerCut:
+            return True
+    return False
 
 
 @contextlib.contextmanager

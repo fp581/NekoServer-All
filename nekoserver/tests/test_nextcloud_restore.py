@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import nextcloud_restore  # noqa: E402
+from fake_postgres import PowerCut  # noqa: E402
 from modules import nextcloud  # noqa: E402
 
 OWN = 'ocabc1234567'
@@ -742,9 +743,6 @@ DAY = 86400
 class PowerCutTests(unittest.TestCase):
     """The power goes in the middle of a restore: nothing in the code may catch it and go on."""
 
-    class PowerCut(BaseException):
-        pass
-
     def cut_at(self, server, count):
         """The restore, with the power gone at its `count`th command or folder switched in. False when
         it came to its end before that."""
@@ -754,7 +752,7 @@ class PowerCutTests(unittest.TestCase):
             def call(*args, **kwargs):
                 left[0] -= 1
                 if left[0] <= 0:
-                    raise self.PowerCut
+                    raise PowerCut
                 return real(*args, **kwargs)
 
             return call
@@ -769,7 +767,7 @@ class PowerCutTests(unittest.TestCase):
             with mock.patch.object(nextcloud_restore.shutil, 'rmtree', lambda path, **how: left[0] > 0 and real(path)):
                 try:
                     server.offer()
-                except self.PowerCut:
+                except PowerCut:
                     return True
         return False
 
@@ -799,12 +797,12 @@ class PowerCutTests(unittest.TestCase):
             server = Server(tmp)
 
             def cut(*_):
-                raise self.PowerCut
+                raise PowerCut
 
             with (
                 mock.patch.object(nextcloud_restore, 'put_back'),
                 mock.patch.object(nextcloud_restore.shutil, 'rmtree'),
-                self.assertRaises(self.PowerCut),
+                self.assertRaises(PowerCut),
             ):
                 server.offer(up=cut)
             self.assertTrue((server.data / nextcloud_restore.STAGING / 'before').is_dir())

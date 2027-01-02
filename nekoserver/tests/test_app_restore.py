@@ -18,7 +18,7 @@ import account_store  # noqa: E402
 import app_restore  # noqa: E402
 import bring_back_journal as steps  # noqa: E402
 import snapshot_restore  # noqa: E402
-from rebuilt_server import RebuiltServer  # noqa: E402
+from rebuilt_server import RebuiltServer, cut_off_after  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 APPS = ('sonarr', 'radarr', 'prowlarr')
@@ -30,10 +30,6 @@ HELD = {
     'radarr/radarr.db': b'films',
     'prowlarr/prowlarr.db': b'sources',
 }
-
-
-class PowerCut(BaseException):
-    """The computer stops: nothing in the code under test may catch it and go on."""
 
 
 def of(app):
@@ -79,36 +75,16 @@ class AppRestoreTests(unittest.TestCase):
     def test_cut_off_after_any_step_the_next_run_finishes(self):
         """The power goes after every single move and every single line of the journal, in turn:
         the next run asks nothing, and each app ends with exactly the files of the backup."""
-        for point in ('rename', 'journal'):
+        for target, point in ((app_restore.os, 'rename'), (steps.Journal, 'save')):
             for after in range(1, 100):
                 self.new_server(f'{point}-{after}')
-                if not self.cut_off_after(point, after):
+                if not cut_off_after(target, point, after, self.run_once):
                     break
                 self.assertTrue(steps.Journal(self.config).answer)
                 failed, states = self.run_once()
                 self.assertEqual((failed, states), ({}, dict.fromkeys(APPS, steps.BACK)), (point, after))
                 self.assert_all_back()
             self.assertGreater(after, len(APPS), point)  # each app was cut at least once
-
-    def cut_off_after(self, point, count):
-        """Whether the run was cut off right after its `count`th move or journal line."""
-        left = [count]
-        real = {'rename': os.rename, 'journal': steps.Journal.save}[point]
-
-        def counted(*args, **kwargs):
-            done = real(*args, **kwargs)
-            left[0] -= 1
-            if left[0] == 0:
-                raise PowerCut
-            return done
-
-        owner = app_restore.os if point == 'rename' else steps.Journal
-        with mock.patch.object(owner, 'save' if point == 'journal' else 'rename', counted):
-            try:
-                self.run_once()
-            except PowerCut:
-                return True
-        return False
 
     def test_a_second_run_changes_nothing(self):
         self.run_once()

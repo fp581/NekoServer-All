@@ -24,7 +24,7 @@ import postgres_copy  # noqa: E402
 import recovery_tools  # noqa: E402
 from fake_postgres import FakePostgres, PowerCut  # noqa: E402
 from neko_common import photo_library  # noqa: E402
-from rebuilt_server import LAST_NIGHT, RebuiltServer, failing_drive  # noqa: E402
+from rebuilt_server import LAST_NIGHT, RebuiltServer, failing_drive, stand_in_for  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 VERSION = 'v3.4.3'
@@ -40,15 +40,13 @@ class ImmichRestoreTests(unittest.TestCase):
         roomy_drive(self)
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
-        for target, name, stand_in in (
+        stand_in_for(
+            self,
             (immich_restore.nextcloud_restore, 'downloaded', mock.Mock()),
             (postgres_copy, 'checked_run', mock.Mock()),
             (immich_restore.account_store, 'enabled', mock.Mock(return_value=True)),
             (immich_restore.account_store, 'mark_restored', mock.Mock()),
-        ):
-            patch = mock.patch.object(target, name, stand_in)
-            patch.start()
-            self.addCleanup(patch.stop)
+        )
         self.new_server()
 
     def new_server(self, name='server', photos=True):

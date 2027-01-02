@@ -29,10 +29,9 @@ import nextcloud_restore  # noqa: E402
 import questions  # noqa: E402
 import recovery_tools  # noqa: E402
 import snapshot_restore  # noqa: E402
-from fake_postgres import PowerCut  # noqa: E402
 from modules import nextcloud as nextcloud_step, photos as photos_step  # noqa: E402
 from neko_common import cloud_files  # noqa: E402
-from rebuilt_server import DAY, LAST_NIGHT, NEW, OLD, RebuiltServer  # noqa: E402
+from rebuilt_server import DAY, LAST_NIGHT, NEW, OLD, RebuiltServer, cut_off_after, stand_in_for  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 HELD = {'sonarr/sonarr.db': b'shows', 'sonarr/config.xml': b'<x/>', 'radarr/radarr.db': b'films'}
@@ -51,7 +50,8 @@ class ReplaceTests(unittest.TestCase):
         self.interactive = True
         self.answers = {}
         self.asked, self.stopped = [], []
-        for target, name, stand_in in (
+        stand_in_for(
+            self,
             (snapshot_restore.os, 'geteuid', lambda: 0),
             (bring_back, 'verify_storage', lambda config: None),
             (recovery_tools, 'lock', lambda config: contextlib.nullcontext()),
@@ -59,10 +59,7 @@ class ReplaceTests(unittest.TestCase):
             (bring_back.account_store, 'enabled', lambda config: False),
             (questions, 'yes_no', self.yes_no),
             (app_replace, 'stopped', lambda app, run=None: self.stopped.append(app)),
-        ):
-            patch = mock.patch.object(target, name, stand_in)
-            patch.start()
-            self.addCleanup(patch.stop)
+        )
         self.new_server()
 
     def new_server(self, name='server'):
@@ -156,29 +153,12 @@ class ReplaceTests(unittest.TestCase):
         for target, name in ((app_replace.os, 'rename'), (steps.Journal, 'save')):
             for cut in range(1, 100):
                 self.new_server(f'{name}-{cut}')
-                whole = not self.cut_off(target, name, cut)
+                whole = not cut_off_after(target, name, cut, self.run_step)
                 self.assertIsNone(self.run_step())
                 self.assert_replaced()
                 if whole:
                     break
             self.assertGreater(cut, 6)
-
-    def cut_off(self, target, name, count):
-        real, left = getattr(target, name), [count]
-
-        def counted(*args, **kwargs):
-            done = real(*args, **kwargs)
-            left[0] -= 1
-            if left[0] == 0:
-                raise PowerCut
-            return done
-
-        with mock.patch.object(target, name, counted):
-            try:
-                self.run_step()
-            except PowerCut:
-                return True
-        return False
 
     def test_a_damaged_backup_leaves_the_app_with_what_it_has(self):
         damaged = next(self.server.media.glob(f'backups/media-applications/*{LAST_NIGHT}*/payload/appdata/radarr/*.db'))
@@ -226,13 +206,11 @@ class WholeAppTests(unittest.TestCase):
         self.server.config['nextcloud']['enabled'] = True
         self.config = self.server.config
         self.server.drive_id()
-        for target, name, stand_in in (
+        stand_in_for(
+            self,
             (app_replace, 'stopped', mock.Mock()),
             (app_replace.guided_setup, 'interactive', lambda ctx: True),
-        ):
-            patch = mock.patch.object(target, name, stand_in)
-            patch.start()
-            self.addCleanup(patch.stop)
+        )
         self.live = {}
         for path in ('appdata/immich/postgres/PG_VERSION', 'compose/immich/compose.yaml', 'compose/immich/.env'):
             self.put(path, f'new {path}')

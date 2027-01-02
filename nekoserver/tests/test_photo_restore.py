@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from fake_postgres import PowerCut  # noqa: E402
 import bring_back  # noqa: E402
 import bring_back_journal as steps  # noqa: E402
 import files_restore  # noqa: E402
@@ -36,10 +37,6 @@ PHOTOS = {
     'upload/ana/cd/party.mp4': b'party' * 50,
     'library/ben/2024/cat.jpg': b'cat',
 }
-
-
-class PowerCut(BaseException):
-    """The computer stops: nothing in the code under test may catch it and go on."""
 
 
 class PhotoRestoreTests(unittest.TestCase):

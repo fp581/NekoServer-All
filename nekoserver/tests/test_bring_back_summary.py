@@ -3,6 +3,7 @@ what did not and what to do about it; and when the old server's backups may go (
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -50,15 +51,22 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(bring_back_summary.lines(self.config), [])
         self.assertEqual(bring_back_summary.for_page(self.config), [])
 
-    def test_the_dashboard_reads_the_record_by_the_names_setup_writes(self):
-        rust = (ROOT / 'runtime/src/waiting_apps.rs').read_text()
+    def test_the_runtime_reads_the_journal_setup_writes(self):
+        """A name that the Rust file no longer has fails too: nothing found is never a match."""
+        rust = (ROOT / 'runtime/src/waiting_apps.rs').read_text().partition('#[cfg(test)]')[0]
+        consts = dict(re.findall(r'^const (\w+): [^=]+ = (.+);$', rust, re.M))
+        self.assertEqual(json.loads(consts['RECORD']), steps.FILE)
+        self.assertEqual(json.loads(consts['FORMAT']), steps.FORMAT)
+        self.assertEqual(set(json.loads(consts['TO_BRING_BACK'])), steps.UNFINISHED)
+        self.assertIn(f'state == "{steps.BACK}"', rust)
+        self.assertIn(f'!= "{steps.ASIDE}"', rust)
         facts = (
             steps.VPN_NEEDED,
             bring_back_summary.immich_restore.WAITED,
             bring_back_summary.nextcloud_anew.WAITED,
             bring_back_summary.nextcloud_anew.WITHOUT_FILES,
         )
-        for name in (steps.FILE, steps.FORMAT, steps.BACK, *steps.UNFINISHED, *facts):
+        for name in (steps.SWITCHED_OFF, *facts):
             self.assertIn(f'"{name}"', rust)
 
     def test_what_came_back_is_said_with_its_date(self):

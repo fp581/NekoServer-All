@@ -29,7 +29,16 @@ import saved_files  # noqa: E402
 from fake_postgres import FakePostgres, PowerCut  # noqa: E402
 from modules import nextcloud as nextcloud_step  # noqa: E402
 from neko_common import cloud_files  # noqa: E402
-from rebuilt_server import DAY, LAST_NIGHT, RebuiltServer, StoppingDrive, digest, failing_drive, unreadable  # noqa: E402
+from rebuilt_server import (
+    DAY,
+    LAST_NIGHT,
+    RebuiltServer,
+    StoppingDrive,
+    digest,
+    failing_drive,
+    stand_in_for,
+    unreadable,
+)  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 SQL = b'CREATE TABLE oc_users;\nCREATE TABLE oc_calendars;\nCREATE TABLE oc_share;\n'
@@ -43,17 +52,15 @@ class NextcloudAnewTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.given = []
-        for target, name, stand_in in (
+        stand_in_for(
+            self,
             (postgres_copy, 'checked_run', mock.Mock()),
             (nextcloud_anew, 'checked_run', mock.Mock()),
             (nextcloud_anew, 'compose_up', mock.Mock()),
             (nextcloud_anew.os, 'chown', lambda path, uid, gid, **how: self.given.append((str(path), uid))),
             (nextcloud_anew.account_store, 'enabled', mock.Mock(return_value=True)),
             (nextcloud_anew.account_store, 'mark_restored', mock.Mock()),
-        ):
-            patch = mock.patch.object(target, name, stand_in)
-            patch.start()
-            self.addCleanup(patch.stop)
+        )
         self.new_server()
 
     def new_server(self, name='server'):
