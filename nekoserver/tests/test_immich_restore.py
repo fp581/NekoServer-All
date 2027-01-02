@@ -145,6 +145,10 @@ class ImmichRestoreTests(unittest.TestCase):
         self.new_server('replaced')
         journal = steps.Journal(self.config)
         journal.extend({steps.PHOTOS: steps.WAITING}, **{immich_restore.app_replace.REPLACING: [steps.IMMICH]})
+        person = '11111111-2222-3333-4444-555555555555'
+        (self.upload / 'upload' / person).mkdir()
+        copy = self.server.immich_copy(SQL + person.encode())
+        journal.note(**{immich_restore.COPY: {**journal.fact(immich_restore.COPY), 'name': copy.name}})
         self.assertEqual(self.run_once(), (None, steps.BACK))
         self.assertEqual(steps.Journal(self.config).unfinished(), [])
 

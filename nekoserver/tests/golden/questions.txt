@@ -52,6 +52,7 @@ guided_setup.py
     When should the daily backups run? (HH:MM, Enter for {now['app']}):
     At what time should the monthly check start? (HH:MM before {night_end}:00, Enter for {offered}{why}):
 immich_restore.py
+    Put your old Immich back without a backup of its photos? — Setup found neither the old photos on this server nor a backup of them. Albums and people come back, and every photo that is not here shows as missing. The Immich here is set aside, and nothing is deleted.
     Start Immich empty, without your old albums? — Immich's albums and people are in the backup, but its photos are not on this server yet. Choose this only if you do not have the photos any more. The backup stays.
 installer.py
     {said} Keep the newest {backup_plan.DEFAULT} {what} from now on?

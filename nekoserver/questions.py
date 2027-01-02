@@ -701,6 +701,16 @@ Q = {
         'yes': 'Start Immich empty',
         'no': 'Wait for the photos',
     },
+    'immich_replace_without_photos': {
+        'screen': BRING_BACK,
+        'title': 'Put your old Immich back without a backup of its photos?',
+        'hint': 'Setup found neither the old photos on this server nor a backup of them. Albums and people come back, and '
+        'every photo that is not here shows as missing. The Immich here is set aside, and nothing is deleted.',
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'yes': 'Put it back without them',
+        'no': 'Wait for the USB drive',
+    },
     'nextcloud_without_files': {
         'screen': BRING_BACK,
         'title': 'Bring Nextcloud back without its files?',

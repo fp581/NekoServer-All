@@ -8,9 +8,11 @@ empty one, which takes the empty one's place only once it loaded without an erro
 says how far it is, so a run cut off anywhere is finished by the next one. RECOVERY.md has the
 same commands for doing it by hand."""
 
+import contextlib
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 
 import account_store
@@ -34,6 +36,8 @@ COPY = 'immich_copy'  # the journal's name for the copy to load (to_load)
 WAITED = 'immich_waited'  # ... and for a run that ended with Immich waiting for its photos
 PHOTO_FOLDERS = ('upload', 'library')  # Immich's own folders that hold the originals
 USER, DATABASE = 'postgres', 'immich'
+WITHOUT_PHOTOS = 'immich_without_photos'  # in the journal: the person goes on without a backup of them
+PERSON_ID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')  # a person's folder in the library
 
 # Why Immich is not started yet, and what to do.
 PHOTOS_FIRST = (
@@ -41,6 +45,11 @@ PHOTOS_FIRST = (
     'themselves',
     'Connect your USB backup drive, then run  sudo bash install.sh  again: setup brings the photos, albums and people '
     'back, and starts Immich.',
+)
+GOES_ON = (
+    'Immich: the one on this server goes on working for now. Your old albums and people are in the backup, but setup found '
+    'neither the old photos nor a backup of them. Connect your USB backup drive, then run  sudo bash install.sh  again: '
+    'setup puts the old Immich back.'
 )
 PHOTOS_FIRST_SAID = '. '.join(PHOTOS_FIRST)
 ONLY_WITH_YOU = (
@@ -106,16 +115,60 @@ def photos_back(ctx, journal, upload):
         journal.set(PHOTOS, BACK)  # put back by hand meanwhile
         return True
     if not photo_restore.sources(ctx.config, lambda look: bring_back.on_usb(ctx.config, look)):
-        if replacing and photos_there(upload):
-            journal.set(PHOTOS, BACK)  # as after a Family Nest's restore, which brings the library itself
-            return True
-        return False
+        if not replacing:
+            return False
+        if not old_photos_settled(ctx.config, journal):
+            raise RuntimeError(bring_back.UNREADABLE_USB)  # it was there when the Immich here was set aside
+        journal.set(PHOTOS, BACK)
+        return True
     journal.set(PHOTOS, PLACING)
     # Backups made here since hold the photos of the Immich that was replaced.
     made = immich_copies.made_at(journal.fact(COPY)['name']).timestamp() if replacing else None
     photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look), made)
     journal.set(PHOTOS, BACK)
     return True
+
+
+def old_library_here(config, journal):
+    """The old Immich's photos are on this server, as after a Family Nest's restore: a folder of one
+    of its people is in the library. Immich names those by the person's id, which the copy of the
+    old database has and a new Immich makes anew."""
+    from modules.photos import IMMICH_FOLDERS
+
+    upload, copy = photo_library(config), journal.fact(COPY)
+    if not copy or not photos_there(upload):
+        return False
+    inside = [folder.name for name in IMMICH_FOLDERS for folder in Path(upload).glob(f'{name}/*') if folder.is_dir()]
+    ids = [name.encode() for name in set(inside) if PERSON_ID.fullmatch(name)]
+    if not ids:
+        return False
+
+    def names_one(folder):
+        with (folder / copy['name']).open('rb') as rows:
+            return nextcloud_restore.holds(rows, ids)
+
+    with contextlib.suppress(OSError, RuntimeError):  # the copy's own drive is not connected
+        return bring_back.read_from(config, bring_back.Run(Path(copy['folder']), 0.0, copy['on_usb']), names_one)
+    return False
+
+
+def old_photos_settled(config, journal):
+    """The old photos are here, or the person said to go on with the ones there are."""
+    return bool(journal.fact(WITHOUT_PHOTOS)) or old_library_here(config, journal)
+
+
+def wait_before_replacing(config, journal):
+    """Why an Immich that is to be replaced goes on for now, or None when the old one's photos are
+    here or a backup of them is. At a later run that finds neither, the person can go on."""
+    if photo_restore.sources(config, lambda look: bring_back.on_usb(config, look)) or old_photos_settled(
+        config, journal
+    ):
+        return None
+    if journal.fact(WAITED) and questions.yes_no('immich_replace_without_photos'):
+        journal.note(**{WITHOUT_PHOTOS: True})
+        return None
+    journal.note(**{WAITED: True})
+    return GOES_ON
 
 
 def wait_for_photos(ctx, journal):

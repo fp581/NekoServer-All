@@ -87,6 +87,10 @@ SET_ASIDE = {
 DELETE_ASIDE = 'When everything works and you miss nothing, you can delete them.'
 
 
+# An app that is to be replaced, and goes on until the old one's photos or files can come.
+GOES_ON = {IMMICH: immich_restore.GOES_ON, NEXTCLOUD: nextcloud_anew.GOES_ON}
+
+
 def said(config):
     """(the line of what came back, or '', [(what did not come back and why, what to do)]). All of
     it once, in the run that brought something back. A later run says only what still waits."""
@@ -151,6 +155,8 @@ def not_back(config, journal, part, state):
     if state == WITHOUT:
         todo = {LOGINS: LOGINS_BY_HAND, IMMICH: IMMICH_BY_HAND}.get(part, BY_HAND)
         return row_of(part, filled('It was not brought back, because {why}.', why=journal.why(part).rstrip('.')), todo)
+    if state == ASIDE and part in GOES_ON:
+        return GOES_ON[part], ''
     if state in UNFINISHED or state == ASIDE:
         return unfinished_row(config, part)
     if part == IMMICH:

@@ -234,15 +234,27 @@ def make_room(ctx, part, run=subprocess.run):
     journal = bring_back.Journal(ctx.config)
     if journal.state(part) != ASIDE or not guided_setup.interactive(ctx):
         return
-    # The Nextcloud here goes on working until the files of the old one can come too.
-    if part == NEXTCLOUD and journal.fact(FILES_TOO) and nextcloud_anew.wait_for_files(ctx.config, journal):
-        ctx.log(nextcloud_anew.FILES_FIRST)
+    # The app here goes on working until the photos or files of the old one can come too.
+    waiting = why_waiting(ctx.config, journal, part)
+    if waiting:
+        ctx.log(waiting)
         return
     stopped(part, run)
     for folder in folders_of(ctx.config, journal, part):
         moved(folder, aside_of(folder, journal))
         ctx.log(filled(SET_ASIDE, app=app_named(part), folder=technical(str(aside_of(folder, journal)))))
     journal.set(part, WAITING)
+
+
+def why_waiting(config, journal, part):
+    """Why the app is not set aside yet, in words; None when it can be."""
+    import immich_restore
+
+    if part == IMMICH:
+        return immich_restore.wait_before_replacing(config, journal)
+    if journal.fact(FILES_TOO) and nextcloud_anew.wait_for_files(config, journal):
+        return nextcloud_anew.GOES_ON
+    return None
 
 
 def put_back(ctx, part, why, run=subprocess.run):

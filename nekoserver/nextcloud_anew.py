@@ -76,6 +76,11 @@ FILES_FIRST = (
     'Nextcloud waits for its files: its accounts, calendars, contacts and shares are in the backup, but the USB backup '
     'drive with the files is not connected. Connect it, then run  sudo bash install.sh  again: setup brings back both.'
 )
+GOES_ON = (
+    'Nextcloud: the one on this server goes on working for now. Your old accounts, calendars, contacts and shares are in '
+    'the backup, but the USB backup drive with the files is not connected. Connect it, then run  sudo bash install.sh  '
+    'again: setup puts the old Nextcloud back.'
+)
 NO_FILES = 'Nextcloud: it comes back without its files, as you chose.'
 ENCRYPTED = (
     "Nextcloud: the files of {person} are encrypted by Nextcloud itself, and no backup holds the keys. They can't be read "

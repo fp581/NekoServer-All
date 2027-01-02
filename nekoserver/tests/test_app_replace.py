@@ -21,6 +21,8 @@ import app_replace  # noqa: E402
 import bring_back  # noqa: E402
 import bring_back_journal as steps  # noqa: E402
 import bring_back_summary  # noqa: E402
+import immich_copies  # noqa: E402
+import immich_restore  # noqa: E402
 import neko_common  # noqa: E402
 import nextcloud_restore  # noqa: E402
 import questions  # noqa: E402
@@ -237,9 +239,8 @@ class WholeAppTests(unittest.TestCase):
 
     def replacing(self, part, **facts):
         journal = steps.Journal(self.config)
-        journal.extend(
-            {part: steps.ASIDE}, answer=True, **{app_replace.REPLACING: [part], app_replace.STAMP: 'S', **facts}
-        )
+        known = {app_replace.REPLACING: [part], app_replace.STAMP: 'S', immich_restore.WITHOUT_PHOTOS: True}
+        journal.extend({part: steps.ASIDE}, answer=True, made=LAST_NIGHT, **{**known, **facts})
         return journal
 
     def test_only_a_copy_of_the_earlier_immich_counts(self):
@@ -263,6 +264,31 @@ class WholeAppTests(unittest.TestCase):
             self.assertEqual(app_replace.older_nextcloud(self.config), (5.0, None))
         accepted = made.call_args.args[1]
         self.assertEqual((accepted(OLD, 1.0), accepted(NEW, 1.0)), (True, False))
+
+    def test_immich_goes_on_until_its_old_photos_can_come(self):
+        """Nobody's old photos are here and no backup of them is connected."""
+        old, new = '11111111-2222-3333-4444-555555555555', '99999999-2222-3333-4444-555555555555'
+        sql = f'COPY public."user" (id) FROM stdin;\n{old}\n\\.\n'.encode()
+        copy = self.server.immich_copy(sql)
+        library = neko_common.photo_library(self.config)
+        (library / 'upload' / new).mkdir(parents=True)
+        (library / 'upload' / new / 'new.jpg').write_bytes(b'new')
+        source = immich_restore.to_load(immich_copies.Copy('v3.4.3', None, copy))
+        journal = self.replacing(steps.IMMICH, **{immich_restore.COPY: source, immich_restore.WITHOUT_PHOTOS: False})
+        with self.server.in_place(), mock.patch.object(questions, 'yes_no', return_value=False) as asked:
+            app_replace.make_room(self.server.ctx, steps.IMMICH)
+            self.assertEqual((app_replace.stopped.called, asked.called), (False, False))
+            self.assertIn('/immich/', ' '.join(self.here('immich')))
+            self.assertIn(immich_restore.GOES_ON, ' '.join(bring_back_summary.lines(self.config)))
+            app_replace.make_room(self.server.ctx, steps.IMMICH)
+            asked.assert_called_once_with('immich_replace_without_photos')
+            self.assertNotEqual(self.here('immich'), {})
+            # A Family Nest brought the old library back: its people are the ones in the copy.
+            (library / 'upload' / old).mkdir()
+            app_replace.make_room(self.server.ctx, steps.IMMICH)
+        self.assertEqual(self.here('immich'), {})
+        self.assertEqual(steps.Journal(self.config).state(steps.IMMICH), steps.WAITING)
+        self.assertEqual(journal.path, steps.Journal(self.config).path)
 
     def test_immich_is_set_aside_whole_and_put_back_when_the_old_one_cannot_come(self):
         self.replacing(steps.IMMICH)
