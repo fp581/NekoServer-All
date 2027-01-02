@@ -8,8 +8,11 @@ hand ("Nextcloud's database"). With the files still here, nextcloud_restore.py d
 Nextcloud is stopped meanwhile. The journal says how far it is, and a run cut off is finished by
 the next one."""
 
+import contextlib
 import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 
 import account_store
@@ -19,11 +22,21 @@ import bring_back
 import files_restore
 import guided_setup
 import nextcloud_restore as nextcloud
+import old_logins
 import questions
 import saved_files
 import snapshot_restore
 from bring_back_journal import ASIDE, BACK, HAS_DATA, NEXTCLOUD, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
-from neko_common import app_named, checked_run, cloud_files, compose_up, ensure_directory, ensure_room, safe_path
+from neko_common import (
+    app_named,
+    atomic_write_at,
+    checked_run,
+    cloud_files,
+    compose_up,
+    ensure_directory,
+    ensure_room,
+    safe_path,
+)
 from postgres_copy import Postgres
 from still_working import said_while
 from translatable import counted, filled, technical
@@ -31,6 +44,10 @@ from translatable import counted, filled, technical
 COPY = 'nextcloud_copy'  # the journal's name for the database copy to load (newest_copy)
 USB_FILES = 'nextcloud'  # on the USB backup drive: a folder for each person (backup.rs)
 USB_DUMPS = 'nextcloud-database'
+KEYS_BACK = 'nextcloud_keys'  # in the journal: whether the old server's own keys came with the database
+# What Nextcloud locks and checks what is in its database with (two-step sign-in, the sign-ins of
+# phones and computers, saved passwords): without the old ones the old database's can't be read.
+OWN_KEYS = ('secret', 'passwordsalt')
 WAITED = 'nextcloud_waited'  # in the journal: a run ended with Nextcloud waiting for its files
 WITHOUT_FILES = 'nextcloud_without_files'  # ... and the person said that the files are gone
 LIST_FILE = 'reports/nextcloud-files-not-restored.txt'  # on the apps drive
@@ -253,6 +270,7 @@ def restore(ctx, journal, copy, app):
             loaded_beside(config, postgres, copy)
         journal.set(NEXTCLOUD, PLACING)
     postgres.put_in_place()
+    journal.note(**{KEYS_BACK: old_keys_taken(config, journal, copy)})
     upgraded(base, run)
     nextcloud.computers_keep_their_files(base, run, started=False)
     compose_up(base, app_named(NEXTCLOUD), ctx.log, nextcloud.READY_WAIT)
@@ -264,6 +282,50 @@ def restore(ctx, journal, copy, app):
     journal.set(NEXTCLOUD, BACK)
     ctx.log(filled(LOADED, date=date))
     return None
+
+
+def own_keys(config_php):
+    """{name: value as written} of Nextcloud's own keys in its settings file (bytes)."""
+    found = {name: re.search(key_pattern(name), config_php) for name in OWN_KEYS}
+    return {name: match[2] for name, match in found.items() if match}
+
+
+def key_pattern(name):
+    return rb"('" + name.encode() + rb"'\s*=>\s*')((?:[^'\\]|\\.)*)(?=')"
+
+
+def old_settings(journal, copy):
+    """The old Nextcloud's settings file: from the unpacked list of app passwords, or from the
+    nightly backup the database copy is of, when that keeps it unsealed. b'' without one."""
+    opened = journal.fact(old_logins.OPENED)
+    if opened:
+        with contextlib.suppress(OSError):
+            return (Path(opened) / nextcloud.CONFIG_PHP).read_bytes()
+    night = Path(copy['folder'])
+    manifest = None if copy['on_usb'] else nextcloud.snapshot_manifest(night)
+    if not manifest:
+        return b''
+    return nextcloud.looked_at(night, manifest, {copy['name']})[2] or b''
+
+
+def old_keys_taken(config, journal, copy):
+    """The old server's own keys put into the new Nextcloud's settings, before it starts with the old
+    database. False when they can't be had: the last screen then says what that means."""
+    old = own_keys(old_settings(journal, copy))
+    path = safe_path(Path(config['data_mount']) / nextcloud.CONFIG_PHP)
+    text = path.read_bytes()
+    if set(old) != set(OWN_KEYS) or set(own_keys(text)) != set(OWN_KEYS):
+        return False
+    for name, value in old.items():
+        text = re.sub(key_pattern(name), lambda match, value=value: match[1] + value, text, count=1)
+    was = path.stat()
+    folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        # Its owner goes on before its name: a file of root's would keep Nextcloud from starting.
+        atomic_write_at(folder, path.name, text, stat.S_IMODE(was.st_mode), (was.st_uid, was.st_gid))
+    finally:
+        os.close(folder)
+    return True
 
 
 def installed_major(config):

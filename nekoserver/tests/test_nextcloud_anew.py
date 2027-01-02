@@ -7,6 +7,7 @@ import contextlib
 import inspect
 import json
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -196,6 +197,46 @@ class NextcloudAnewTests(unittest.TestCase):
         self.assertEqual(self.postgres.databases['nextcloud'], 0)
         self.assertEqual(self.run_once(answer=True), steps.BACK)
         self.assertEqual(self.postgres.databases['nextcloud'], 3)
+
+    def with_keys(self, secret, salt):
+        return f"<?php $CONFIG = array(\n  'passwordsalt' => '{salt}',\n  'secret' => '{secret}',\n  'dbuser' => 'oc_admin',\n);"
+
+    def test_the_old_servers_own_keys_come_with_its_database(self):
+        """Two-step sign-in, the devices' sign-ins and saved passwords are locked with them."""
+        self.installed()
+        new = self.server.data / nextcloud_restore.CONFIG_PHP
+        new.write_text(self.with_keys('new/secret', 'newsalt'))
+        opened = self.server.home / 'nekoserver-passwords-1' / nextcloud_restore.CONFIG_PHP
+        opened.parent.mkdir(parents=True)
+        opened.write_text(self.with_keys(r"old\\1+/sec\'ret", 'oldsalt'))
+        steps.Journal(self.config).note(opened_list=str(self.server.home / 'nekoserver-passwords-1'))
+        self.assertEqual(self.run_once(), steps.BACK)
+        self.assertEqual(new.read_text(), opened.read_text())
+        self.assertNotIn('own keys', ' '.join(bring_back_summary.lines(self.config)))
+
+    def test_keys_that_cannot_be_had_are_said_with_what_that_means(self):
+        self.installed()
+        new = self.server.data / nextcloud_restore.CONFIG_PHP
+        new.write_text(self.with_keys('new', 'newsalt'))
+        self.assertEqual(self.run_once(), steps.BACK)
+        self.assertEqual(new.read_text(), self.with_keys('new', 'newsalt'))
+        rows = dict(bring_back_summary.said(self.config)[1])
+        self.assertIn('backup code', rows[bring_back_summary.NEXTCLOUD_KEYS])
+
+    def test_a_nightly_backup_that_is_not_sealed_gives_them_too(self):
+        night = self.server.media / nextcloud_restore.NIGHTLY_DIR / 'snapshot-1-1'
+        (night / 'tree/appdata/nextcloud/html/config').mkdir(parents=True)
+        (night / 'tree' / nextcloud_restore.CONFIG_PHP).write_text(self.with_keys('old', 'oldsalt'))
+        with tarfile.open(night / 'data.tar', 'w') as tar:
+            tar.add(night / 'tree/appdata', 'appdata')
+        (night / 'nextcloud.sql').write_bytes(SQL)
+        sums = {'data': digest((night / 'data.tar').read_bytes()), 'database': digest(SQL)}
+        paths = {'data': ['appdata/nextcloud/html', 'compose/nextcloud']}
+        manifest = {'format': 'neko-maintenance-v1', 'kind': 'nextcloud-nightly', 'apps': ['nextcloud'], 'paths': paths}
+        (night / 'manifest.json').write_text(json.dumps({**manifest, 'created_at': 1.0, 'sha256': sums}))
+        copy = {'folder': str(night), 'name': 'nextcloud.sql', 'on_usb': False}
+        old = nextcloud_anew.old_settings(steps.Journal(self.config), copy)
+        self.assertEqual(nextcloud_anew.own_keys(old), {'secret': b'old', 'passwordsalt': b'oldsalt'})
 
     def test_stopping_to_try_again_leaves_it_stopped(self):
         """Also when the versions differ, which shows before anything is loaded."""

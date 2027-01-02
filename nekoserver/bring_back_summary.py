@@ -54,6 +54,14 @@ QBITTORRENT_NEXT = (
     'select Switch VPN off there.'
 )
 VPN_AGAIN = "If you used it, add your VPN provider's file again on the Apps page of the dashboard."
+NEXTCLOUD_KEYS = (
+    "Nextcloud: the old server's own keys were not in the backup. Its phones and computers have to sign in again, codes "
+    'from an authenticator app no longer work, and passwords saved in Nextcloud for other services are lost.'
+)
+NEXTCLOUD_KEYS_NEXT = (
+    'Sign in again on each device. Someone who used an authenticator app signs in with a backup code, then sets the app up '
+    'again in Nextcloud.'
+)
 NEXTCLOUD_WAITS = 'Its own step says why.'
 
 # Apps with data of their own on a server that also has the backups of an earlier one, as when the
@@ -94,6 +102,8 @@ def said(config):
     if download_vpn.held(config):
         missing.append((QBITTORRENT_HELD, QBITTORRENT_NEXT))
     missing += names_lost(config, parts)
+    if parts.get(NEXTCLOUD) == BACK and journal.fact(nextcloud_anew.KEYS_BACK) is False:
+        missing.append((NEXTCLOUD_KEYS, NEXTCLOUD_KEYS_NEXT))
     aside = [technical(str(folder)) for folder in app_replace.set_aside_folders(config)]
     if aside:
         missing.append((counted(len(aside), SET_ASIDE, folders=listed(aside)), DELETE_ASIDE))
