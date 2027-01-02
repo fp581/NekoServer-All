@@ -44,6 +44,13 @@ LOGINS_BY_HAND = 'When setup asks for the login of an app, type the one it had b
 PHOTOS_ELSEWHERE = 'If you have them on a phone or another drive, add them to Immich again from there.'
 FILES_ELSEWHERE = 'A computer that synced them uploads the ones it still has.'
 VPN_NOT_HELD = 'The backups do not hold its file.'
+QBITTORRENT_HELD = (
+    'qBittorrent is stopped: your old server downloaded through a VPN, and its VPN file did not come back.'
+)
+QBITTORRENT_NEXT = (
+    'Add the VPN file on the Apps page of the dashboard, and qBittorrent starts again. To download without the VPN, '
+    'select Switch VPN off there.'
+)
 VPN_AGAIN = "If you used it, add your VPN provider's file again on the Apps page of the dashboard."
 NEXTCLOUD_WAITS = 'Its own step says why.'
 
@@ -82,6 +89,8 @@ def said(config):
     missing = [row for part, state in parts.items() for row in [not_back(config, journal, part, state)] if row]
     if LOGINS not in parts:
         missing.append(row_of(LOGINS, LOGINS_NOT_HELD, LOGINS_BY_HAND))
+    if download_vpn.held(config):
+        missing.append((QBITTORRENT_HELD, QBITTORRENT_NEXT))
     missing += names_lost(config, parts)
     aside = [technical(str(folder)) for folder in app_replace.set_aside_folders(config)]
     if aside:
@@ -132,7 +141,10 @@ def unfinished_row(config, part):
 
 def vpn_row(config, journal, state):
     """The download VPN is missed only where it was used, or may have been: downloads without it
-    show the home address, so that is said."""
+    show the home address, so that is said. Where qBittorrent waits for it, said has a row of
+    its own."""
+    if download_vpn.held(config):
+        return None
     if state == WITHOUT:
         return row_of(
             VPN, filled('It was not brought back, because {why}.', why=journal.why(VPN).rstrip('.')), VPN_AGAIN

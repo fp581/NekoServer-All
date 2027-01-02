@@ -26,6 +26,7 @@ import account_store
 import app_restore
 import backup_origin
 import backup_secrets
+import download_vpn
 import guided_setup
 import immich_copies
 import nextcloud_restore
@@ -41,6 +42,7 @@ from bring_back_journal import (
     PHOTOS,
     UNFINISHED,
     VPN,
+    VPN_NEEDED,
     WAITING,
     WITHOUT,
     Journal,
@@ -484,8 +486,19 @@ def bring_apps(ctx, journal):
     night = opened_night(ctx, journal) if left else None
     if left and night is None:
         return dict.fromkeys(left, NO_PASSWORD)
+    if 'qbittorrent' in left:
+        need_the_vpn(ctx.config, journal, night)
     with lock(ctx.config):
         return app_restore.restore_apps(ctx.config, journal, apps, night, ctx.log)
+
+
+def need_the_vpn(config, journal, night):
+    """Noted before qBittorrent's old downloads are back: they ran inside a VPN whose file is not
+    here, so it must not start without one (download_vpn.held)."""
+    data = config['data_mount']
+    if journal.fact(VPN_NEEDED) is None and not download_vpn.kept(data) and app_restore.used_the_vpn(night):
+        download_vpn.choose(data, True)
+        journal.note(**{VPN_NEEDED: True})
 
 
 def bring_logins(ctx, journal):

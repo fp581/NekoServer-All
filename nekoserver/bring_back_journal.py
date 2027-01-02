@@ -24,6 +24,10 @@ LOGINS, VPN = 'logins', 'vpn'  # the parts beside the media apps ...
 PHOTOS, IMMICH, NEXTCLOUD = 'photos', 'immich', 'nextcloud'
 
 
+# In the journal: the old server downloaded through a VPN whose file is not here (download_vpn.held).
+VPN_NEEDED = 'vpn_needed'
+
+
 class Journal:
     """The record. `answer`: the person's answer (True, False, or None when not asked yet)."""
 

@@ -373,6 +373,28 @@ Q = {
         'send': 'Use this file',
         'skip': '',
         'skip_label': 'Continue without a VPN',
+        'variants': {
+            'new': {},
+            # A rebuilt server whose old one used a VPN (download_vpn.held).
+            'back': {
+                'hint': 'Your old server downloaded through a VPN, and the backup does not hold its file. On your VPN '
+                'provider\'s website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server, save it '
+                'on this server, and enter where it is, for example /home/you/Downloads/vpn.conf. Without it, '
+                'qBittorrent stays stopped.',
+                'skip_label': 'I do not have the file now',
+            },
+        },
+    },
+    'vpn_go_without': {
+        'screen': VPN,
+        'title': 'Download without the VPN from now on?',
+        'hint': 'qBittorrent came back with the downloads of your old server. Without the VPN it goes on with them from your '
+        'home address, which others can see. If you keep it stopped, you can add the VPN file later on the Apps page of '
+        'the dashboard.',
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'yes': 'Download without the VPN',
+        'no': 'Keep qBittorrent stopped',
     },
     'vpn_user': {
         'screen': VPN,

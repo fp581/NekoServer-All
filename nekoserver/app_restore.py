@@ -122,6 +122,16 @@ def bring(config, journal, app, night, log):
     log(filled(APP_BACK, app=app_named(app)))
 
 
+def used_the_vpn(night):
+    """qBittorrent ran inside the download VPN on the night of this backup."""
+    from modules.media import BEHIND_VPN
+
+    try:
+        return BEHIND_VPN in (Path(night) / 'payload/compose/qbittorrent/compose.yaml').read_text(encoding='utf-8')
+    except (OSError, ValueError):
+        return False
+
+
 def tidied(stage):
     """The app's staging folder removed, and the one they share once it is empty."""
     shutil.rmtree(stage, ignore_errors=True)

@@ -70,7 +70,7 @@ An Extra drive is not used either until you press **Use this drive** for it on t
 After a new apps drive, setup finds the backups of your old server before it starts the apps, and asks one question: *Bring your apps back as they were on DATE?* It says where the backup is and what it holds. Choose **Bring everything back** and type the backup password of your old server. Then setup puts back, in this order:
 
 1. the login of each app, from the encrypted list of app passwords;
-2. the download VPN: its file, its login, and whether it was on. If the backup doesn't say, setup switches the VPN on and says so;
+2. the download VPN: its file, its login, and whether it was on. If the backup doesn't say, setup switches the VPN on and says so. If its file did not come back, qBittorrent stays stopped until you add the file or switch the VPN off;
 3. the settings and lists of the apps (Jellyfin's users and what was watched, Sonarr, Radarr and the others), all from the same night;
 4. your photos and videos, when they were on the lost drive: from the photo copy on the media drive, and from the USB backup drive;
 5. Immich's albums, people and family accounts, from the newest copy of its database (`/mnt/nekoserver-media/backups/immich-database/`, or the USB backup drive);

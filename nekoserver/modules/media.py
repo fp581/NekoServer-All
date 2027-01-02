@@ -83,6 +83,11 @@ QBIT_PORTS = '    ports:\n' + QBIT_WEBUI_LINE
 QBIT_NETWORKS = '    networks:\n      - neko-media\n'
 BEHIND_VPN = '    network_mode: "service:gluetun"\n'
 TOP_NETWORKS = '\nnetworks:\n'
+SHARED_NETWORK = '  neko-media:\n    external: true\n    name: nekoserver-media\n'
+# qBittorrent held back until its VPN is here (download_vpn.held): made, never started, and on a
+# network of its own with no way out, so that nothing it is started by can download around the VPN.
+NO_WAY_OUT = '    networks:\n      - no-way-out\n'
+CLOSED_NETWORK = '  no-way-out:\n    internal: true\n'
 VPN_SERVICE = '  gluetun:\n'
 VPN_ENV_MARK = '      # VPN_TYPE and where the VPN file is: modules/media.py, for the file kept.\n'
 VPN_FILE_MARK = '      # The VPN file kept (and its login): modules/media.py.\n'
@@ -162,6 +167,13 @@ def without_vpn(text):
     return text.replace(BEHIND_VPN, QBIT_NETWORKS, 1).replace(QBIT_ENV_LINE, QBIT_ENV_LINE + QBIT_PORTS, 1)
 
 
+def without_way_out(text):
+    """qBittorrent's manifest for one that is held back (NO_WAY_OUT)."""
+    if QBIT_NETWORKS not in text or TOP_NETWORKS + SHARED_NETWORK not in text:
+        raise RuntimeError(filled(TEMPLATE_CHANGED, file=technical('compose/qbittorrent.yaml')))
+    return text.replace(QBIT_NETWORKS, NO_WAY_OUT).replace(SHARED_NETWORK, CLOSED_NETWORK)
+
+
 def adapt_to_host(name, text, gpu_present=None, peer_port=None, vpn=None):
     """Fit a rendered manifest to this host and the chosen options.
 
@@ -193,6 +205,7 @@ def adapt_to_host(name, text, gpu_present=None, peer_port=None, vpn=None):
 def without_host_adaptations(text):
     """A manifest with every adapt_to_host change undone, for recognising our own output."""
     text = without_vpn(text).replace(GPU_DEVICE_BLOCK, '')
+    text = text.replace(NO_WAY_OUT, QBIT_NETWORKS).replace(CLOSED_NETWORK, SHARED_NETWORK)
     text = re.sub(r' {6}TORRENTING_PORT: "\d+"\n', '', text)
     return re.sub(r' {6}- "(\d+):\1/(?:tcp|udp)"\n', '', text)
 
@@ -374,11 +387,12 @@ def template(name):
     return (Path(__file__).resolve().parents[1] / 'compose' / f'{name}.yaml').read_text(encoding='utf-8')
 
 
-def prepared_manifests(selected, compose_dir, values, settings, vpn=None):
+def prepared_manifests(selected, compose_dir, values, settings, vpn=None, held=False):
     """Every app's Compose file as this server needs it, and the unedited copies of ours
     that it replaces: ({app: (file, content)}, {app: (backup, previous content)}).
     Nothing is written. `values`: what the templates are filled in with. `vpn`: the
-    download VPN's file kept ('wireguard' or 'openvpn'), when it is switched on."""
+    download VPN's file kept ('wireguard' or 'openvpn'), when it is switched on;
+    `held`: qBittorrent is held back until it has one (download_vpn.held)."""
     import download_vpn
 
     data = values[0]
@@ -394,6 +408,8 @@ def prepared_manifests(selected, compose_dir, values, settings, vpn=None):
             raise RuntimeError(filled(IS_A_LINK, path=technical(str(dest))))
         rendered = render(template(name), *values)
         desired = adapt_to_host(name, rendered, peer_port=torrent_port(settings), vpn=gluetun)
+        if name == 'qbittorrent' and held:
+            desired = without_way_out(rendered)
         if dest.exists() and dest.read_text(encoding='utf-8') != desired:
             # Replace only an unedited copy of ours.
             migrations[name] = replacement(dest, rendered)
@@ -506,6 +522,9 @@ def download_vpn_settled(context, data, manifests, failed):
     restart that fails is added to failed ({app: reason})."""
     import download_vpn
 
+    if download_vpn.held(context.config):
+        download_vpn.report(context.config, False, download_vpn.HELD_SAID)
+        return
     # As its Compose file now stands: not set up again, it runs as before; stopped and
     # then not started again, it runs as the new file says once it starts.
     on = download_vpn.deployed(data)
@@ -554,8 +573,9 @@ def _run(context):
     # Downloads through a VPN, when it is switched on (asked for its file if none is kept).
     import download_vpn
 
-    vpn = download_vpn.for_setup(context.config, context.log) if 'qbittorrent' in selected else None
-    manifests, migrations = prepared_manifests(selected, compose_dir, values, settings, vpn)
+    held = 'qbittorrent' in selected and download_vpn.held(context.config)
+    vpn = download_vpn.for_setup(context.config, context.log) if 'qbittorrent' in selected and not held else None
+    manifests, migrations = prepared_manifests(selected, compose_dir, values, settings, vpn, held)
     refuse_linked_folders(selected, configs, compose_dir)
     context.log('The settings files of the apps are ready.')
     library_folders(context, (films, music), uid, gid)
@@ -624,11 +644,15 @@ def redeploy(context, name, vpn, run=None):
     for that app alone. With the VPN on and its file the same as before, the project is
     restarted: a new VPN file (or login) in the same place is read only by a new start.
     Raises RuntimeError with why it did not start."""
+    import download_vpn
+
     settings = context.config.get('media', {})
     data = Path(context.config['data_mount'])
     uid, gid, tz, bind = checked_ids(context.config, settings)
     values = (data, files_root(context.config, 'movies'), uid, gid, tz, bind, files_root(context.config, 'music'))
-    manifests, migrations = prepared_manifests([name], data / 'compose', values, settings, vpn)
+    manifests, migrations = prepared_manifests(
+        [name], data / 'compose', values, settings, vpn, download_vpn.held(context.config)
+    )
     dest, content = manifests[name]
     unchanged = dest.exists() and dest.read_text(encoding='utf-8') == content
     problem = deployed(context, name, manifests[name], migrations.get(name), [])
@@ -733,6 +757,9 @@ def deployed(context, name, manifest, migration, new_definitions):
         )
         verify_storage(context.config)
         base = ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest)]
+        if NO_WAY_OUT in content:
+            made_not_started(base, name, context.log)
+            return None
         compose_up(base, name, context.log)
         if name == 'prowlarr' and new_definitions:
             # Already running from an earlier run: it sees a new definition only after a restart.
@@ -743,6 +770,17 @@ def deployed(context, name, manifest, migration, new_definitions):
         said = str(exc)
         return said if said.startswith((name, app_named(name))) else f'{app_named(name)}: {said}'
     return None
+
+
+def made_not_started(base, name, log):
+    """The app's container made from its Compose file and left stopped: the nightly backup saves
+    its settings as it is, and starts no app that did not run."""
+    named = services_to_pull(base, name)
+    if named:
+        pull_images([*base, 'pull', '--quiet', *named], name, log)
+    run_cmd([*base, 'stop'], timeout=300)
+    run_cmd([*base, 'create'], timeout=300)
+    log(f'{app_named(name)} is set up and not started.')
 
 
 def not_started(failed):
