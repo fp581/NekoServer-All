@@ -125,6 +125,29 @@ class NoNewPrivilegesTests(unittest.TestCase):
         self.assertIn('for name in [HARDWARE, HARDENING] {', runtime)
 
 
+class DatabaseInitTests(unittest.TestCase):
+    """PostgreSQL as PID 1 takes the end of a leftover process (a health check that ran too long)
+    for a crash of its own and restarts. With Docker's init as PID 1 it never sees that process."""
+
+    def test_nextcloud_s_database_runs_under_an_init_process(self):
+        from modules import nextcloud
+
+        config = {'data_mount': '/srv/nekoserver', 'media_mount': '/mnt/nekoserver-media', 'nextcloud': {}}
+        services = nextcloud.model(config, 'nextcloud:31-apache')['services']
+        databases = [name for name, service in services.items() if service['image'].startswith('postgres:')]
+        self.assertEqual(databases, ['database'])
+        self.assertIs(services['database']['init'], True)
+
+    def test_immich_s_database_runs_under_an_init_process(self):
+        from modules import photos
+
+        self.assertTrue(photos.hardening().split('  database:\n')[1].endswith('\n    init: true\n'))
+
+    def test_no_other_template_runs_a_database_of_its_own(self):
+        for compose in (ROOT / 'compose').glob('*.yaml'):
+            self.assertNotRegex(compose.read_text(encoding='utf-8'), r'image: .*(postgres|mariadb|mysql)', compose.name)
+
+
 def unit(name):
     """A unit as setup writes it on the fixed server of the golden tests (test_golden_units
     keeps these files equal to what the modules render)."""

@@ -86,8 +86,12 @@ class JobTimesTests(unittest.TestCase):
         self.assertEqual(times['music'], '03:45')
         self.assertEqual(times['host'], '05:15')
         self.assertEqual((times['usb_day'], times['usb']), ('Sun', '03:00'))
-        self.assertEqual(times['photo_database_weekly'], '02:15')  # 45 minutes before the USB copy
-        self.assertEqual(times['photo_database'], '02:15')  # the old daily schedule: two hours before the apps
+        self.assertEqual(times['photo_database_weekly'], '01:30')  # 90 minutes before the USB copy
+        # Every night, before the Family Nest's backup, which takes the copy along.
+        self.assertEqual(times['photo_database'], '01:30')
+        nest = (ROOT / 'runtime/src/nest/client.rs').read_text()
+        self.assertIn('settings["time"].as_str().unwrap_or("02:00")', nest)
+        self.assertLess(times['photo_database'], '02:00')
         self.assertEqual(times['monthly'], '02:30')
         for section, key in (
             ('app_backup', 'time'),
@@ -104,10 +108,10 @@ class JobTimesTests(unittest.TestCase):
         self.assertEqual((times['music'], times['app'], times['host']), ('22:30', '23:00', '00:00'))
         times = job_times(settings(daily='00:10', weekly_day='Wed', weekly='00:20', monthly='01:00'))
         self.assertEqual((times['music'], times['app'], times['host']), ('23:40', '00:10', '01:10'))
-        self.assertEqual(times['photo_database'], '22:10')
+        self.assertEqual(times['photo_database'], '21:25')
         self.assertEqual((times['usb_day'], times['usb']), ('Wed', '00:20'))
-        # 45 minutes before Wed 00:20 is Tue 23:35, not Wed 23:35 (23 hours after the USB copy).
-        self.assertEqual((times['photo_database_weekly_day'], times['photo_database_weekly']), ('Tue', '23:35'))
+        # 90 minutes before Wed 00:20 is Tue 22:50, not Wed 22:50 (22 hours after the USB copy).
+        self.assertEqual((times['photo_database_weekly_day'], times['photo_database_weekly']), ('Tue', '22:50'))
         self.assertEqual(neko_common.day_before_if_wrapped('Mon', '00:30', -45), 'Sun')
         self.assertEqual(neko_common.day_before_if_wrapped('Mon', '00:45', -45), 'Mon')
         self.assertEqual(neko_common.day_before_if_wrapped('Sun', '23:30', 45), 'Mon')
@@ -119,45 +123,47 @@ class JobTimesTests(unittest.TestCase):
         self.assertEqual(minutes_later('23:59', 1), '00:00')
 
     def test_a_database_copy_the_clock_change_would_skip_goes_earlier(self):
-        """The weekly Immich database copy, Sunday 02:15 before the default 03:00 USB copy,
-        does not exist on the Sunday the clocks go forward in New York and Berlin (02:00
-        jumps to 03:00): systemd would run it a week later, and that week's USB copy would
-        take the week-old database copy. So it goes earlier (systemd-analyze confirms)."""
+        """The Immich database copy, Sunday 02:30 before a USB copy at 04:00, does not exist on
+        the Sunday the clocks go forward in New York and Berlin (02:00 jumps to 03:00): systemd
+        would not run it that day, and the USB copy would take an older database copy. So it
+        goes earlier (systemd-analyze confirms)."""
         import datetime
 
         march = datetime.date(2027, 3, 1)
         for zone in ('America/New_York', 'Europe/Berlin'):
             with self.subTest(zone=zone):
-                times = job_times({**settings(), 'timezone': zone})
+                times = job_times({**settings(weekly='04:00'), 'timezone': zone})
                 self.assertEqual((times['photo_database_weekly_day'], times['photo_database_weekly']), ('Sun', '01:45'))
-                self.assertTrue(neko_common.skipped_by_clock_change('Sun', '02:15', zone, march))
+                self.assertTrue(neko_common.skipped_by_clock_change('Sun', '02:30', zone, march))
                 self.assertFalse(neko_common.skipped_by_clock_change('Sun', '01:45', zone, march))
-                self.assertEqual(neko_common.database_offset('Sun', '03:00', zone, march), -75)
-        # Where the clocks go forward at another hour, or not at all, it stays 45 minutes before.
-        for zone in ('Europe/London', 'UTC', 'Asia/Tokyo'):
+                self.assertEqual(neko_common.database_offset('Sun', '04:00', zone, march), -135)
+        # London's clocks skip 01:00 to 02:00, and with it the 01:30 before the default 03:00.
+        self.assertEqual(neko_common.database_offset('Sun', '03:00', 'Europe/London', march), -135)
+        # Where the clocks go forward at another hour, or not at all, it stays 90 minutes before.
+        for zone in ('Europe/Berlin', 'America/New_York', 'UTC', 'Asia/Tokyo'):
             with self.subTest(zone=zone):
-                self.assertEqual(neko_common.database_offset('Sun', '03:00', zone, march), -45)
+                self.assertEqual(neko_common.database_offset('Sun', '03:00', zone, march), -90)
         # Jerusalem moves its clocks on a Friday: a Sunday copy is never skipped there.
         self.assertTrue(neko_common.skipped_by_clock_change('Fri', '02:15', 'Asia/Jerusalem', march))
         self.assertFalse(neko_common.skipped_by_clock_change('Sun', '02:15', 'Asia/Jerusalem', march))
         # The day before, when the earlier time goes back past midnight.
         self.assertEqual(neko_common.day_before_if_wrapped('Sun', '00:30', -75), 'Sat')
 
-    def test_the_old_default_database_time_moves_past_the_clock_change_a_chosen_one_stays(self):
+    def test_the_old_default_database_time_gives_way_a_chosen_one_stays(self):
         """A server set up before backup_times may still have the template's 02:15 for the
-        Immich database copy in its settings: in New York and Berlin it is skipped on the
-        Sunday the clocks go forward, and that week's USB copy takes the week-old one.
-        Nobody chose it, so it goes earlier like the copy setup works out; any other time
-        written there stays as it is."""
+        Immich database copy in its settings: after the Family Nest's backup, and in New York
+        and Berlin skipped on the Sunday the clocks go forward. Nobody chose it, so it goes
+        where setup would put it now; any other time written there stays as it is."""
         old = {'photos': {'backup_schedule': 'weekly', 'database_backup_time': '02:15'}}
-        for zone in ('America/New_York', 'Europe/Berlin'):
-            with self.subTest(zone=zone):
-                times = job_times({**old, 'timezone': zone})
-                self.assertEqual((times['photo_database_weekly_day'], times['photo_database_weekly']), ('Sun', '01:45'))
-                own = {'timezone': zone, 'photos': {'database_backup_time': '02:20'}}
-                self.assertEqual(job_times(own)['photo_database_weekly'], '02:20')
-        self.assertEqual(job_times({**old, 'timezone': 'UTC'})['photo_database_weekly'], '02:15')
-        self.assertEqual(job_times({'timezone': 'Europe/Berlin'})['photo_database_weekly'], '01:45')
+        for zone in ('America/New_York', 'Europe/Berlin', 'UTC'):
+            for before in (old, {}):
+                with self.subTest(zone=zone, before=before):
+                    times = job_times({**before, 'timezone': zone})
+                    self.assertEqual((times['photo_database'], times['photo_database_weekly']), ('01:30', '01:30'))
+                    self.assertEqual(times['photo_database_weekly_day'], 'Sun')
+            own = {'timezone': zone, 'photos': {'database_backup_time': '02:20'}}
+            times = job_times(own)
+            self.assertEqual((times['photo_database'], times['photo_database_weekly']), ('02:20', '02:20'))
 
     def test_settings_from_before_keep_each_jobs_own_time(self):
         """An older settings file has no backup_times: each job's own setting
@@ -225,20 +231,33 @@ class TimersTests(unittest.TestCase):
             music_backup.definitions(config, BIN, GUARD)['nekoserver-music-backup.timer'],
         )
 
+    def test_immich_s_database_is_copied_every_night_and_before_the_usb_copy(self):
+        """One copy a day: with the shipped times always at 01:30. A USB copy at another hour
+        has it before it on its own day, and every other night has it at the nightly time."""
+        job = 'nekoserver-immich-db-backup'
+        [shipped] = photo_preservation.calendars(settings(), 'weekly', 10080).items()
+        self.assertEqual(shipped, (job, 'OnCalendar=*-*-* 01:30:00 UTC\nPersistent=true\n'))
+        [evening] = photo_preservation.calendars(settings(weekly_day='Thu', weekly='20:00'), 'weekly', 10080).items()
+        self.assertEqual(
+            evening,
+            (
+                job,
+                'OnCalendar=Mon,Tue,Wed,Fri,Sat,Sun *-*-* 01:30:00 UTC\nOnCalendar=Thu *-*-* 18:30:00 UTC\n'
+                'Persistent=true\n',
+            ),
+        )
+
     def test_the_weekly_timers(self):
         config = settings(weekly_day='Thu', weekly='20:00')
         self.assertEqual(photo_backup.schedule(config), ('Thu', '20:00'))
         _, timer = photo_backup.unit_texts(config, f'{BIN} weekly --config {GUARD} --x', True, 'Thu', '20:00')
         self.assertIn('OnCalendar=Thu *-*-* 20:00:00 UTC\n', timer)
-        # The Immich database copy goes 45 minutes before the USB copy, which takes it along.
-        weekly = photo_preservation.calendars(config, 'weekly', 10080)
-        self.assertEqual(list(weekly), ['nekoserver-immich-db-backup'])
-        self.assertIn('OnCalendar=Thu *-*-* 19:15:00 UTC\n', weekly['nekoserver-immich-db-backup'])
+
         # A USB copy just after midnight: the database copy the evening before, on the day before.
         early = photo_preservation.calendars(settings(weekly_day='Sun', weekly='00:20'), 'weekly', 10080)
-        self.assertIn('OnCalendar=Sat *-*-* 23:35:00 UTC\n', early['nekoserver-immich-db-backup'])
+        self.assertIn('OnCalendar=Sat *-*-* 22:50:00 UTC\n', early['nekoserver-immich-db-backup'])
         daily = photo_preservation.calendars(settings(daily='06:00'), 'legacy', 360)
-        self.assertIn('OnCalendar=*-*-* 04:00:00 UTC\n', daily['nekoserver-immich-db-backup'])
+        self.assertIn('OnCalendar=*-*-* 03:15:00 UTC\n', daily['nekoserver-immich-db-backup'])
         self.assertIn('OnUnitInactiveSec=360min\n', daily['nekoserver-photo-preservation'])
 
     def test_the_monthly_timers_and_the_runtimes_copy_of_the_time(self):
@@ -722,7 +741,8 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertEqual(ctx.saved, 1)
         self.assertIn(
             "With these times, the music backup moves from 03:45 to 22:00, the server settings backup moves "
-            "from 02:00 to 23:30 and the Immich database backup moves from Fri 21:00 to Fri 21:15.",
+            "from 02:00 to 23:30, the Immich database backup moves from 21:00 to 19:45 and the Immich database "
+            "backup on the USB copy’s day moves from Fri 21:00 to Fri 20:30.",
             printed,
         )
         # From the setup window the same: here only the weekly time changed, yet three jobs move.
@@ -733,7 +753,8 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertEqual(ctx.config['backup_times'], page)
         self.assertIn(
             "With these times, the music backup moves from 03:45 to 22:30, the server settings backup moves "
-            "from 02:00 to 00:00 and the Immich database backup moves from Fri 21:00 to Fri 19:15.",
+            "from 02:00 to 00:00, the Immich database backup moves from 21:00 to 20:15 and the Immich database "
+            "backup on the USB copy’s day moves from Fri 21:00 to Fri 18:30.",
             printed,
         )
         # A server whose settings have backup_times has no times of its own to lose: nothing to say
@@ -933,7 +954,13 @@ class OnlyWhatTheServerHasTests(unittest.TestCase):
         self.assertIn("the nightly app backup", guided_setup.daily_words(films_only))
         both = {'media_apps': {'movies': True, 'music': True}}
         self.assertIn('the music backup 30 minutes before it', guided_setup.daily_words(both))
-        neither = {'media_apps': {'movies': False, 'music': False}}
+        photos = {'media_apps': {'movies': False, 'music': False}}
+        self.assertEqual(
+            guided_setup.daily_words(photos),
+            'the Immich database backup 2 hours 45 minutes before the time you choose and the server settings backup '
+            'an hour after it',
+        )
+        neither = {'media_apps': {'movies': False, 'music': False, 'photos': False}}
         # It runs an hour after the time chosen (job_times), media apps or not.
         self.assertEqual(
             guided_setup.daily_words(neither),

@@ -1,5 +1,5 @@
 {
-  "project_name": "NekoServer v2.0.0",
+  "project_name": "NekoServer v2.0.1-rc.1",
   "timezone": "UTC",
   "data_mount": "/srv/nekoserver",
   "media_mount": "/mnt/nekoserver-media",
@@ -149,7 +149,7 @@
     "archive_interval_minutes": 360,
     "archive_min_age_seconds": 600,
     "backup_schedule": "legacy",
-    "database_keep": 4,
+    "database_keep": 7,
     "backup_weekday": "Mon",
     "backup_time": "05:00",
     "database_backup_time": "04:30"

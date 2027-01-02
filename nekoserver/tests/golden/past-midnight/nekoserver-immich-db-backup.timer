@@ -1,7 +1,8 @@
 [Unit]
 Description=nekoserver-immich-db-backup timer
 [Timer]
-OnCalendar=Sat *-*-* 23:35:00 Asia/Jerusalem
+OnCalendar=Mon,Tue,Wed,Thu,Fri,Sun *-*-* 20:45:00 Asia/Jerusalem
+OnCalendar=Sat *-*-* 22:50:00 Asia/Jerusalem
 Persistent=true
 
 [Install]

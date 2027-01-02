@@ -179,7 +179,7 @@ then `Setup complete. The nightly backups, the weekly app updates and the monthl
 The timers hold the template's times (`config.json` `backup_times`: 04:15, Sun 03:00,
 02:30, placed by `neko_common.job_times`): `nekoserver-music-backup.timer` 03:45 (only
 when the music backup is on), `nekoserver-app-backup.timer` 04:15,
-`nekoserver-host-backup.timer` 05:15, `nekoserver-immich-db-backup.timer` Sun 02:15,
+`nekoserver-host-backup.timer` 05:15, `nekoserver-immich-db-backup.timer` 01:30,
 `nekoserver-photo-backup.timer` Sun 03:00, `nekoserver-maintenance.timer` the 1st at
 02:30, `nekoserver-updates.timer` Wed 02:30. The first checkup prints `done` under each
 backup and `Checkup: N checks passed.` with no `Needs attention:` line; the reports

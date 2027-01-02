@@ -203,7 +203,7 @@ class ServerCheckIssueTests(unittest.TestCase):
 @unittest.skipUnless(NODE, 'node is not installed')
 class AppIssueTests(unittest.TestCase):
     def test_an_unanswered_reading_or_a_starting_app_needs_no_look(self):
-        code = pieces(consts=('APP_OK',), functions=('appState', 'appStateLabel', 'heldByDrive', 'appIssues'))
+        code = pieces(consts=('APP_OK',), functions=('appState', 'appStateLabel', 'stoppedOnPurpose', 'appIssues'))
         stubs = (
             "const text = (v, d) => v || d; const LABELS = {}; const severity = c => c;\n"
             'const serverApps = s => s.apps; const appSpec = (id, app) => ({name: app.name});\n'

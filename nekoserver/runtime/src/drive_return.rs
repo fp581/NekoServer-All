@@ -80,7 +80,7 @@ fn refresh_commands(
 }
 
 /// The recovery services of the jobs that stop apps (the monthly update, the nightly app
-/// and host snapshots with Nextcloud's nightly and weekly pauses, the weekly Immich pause,
+/// and host snapshots with Nextcloud's nightly and weekly pauses, the nightly Immich pause,
 /// a photo snapshot, an upgrade), in the order they are finished: the monthly update's journal first (it
 /// decides whether apps roll back), then the others', and a cut-off upgrade last (its
 /// way back runs setup over the apps the others put back). Each finds its own journal and does nothing without one. Starting
@@ -1331,7 +1331,7 @@ mod tests {
     }
     #[test]
     fn immich_is_started_again_once_a_drive_is_back() {
-        // The weekly Immich pause leaves a journal when the HDD dropped mid-run; the
+        // The nightly Immich pause leaves a journal when the HDD dropped mid-run; the
         // resume it names is run here with the others.
         assert!(RESUMES.contains(&"nekoserver-immich-resume.service"));
         assert!(include_str!("../../modules/photo_preservation.py")

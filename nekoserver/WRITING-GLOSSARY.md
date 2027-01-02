@@ -67,7 +67,7 @@ A kind of files in a sentence is its card's name: Photos, Films and shows, Music
 | weekly USB copy | The weekly task that copies to the USB backup drive. "The weekly copy" only in a sentence that has just named it | weekly offline backup, weekly USB backup, offline copy, USB photo backup |
 | nightly app backup | The nightly copy of the apps' settings and databases, with Nextcloud's | media apps backup, app backup, nightly app snapshot |
 | music backup | The nightly copy of the music to the media drive | music library backup |
-| photo copy to the media drive | The task that copies Immich's originals. What it made is "the photo copy on the media drive". Weekly on most servers, but a setting can change that, so its name says no schedule | weekly photo copy, weekly photo backup, photo archive (which stays the name of its folder, in the technical guides) |
+| photo copy to the media drive | The task that copies Immich's originals. What it made is "the photo copy on the media drive". Every night on most servers, but a setting can change that, so its name says no schedule | weekly photo copy, weekly photo backup, photo archive (which stays the name of its folder, in the technical guides) |
 | Immich database backup | The task that copies Immich's database (albums, people, faces) to the media drive | photo database copy, Immich database, as the name of a task |
 | monthly check | The task of the 1st of the month: every backup compared, a new snapshot made and one tested. Setup introduces it as "a monthly backup check" | monthly update, monthly maintenance, monthly check and snapshot |
 | file check | Whether stored files are still what was saved: "passed the file check" | fingerprint, integrity check, files intact, checksum check |

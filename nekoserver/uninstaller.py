@@ -1096,11 +1096,17 @@ class Plan:
         return value if isinstance(value, str) and value.startswith(self.data.rstrip('/') + '/') else None
 
     def docker_down(self):
-        """Whether Docker cannot start (docker.service failed: a drive it keeps its data on is
-        missing, say). Asking it then would wait out each call's minute while its socket tries
-        to start it again, and the terminal would stay empty for minutes."""
-        said = self.run(['systemctl', 'show', DOCKER_SERVICE, '--property=ActiveState'], 30)
-        return 'ActiveState=failed' in said.split()
+        """Whether Docker cannot start. Asking it then would wait out each call's minute while
+        its socket tries to start it again, and the terminal would stay empty for minutes.
+        docker.service needs NekoServer's drives (RequiresMountsFor=): with one missing it is
+        never started, so it is "inactive" and never "failed". With every drive there, an
+        inactive Docker starts when it is asked."""
+        said = self.run(['systemctl', 'show', DOCKER_SERVICE, '--property=ActiveState'], 30).split()
+        return 'ActiveState=failed' in said or ('ActiveState=inactive' in said and self.drive_missing())
+
+    def drive_missing(self):
+        """Whether the apps drive or the media drive is not mounted now."""
+        return not all(self.mounted(folder) for folder in (self.data, self.media) if folder)
 
     def compose_projects(self):
         """The apps' Docker projects (neko-jellyfin, neko-immich, ..., and Family Nest's
@@ -1514,8 +1520,8 @@ class Plan:
             )
         if not projects and not networks:
             why = (
-                'Docker cannot start now (docker.service failed: often a drive it keeps its data on is missing), so '
-                'it could not be asked which it has'
+                'Docker cannot start now, often because a drive it keeps its data on is missing, so it could not be '
+                'asked which it has'
                 if shutil.which('docker') and self.docker_down()
                 else no_containers_why()
             )

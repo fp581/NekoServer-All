@@ -30,7 +30,7 @@ Full run with new answers (`choose_backup_times`, guided_setup.py:434):
 | nekoserver-music-backup.timer (if on) | `*-*-* 22:30:00 <zone>` |
 | nekoserver-app-backup.timer | `*-*-* 23:00:00 <zone>` |
 | nekoserver-host-backup.timer | `*-*-* 00:00:00 <zone>` |
-| nekoserver-immich-db-backup.timer | `Mon *-*-* 00:15:00 <zone>` (before 00:45 it lands on the day before: `day_before_if_wrapped`, neko_common.py:1356) |
+| nekoserver-immich-db-backup.timer | `Mon,Tue,Wed,Thu,Fri,Sat *-*-* 20:15:00 <zone>` and `Sun *-*-* 23:30:00 <zone>` (90 minutes before the USB copy, so on the day before: `day_before_if_wrapped`, neko_common.py:1356) |
 | nekoserver-photo-backup.timer | `Mon *-*-* 01:00:00 <zone>` |
 | nekoserver-maintenance.timer | `*-*-01 03:30:00 <zone>` |
 | nekoserver-updates.timer | `Wed *-*-02..31 03:30:00 <zone>` |

@@ -708,7 +708,8 @@ struct Ended {
     reason: String,
     unreadable: Vec<String>,
     unreadable_count: u64,
-    data_added: u64,
+    /// What was sent to the nest, when restic says it.
+    data_sent: Option<u64>,
     files_new: u64,
     /// The files restic read and saved.
     total_files: u64,
@@ -723,7 +724,7 @@ impl Ended {
             reason,
             unreadable: vec![],
             unreadable_count: 0,
-            data_added: 0,
+            data_sent: None,
             files_new: 0,
             total_files: 0,
         }
@@ -1021,7 +1022,7 @@ impl<'a> Backup<'a> {
             reason: String::new(),
             unreadable: vec![],
             unreadable_count: 0,
-            data_added: 0,
+            data_sent: None,
             files_new: 0,
             total_files: 0,
         };
@@ -1048,9 +1049,9 @@ impl<'a> Backup<'a> {
                     ended.unreadable.push(item);
                 }
             }
-            Event::Summary { snapshot_id, data_added, files_new, total_files, .. } => {
+            Event::Summary { snapshot_id, data_sent, files_new, total_files, .. } => {
                 ended.snapshot = snapshot_id;
-                ended.data_added = data_added;
+                ended.data_sent = data_sent;
                 ended.files_new = files_new;
                 ended.total_files = total_files;
             }
@@ -1110,7 +1111,7 @@ impl<'a> Backup<'a> {
             let _ = refresh_snapshots(self.place, &self.invite);
             return Ok(());
         }
-        self.status["last_success"] = json!({"at": super::now(), "snapshot": ended.snapshot, "files_new": ended.files_new, "data_added": ended.data_added});
+        self.status["last_success"] = json!({"at": super::now(), "snapshot": ended.snapshot, "files_new": ended.files_new, "data_sent": ended.data_sent});
         self.status["attempt"] = json!(0);
         self.status["next_retry_at"] = Value::Null;
         self.status["error_kind"] = Value::Null;
@@ -1123,11 +1124,7 @@ impl<'a> Backup<'a> {
         }
         if ended.kind == Kind::Done {
             self.status["unreadable"] = Value::Null;
-            let words = filled(
-                "Backup completed. New data sent: {size}.",
-                &[("size", &super::size_words(ended.data_added))],
-            );
-            self.say("completed", &words)?;
+            self.say("completed", &completed_words(ended.data_sent))?;
         } else {
             self.status["unreadable"] =
                 json!({"count": ended.unreadable_count, "items": ended.unreadable});
@@ -1299,13 +1296,25 @@ impl<'a> Backup<'a> {
 }
 
 /// What a backup that did not fit says last: whose files it left unsaved, by whether
-/// Immich's photos and Nextcloud's files were part of it, and what to do.
+/// Immich's photos and Nextcloud's files were part of it, and what to do. Backing up less is
+/// no advice: the earlier backups at the nest still hold those files and keep their space.
 fn full_advice(app_files: (bool, bool)) -> &'static str {
     match app_files {
-        (true, true) => "Your photos and Nextcloud files were not saved this time. Ask {who} for more space, or untick Photos (Immich) or Nextcloud files on the Family Nest page.",
-        (true, false) => "Your photos were not saved this time. Ask {who} for more space, or untick Photos (Immich) on the Family Nest page.",
-        (false, true) => "Your Nextcloud files were not saved this time. Ask {who} for more space, or untick Nextcloud files on the Family Nest page.",
-        (false, false) => "Ask {who} for more space, or back up fewer folders.",
+        (true, true) => "Your photos and Nextcloud files were not saved this time. Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
+        (true, false) => "Your photos were not saved this time. Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
+        (false, true) => "Your Nextcloud files were not saved this time. Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
+        (false, false) => "Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
+    }
+}
+
+/// What a completed backup says, with how much was sent when restic says it.
+fn completed_words(sent: Option<u64>) -> String {
+    match sent {
+        Some(sent) => filled(
+            "Backup completed. New data sent: {size}.",
+            &[("size", &super::size_words(sent))],
+        ),
+        None => "Backup completed.".to_string(),
     }
 }
 
@@ -2573,18 +2582,25 @@ mod tests {
     }
 
     #[test]
-    fn a_backup_that_did_not_fit_names_the_files_and_what_to_untick() {
-        for (sent, unticks) in [
-            ((true, true), "untick Photos (Immich) or Nextcloud files"),
-            ((true, false), "untick Photos (Immich) on"),
-            ((false, true), "untick Nextcloud files on"),
+    fn a_backup_that_did_not_fit_names_the_files_and_only_what_helps() {
+        for (sent, files) in [
+            (
+                (true, true),
+                "Your photos and Nextcloud files were not saved",
+            ),
+            ((true, false), "Your photos were not saved"),
+            ((false, true), "Your Nextcloud files were not saved"),
+            ((false, false), ""),
         ] {
             let said = full_advice(sent);
-            assert!(said.contains("not saved this time"), "{said}");
-            assert!(said.contains("Ask {who} for more space"), "{said}");
-            assert!(said.contains(unticks), "{said}");
+            assert!(said.starts_with(files), "{said}");
+            assert!(said.contains("Ask {who} for a bigger space"), "{said}");
+            // The earlier backups keep their space, whatever the next one leaves out.
+            assert!(
+                !said.contains("untick") && !said.contains("fewer"),
+                "{said}"
+            );
         }
-        assert!(full_advice((false, false)).contains("fewer folders"));
     }
 
     #[test]
@@ -3521,6 +3537,18 @@ mod tests {
     }
 
     #[test]
+    fn a_completed_backup_says_what_was_sent_only_when_it_is_known() {
+        assert_eq!(
+            completed_words(Some(3_200_000_000)),
+            format!(
+                "Backup completed. New data sent: {}.",
+                super::super::size_words(3_200_000_000)
+            )
+        );
+        assert_eq!(completed_words(None), "Backup completed.");
+    }
+
+    #[test]
     fn a_backup_with_files_skipped_still_counts_as_a_backup() {
         let (root, place, invite) = paired_place("skipped");
         let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
@@ -3530,7 +3558,7 @@ mod tests {
             reason: String::new(),
             unreadable: vec!["/srv/Downloads/part.tmp".into()],
             unreadable_count: 1,
-            data_added: 10,
+            data_sent: Some(10),
             files_new: 1,
             total_files: 0,
         };
@@ -3587,7 +3615,7 @@ mod tests {
             reason: String::new(),
             unreadable: vec!["/srv/photos/a.jpg".into()],
             unreadable_count: 500,
-            data_added: 10,
+            data_sent: Some(10),
             files_new: 1,
             total_files: 100,
         };
@@ -3689,7 +3717,12 @@ mod tests {
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["error_kind"], "storage_full");
         let said = status["message"].as_str().unwrap();
-        assert!(said.contains("Your photos were not saved this time. Ask Grandma's house for more space, or untick Photos (Immich)"), "{said}");
+        assert!(
+            said.contains(
+                "Your photos were not saved this time. Ask Grandma's house for a bigger space."
+            ),
+            "{said}"
+        );
         assert_eq!(status["always_saved"]["snapshot"], "s1");
         assert!(
             status["message"]
@@ -3789,7 +3822,7 @@ mod tests {
             reason: "no route".into(),
             unreadable: vec![],
             unreadable_count: 0,
-            data_added: 0,
+            data_sent: None,
             files_new: 0,
             total_files: 0,
         };
@@ -3999,7 +4032,7 @@ mod tests {
             reason: "connection lost".into(),
             unreadable: vec![],
             unreadable_count: 0,
-            data_added: 0,
+            data_sent: None,
             files_new: 0,
             total_files: 0,
         };
@@ -4036,7 +4069,7 @@ mod tests {
             reason: "connection lost".into(),
             unreadable: vec![],
             unreadable_count: 0,
-            data_added: 0,
+            data_sent: None,
             files_new: 0,
             total_files: 0,
         };

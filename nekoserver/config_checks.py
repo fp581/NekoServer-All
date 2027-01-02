@@ -243,11 +243,13 @@ def check_weekly_copy(opts):
 SETTINGS_BEYOND_TEMPLATE = {
     '': (
         *('locations', 'placement', 'drives', 'media_apps', 'install', 'acceptance_scope'),
-        # setup's own notes: KNOWN_STEPS, installer.RETENTION_REVIEWED, existing_page.ASKED and
+        # setup's own notes: KNOWN_STEPS, installer.RETENTION_REVIEWED and
+        # NIGHTLY_DATABASE_COPIES, existing_page.ASKED and
         # COPIES, and "channel_reviewed", which settings files set up before 1.2.0 still hold
         *(
             'profile_steps_known',
             'retention_reviewed',
+            'nightly_database_copies',
             'channel_reviewed',
             'existing_media_asked',
             'existing_media_copy',

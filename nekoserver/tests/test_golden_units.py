@@ -133,7 +133,7 @@ def before_0480():
 
 def past_midnight():
     """(d) backup_times that cross midnight: the weekly USB copy Sun 00:20 (so the Immich
-    database copy lands on Sat 23:35), the nightly jobs around 23:30 (the host snapshot
+    database copy lands on Sat 22:50), the nightly jobs around 23:30 (the host snapshot
     at 00:30), the monthly check at 05:45 just before night_end_hour 6, an exFAT drive."""
     cfg = base()
     cfg['timezone'] = 'Asia/Jerusalem'
@@ -492,7 +492,7 @@ class GoldenFileTests(unittest.TestCase):
 
     def test_past_midnight(self):
         produced = self.check('past-midnight')
-        self.assertIn('OnCalendar=Sat *-*-* 23:35:00 Asia/Jerusalem', produced['nekoserver-immich-db-backup.timer'])
+        self.assertIn('OnCalendar=Sat *-*-* 22:50:00 Asia/Jerusalem', produced['nekoserver-immich-db-backup.timer'])
         self.assertIn('OnCalendar=Sun *-*-* 00:20:00 Asia/Jerusalem', produced['nekoserver-photo-backup.timer'])
         self.assertIn('OnCalendar=*-*-* 00:30:00 Asia/Jerusalem', produced['nekoserver-host-backup.timer'])
         self.assertIn('OnCalendar=*-*-01 05:45:00 Asia/Jerusalem', produced['nekoserver-maintenance.timer'])

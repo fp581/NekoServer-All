@@ -25,6 +25,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// More than the index and the lists restic may write anew when it cleans up, and much less
+/// than one of the packs (16 MB) an unfinished upload leaves behind.
+const RESTIC_NOTES: u64 = 2_000_000;
+
 fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is set by nest-real-tests.sh"))
 }
@@ -456,6 +460,7 @@ fn a_full_slot_says_so_and_keeps_its_backups() {
         .status()
         .unwrap();
     assert!(status.success());
+    let (_, before) = crate::common::room(&mount).unwrap();
     assert_eq!(
         host::usage(&nest.host, &nest.slot)["nearly_full"],
         true,
@@ -480,13 +485,20 @@ fn a_full_slot_says_so_and_keeps_its_backups() {
         "the failed backup is never a success"
     );
 
-    // The nest's clean-up frees what that upload left behind. The next backup then sends
-    // what the apps need before the rest, which still does not fit.
+    // The nest's clean-up frees all that the upload left behind: the room is what it was
+    // before it. (Not only "more than after it": an upload of which no pack fitted whole
+    // leaves nothing.) The next backup then sends what the apps need before the rest, which
+    // still does not fit.
     let (_, left) = crate::common::room(&mount).unwrap();
     host::maintain(&nest.host, &host::slots(&nest.host)[0]).unwrap();
     let (_, freed) = crate::common::room(&mount).unwrap();
-    eprintln!("free after the failed upload: {left}, after the clean-up: {freed}");
-    assert!(freed > left, "{freed} is not more than {left}");
+    eprintln!(
+        "free before the upload: {before}, after it failed: {left}, after the clean-up: {freed}"
+    );
+    assert!(
+        freed + RESTIC_NOTES >= before,
+        "{freed} is free after the clean-up, not the {before} from before the upload"
+    );
     let lists = nest.base.join("family-ssd/backups/password-lists");
     fs::create_dir_all(&lists).unwrap();
     random_file(&lists.join("list"), 12_000_000);
@@ -599,11 +611,11 @@ fn an_interrupted_upload_is_resumed() {
     job.join().unwrap().unwrap();
     let done = nest.status();
     assert_eq!(done["state"], "completed", "{done}");
-    let added = done["last_success"]["data_added"].as_u64().unwrap();
-    eprintln!("data added by the retry: {added} of 800000000 bytes");
+    let sent = done["last_success"]["data_sent"].as_u64().unwrap();
+    eprintln!("data sent by the retry: {sent} of 800000000 bytes");
     assert!(
-        added < 400_000_000,
-        "the retry sent again what the nest had: {added} bytes"
+        sent < 400_000_000,
+        "the retry sent again what the nest had: {sent} bytes"
     );
 }
 

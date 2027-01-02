@@ -39,7 +39,7 @@ neko_common.py:1398; `NIGHTLY_OFFSETS`, neko_common.py:1335; `DATABASE_BEFORE_US
 | nekoserver-app-backup.timer | modules/app_backup.py:78 | `*-*-* 04:15:00 <zone>`, Persistent=true |
 | nekoserver-host-backup.timer | modules/host_backup.py:250 | `*-*-* 05:15:00 <zone>`, Persistent=true |
 | nekoserver-music-backup.timer | modules/music_backup.py:23 | `*-*-* 03:45:00 <zone>` (only with the music backup on) |
-| nekoserver-immich-db-backup.timer | modules/photo_preservation.py:58 | `Sun *-*-* 02:15:00 <zone>` (weekly schedule, the default: installer.py:256) |
+| nekoserver-immich-db-backup.timer | modules/photo_preservation.py:58 | `*-*-* 01:30:00 <zone>` (one job a night, the default: installer.py:256) |
 | nekoserver-photo-backup.timer | modules/photo_backup.py:317 | `Sun *-*-* 03:00:00 <zone>`, Persistent=true |
 | nekoserver-maintenance.timer | modules/maintenance.py:126 | `*-*-01 02:30:00 <zone>` |
 | nekoserver-updates.timer | modules/maintenance.py:176 | `Wed *-*-02..31 02:30:00 <zone>` |

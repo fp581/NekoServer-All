@@ -4,6 +4,7 @@ copy goes back only into that version, and nobody has to edit a settings file fo
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -98,6 +99,76 @@ class CopiesTests(unittest.TestCase):
         backup = (ROOT / 'runtime/src/backup.rs').read_text()
         self.assertIn(f'"format":"{immich_copies.NOTE_FORMAT}"', backup)
         self.assertIn(f'media.join("backups/{immich_copies.FOLDER}")', backup)
+
+
+class EarlierImmichLeftTests(unittest.TestCase):
+    """The Family Nest answered only after setup had made a new, empty Immich: the photo files
+    came back beside it, and setup says why Immich shows none of them, and what to do."""
+
+    OLD, NEW = '2026-03-01 10:00:00.5+00', '2026-12-28 12:30:00+02'  # when each Immich was set up
+    OLD_DRIVE, NEW_DRIVE = 'a' * 32, 'b' * 32
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.top = Path(folder.name)
+        self.config = {'data_mount': str(self.top / 'data'), 'media_mount': str(self.top / 'media')}
+        self.folder = self.top / 'media/backups/immich-database'
+        self.folder.mkdir(parents=True)
+        self.said = []
+
+    def copy(self, stamp, since, origin):
+        path = self.folder / f'immich-{stamp}.sql'
+        rows = f'0b1e\t2026-12-29 09:00:00+00\tv3.4.3\n0a7c\t{since}\tv3.1.0\n' if since else ''
+        path.write_text(
+            'COPY public.asset (id, "createdAt") FROM stdin;\n0c2d\t2001-01-01 00:00:00+00\n\\.\n'
+            f'COPY public.version_history (id, "createdAt", version) FROM stdin;\n{rows}\\.\n'
+            'COPY public.zzz (id, "createdAt") FROM stdin;\n0c2d\t2001-01-01 00:00:00+00\n\\.\n'
+        )
+        note = {'format': immich_copies.NOTE_FORMAT, 'immich_version': 'v3.4.3', 'origin': origin}
+        path.with_name(path.name + '.json').write_text(json.dumps(note))
+        return path
+
+    def drive_noted(self):
+        """The first backup on the new apps drive has written the drive's id."""
+        record = self.top / 'data' / immich_copies.backup_origin.APPS_RECORD
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({'format': 'neko-origin-v1', 'id': self.NEW_DRIVE, 'since': 0}))
+
+    def left(self, running, code=0):
+        answer = subprocess.CompletedProcess([], code, f'{running}\n', '')
+        self.said.clear()
+        immich_copies.earlier_left(self.config, ['compose'], '/photos', self.said.append, lambda *a, **kw: answer)
+        return self.said
+
+    def test_the_newest_copy_of_the_earlier_immich_is_named(self):
+        self.copy(OLDER, self.OLD, self.OLD_DRIVE)
+        newest = self.copy(NEWER, self.OLD, self.OLD_DRIVE)
+        for _ in ('before the first backup on the new drive', 'after it'):
+            (said,) = self.left(self.NEW)
+            self.assertIn(f'with this copy: {newest} .', said)
+            self.assertIn('does not show your earlier photos, albums and people yet', said)
+            self.assertIn('from 2026-12-20, made by Immich v3.4.3', said)
+            self.assertIn('are in /photos', said)
+            if not (self.top / 'data').exists():
+                self.drive_noted()
+                self.copy('20261229T013000Z', self.NEW, self.NEW_DRIVE)
+        self.assertIn('### Rebuild Immich from the USB drive', (ROOT / 'RECOVERY.md').read_text())
+        # Loaded by hand: the running Immich is the earlier one now.
+        self.assertEqual(self.left(self.OLD), [])
+
+    def test_nothing_is_said_when_it_cannot_be_told_or_was_let_go(self):
+        immich_copies.earlier_left(self.config, ['compose'], '/photos', self.said.append, self.fail)  # no copies
+        self.assertEqual(self.said, [])
+        self.drive_noted()
+        self.copy(NEWER, None, self.OLD_DRIVE)
+        self.assertEqual(self.left(self.NEW), [])
+        self.copy(OLDER, self.OLD, self.OLD_DRIVE)
+        self.assertEqual(self.left('no time'), [])
+        self.assertEqual(self.left(self.NEW, code=1), [])
+        self.assertEqual(len(self.left(self.NEW)), 1)
+        immich_copies.backup_origin.let_go(self.config, {'immich': {self.OLD_DRIVE}})
+        self.assertEqual(self.left(self.NEW), [])
 
 
 if __name__ == '__main__':

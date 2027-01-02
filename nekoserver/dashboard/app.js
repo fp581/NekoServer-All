@@ -331,8 +331,8 @@ const JOB_UNITS = {
   upgrade: 'nekoserver-upgrade-resume.service',
   cards: 'nekoserver-cards.service'
 };
-/* The service a job runs as: the status says (the weekly photo schedule runs the
-   database copy, an upgrade runs as nekoserver-upgrade@<release>), else the usual one. */
+/* The service a job runs as: the status says (one job copies the photos and the
+   database, an upgrade runs as nekoserver-upgrade@<release>), else the usual one. */
 function jobUnit(job) {
   const said = text(job?.unit);
   return /^nekoserver-[A-Za-z0-9@._-]{1,80}\.service$/.test(said) ? said : JOB_UNITS[job?.id] || null;
@@ -908,7 +908,7 @@ function issueCollector() {
   return { rows, add };
 }
 /* The jobs that stop apps for a while, each with the one app it pauses ('' for all): the
- * nightly app backup, the weekly Immich database copy, the weekly USB copy, the monthly
+ * nightly app backup, the nightly Immich database copy, the weekly USB copy, the monthly
  * run, the weekly update night (each app is stopped while its new version goes in), a
  * NekoServer upgrade (its setup restarts the apps) and the weekly and monthly system updates
  * (a new Docker package restarts every app). */
@@ -949,10 +949,10 @@ function alertIssues(s, add) {
     );
   }
 }
-/* An app stopped on purpose: a drive it needs is missing, or the NAS check holds the
- * apps. The collector decides it (collect.rs mark_held) and its drive's alert names the
- * app, so the page shows that one alert, not one "stopped" per app. */
-function heldByDrive(app) {
+/* An app stopped on purpose. A drive it needs is missing or the NAS check holds the apps:
+ * the drive's one alert names them. Or a backup, the monthly check or an update stopped it
+ * for a moment: nothing is said. The collector decides it (collect.rs mark_held). */
+function stoppedOnPurpose(app) {
   return app.held === true;
 }
 function appIssues(s, add) {
@@ -962,7 +962,7 @@ function appIssues(s, add) {
     const st = appState(app);
     // As the collector does, a reading Docker did not answer in time ("unknown") and a
     // health check still starting (an app restarted by a backup or an update) raise nothing.
-    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !heldByDrive(app)) {
+    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !stoppedOnPurpose(app)) {
       add(
         'app:' + app.id,
         filled('{app} · {state}', { app: asGiven(appSpec(app.id, app).name), state: appStateLabel(st) }),
@@ -3274,12 +3274,18 @@ function blockedNext(job) {
 const USB_COMES_BACK =
   'If you lose both the apps drive and the media drive, the USB backup drive brings back the photos and Nextcloud files it copies. ' +
   'It also brings back the list of app passwords and the newest app settings. Those two open with your backup password.';
-/* The USB copy is as old as its last good run: said on its card, so nobody unplugs the drive
- * believing it holds this week's photos. */
+/* After a copy that failed, is overdue or left files out, the newest files are not on the USB
+ * drive: said on its card, so nobody unplugs the drive believing it holds the newest photos. */
 const USB_NOT_YET = 'Photos and files added since the last good backup are not on the USB backup drive yet.';
+/* Whether the last copy left files out. The server says when it copied every file and only
+ * something else is missing (collect.rs, "files_copied"). */
+function usbLacksFiles(job) {
+  return ['fail', 'partial', 'stale'].includes(job.status) && job.files_copied !== true;
+}
 /* Lines under a backup's card saying what it holds, where that is not plain from its name. */
 function backupHolds(job) {
-  return job?.id === 'external' ? [USB_NOT_YET, USB_COMES_BACK] : [];
+  if (job?.id !== 'external') return [];
+  return usbLacksFiles(job) ? [USB_NOT_YET, USB_COMES_BACK] : [USB_COMES_BACK];
 }
 function backupCard(job, fresh) {
   const card = el('article', 'card'),
@@ -4408,7 +4414,7 @@ function nestStatusLines(status) {
 /* What a full or nearly full space says: this home's space at its nest (`mine`), else a
  * family member's space here, which only this server's owner can make bigger. */
 const SPACE_FULL = {
-  mine: 'Your space is full. The last backup did not fit. Ask the nest’s owner for a bigger space, or choose less under What is backed up, and when.',
+  mine: 'Your space is full. The last backup did not fit. Ask the nest’s owner for a bigger space.',
   named:
     '{name}’s space is full. Their last backup did not fit. Make the space bigger under Change size or delete, and tell them the new size.',
   unnamed:
@@ -4424,8 +4430,8 @@ const SPACE_NEARLY_FULL = {
 /* A slot's use. This home measures only what it sent (`at_least`: nearly full from 90%);
  * the nest measures the slot itself (from 95%). `full`: the last backup did not fit, so
  * "Full" is said, never a percentage alone. `slot`: a family member's space on this server,
- * or null for this home's own space at its nest. */
-function nestUsage(usage, words, slot = null) {
+ * or null for this home's own space at its nest. `said`: the card says already that it is full. */
+function nestUsage(usage, words, slot = null, said = false) {
   const u = object(usage);
   const name = text(object(slot).name);
   const whose = firstOf(
@@ -4436,7 +4442,7 @@ function nestUsage(usage, words, slot = null) {
     'unnamed'
   );
   const nodes = [];
-  if (u.full === true) {
+  if (u.full === true && !said) {
     nodes.push(el('p', 'reason', filled(SPACE_FULL[whose], { name: asGiven(name) })));
   }
   if (!numeric(u.percent)) {
@@ -4565,20 +4571,13 @@ function nestBackupCard(c) {
       )
     );
   }
-  const saved = object(status.always_saved);
-  if (numeric(saved.at) && saved.at > (lastAt || 0)) {
-    card.append(
-      el(
-        'p',
-        'reason',
-        filled(
-          'Your space was too full for everything. The backup of {when} saved only what your apps need to come back, not your photos or other files. See Always included below.',
-          { when: when(saved.at) }
-        )
-      )
-    );
+  // The message of a backup that did not fit says all of it: that the space is full, what was
+  // saved separately, and what to do (nest/client.rs failed_with).
+  const saidFull = status.state === 'failed' && status.error_kind === 'storage_full' && !!text(status.message);
+  if (!saidFull) {
+    card.append(...nestSavedOnlyLine(status, lastAt));
   }
-  card.append(...nestUsage(object(status.usage), nestUsedWords(object(status.usage), nest)));
+  card.append(...nestUsage(object(status.usage), nestUsedWords(object(status.usage), nest), null, saidFull));
   const run = keyed(
     button('Back up now', () => void askFor(c, 'nest-backup'), 'button small'),
     'nest-backup'
@@ -4606,6 +4605,19 @@ function nestBackupCard(c) {
   }
   card.append(nestShareHelp(nest, check), nestVisibleHelp(nest));
   return card;
+}
+/* The line for a backup that had room only for what the apps need to come back: shown while
+   that backup is newer than the last complete one. */
+function nestSavedOnlyLine(status, lastAt) {
+  const saved = object(status.always_saved);
+  if (!numeric(saved.at) || saved.at <= (lastAt || 0)) {
+    return [];
+  }
+  const words = filled(
+    'Your space was too full for everything. The backup of {when} saved only what your apps need to come back, not your photos or other files. See Always included below.',
+    { when: when(saved.at) }
+  );
+  return [el('p', 'reason', words)];
 }
 /* How much of this home's space at its nest is used, as the last backup measured it. */
 function nestUsedWords(used, nest) {
@@ -10658,7 +10670,7 @@ const GUIDES = {
   updates: {
     title: 'App updates and the monthly check',
     intro:
-      'Every day, NekoServer looks for new app versions. Each one waits a few days, then installs on the weekly update night, one app at a time, after a snapshot of that app. On the 1st, the monthly check compares every backup copy and tests that a snapshot restores. It updates nothing.',
+      'Every day, NekoServer looks for new app versions. Each one waits a few days, then installs on the weekly update night, one app at a time, after a snapshot of that app. On the 1st, the monthly check compares every backup copy and tests that a snapshot restores. Your apps are offline meanwhile, for 20 minutes or longer. It updates nothing.',
     steps: [
       'App updates on the Updates page shows each app’s version, what is waiting and when it installs. Update now and Install at the next update night take the same steps: a snapshot, the update, a check, and an attempt to restore the previous version if the check fails.',
       'An app is offline for a few minutes while it updates. If an update fails and the previous version is restored, the app runs that version, and NekoServer tries the update again next week.',

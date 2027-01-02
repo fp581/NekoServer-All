@@ -24,7 +24,8 @@ sys.path.insert(0, str(ROOT))
 
 import backup_plan  # noqa: E402
 import installer  # noqa: E402
-from modules import app_backup, host_backup, storage  # noqa: E402
+from modules import app_backup, host_backup, maintenance, storage  # noqa: E402
+from translatable import counted  # noqa: E402
 
 COUNTED = ('app_backup', 'host_backup')
 
@@ -51,8 +52,8 @@ class CountTests(unittest.TestCase):
         # Also when the settings name no count at all.
         self.assertEqual(app_backup.keep_snapshots({}), 3)
         self.assertEqual((backup_plan.DEFAULT, backup_plan.LEAST, backup_plan.MOST), (3, 1, 7))
-        # The weekly Immich database copies stay 4 and the monthly snapshots 3.
-        self.assertEqual((config['photos']['database_keep'], config['maintenance']['keep_snapshots']), (4, 3))
+        # About a week of nightly Immich database copies, and 3 monthly snapshots.
+        self.assertEqual((config['photos']['database_keep'], config['maintenance']['keep_snapshots']), (7, 3))
 
     def test_setup_takes_one_to_seven_and_refuses_the_rest_in_plain_words(self):
         for group in COUNTED:
@@ -318,10 +319,10 @@ class TableTests(unittest.TestCase):
         )
         self.assertEqual((app['covers'], app['covers_days']), ('about the last 3 nights, when every backup runs', 3))
         self.assertEqual(rows['host_backup']['when'], 'every night at 05:15')
-        self.assertEqual(rows['photo_archive']['when'], 'every week, Sunday at 03:00')
-        self.assertEqual(rows['photo_database']['when'], 'every week, Sunday at 02:15')
+        for key in ('photo_archive', 'photo_database'):
+            self.assertEqual(rows[key]['when'], 'every night at 01:30')
         self.assertEqual(
-            (rows['photo_database']['kept'], rows['photo_database']['covers_days']), ('the newest 4 weekly copies', 28)
+            (rows['photo_database']['kept'], rows['photo_database']['covers_days']), ('the newest 7 nightly copies', 7)
         )
         self.assertEqual(
             (rows['monthly']['when'], rows['monthly']['covers_days']), ('every month, on the 1st at 02:30', 90)
@@ -339,8 +340,8 @@ class TableTests(unittest.TestCase):
         rows = self.rows(config)
         self.assertEqual(rows['app_backup']['when'], 'every night at 01:00')
         self.assertEqual(rows['host_backup']['when'], 'every night at 02:00')
-        self.assertEqual(rows['photo_archive']['when'], 'every week, Wednesday at 23:30')
-        self.assertEqual(rows['photo_database']['when'], 'every week, Wednesday at 22:45')
+        for key in ('photo_archive', 'photo_database'):
+            self.assertEqual(rows[key]['when'], 'every night at 22:15, but on Wednesday at 22:00')
         self.assertEqual(rows['monthly']['when'], 'every month, on the 1st at 05:00')
 
     def test_three_backups_are_three_backups_not_three_days(self):
@@ -352,6 +353,15 @@ class TableTests(unittest.TestCase):
         backup_plan.note_earlier(config)
         row = self.rows(config)['app_backup']
         self.assertEqual((row['covers'], row['covers_days']), ('as far back as the first backup', None))
+
+    def test_the_monthly_snapshots_are_said_as_kept_one_per_month(self):
+        """A second snapshot of a month takes the place of the first (maintenance.rs one_per_month),
+        so "the newest 3 snapshots" would be untrue; and the apps are offline while it is made."""
+        said = counted(3, maintenance.MONTHLY_KEEPS)
+        self.assertIn('the newest complete snapshot of each of the last 3 months', said)
+        for text in (said, counted(1, maintenance.MONTHLY_KEEPS), maintenance.MONTHLY_KEEPS_ALL):
+            self.assertIn('Your apps are offline meanwhile, for 20 minutes or longer', text)
+        self.assertIn('one snapshot per month, the newest', self.rows(template())['monthly']['note'])
 
     def test_the_count_field_is_only_on_the_two_counted_backups(self):
         """The 1-to-7 count is never offered for the photo archive, the database
@@ -375,7 +385,7 @@ class TableTests(unittest.TestCase):
         for group in COUNTED:
             backup_plan.set_count(config, group, 1)
         self.assertEqual({key: row for key, row in self.rows(config).items() if key not in COUNTED}, others)
-        self.assertEqual((config['photos']['database_keep'], config['maintenance']['keep_snapshots']), (4, 3))
+        self.assertEqual((config['photos']['database_keep'], config['maintenance']['keep_snapshots']), (7, 3))
         field = rows['app_backup']['field']
         self.assertEqual(
             (field['value'], field['least'], field['most'], field['default'], field['earlier'], field['review']),
