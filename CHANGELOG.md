@@ -4,8 +4,6 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag.
 
-## v2.0.1
-
 - **A rebuilt server gets its apps back in one setup run**: on a new apps drive, setup finds the backups of your old server (on the media drive, from a Family Nest or on the USB backup drive) and asks once whether to bring your apps back as they were. It then puts back the app logins, the download VPN, every app's settings and lists from the same night, your photos, Immich's albums and people, and Nextcloud. It says how far it is while it works, goes on where it stopped after a power cut, and ends by saying what came back and what did not. It never restores anything when nobody is at the terminal.
 - **Old apps can take the place of empty ones**: when the Family Nest answered only after setup had started the apps, or you started with empty apps by mistake, setup asks once whether to put the old apps back. What the apps have now is set aside, never deleted.
 - **Setup asks less on a rebuilt server**: it takes each app's old login from the encrypted list, and it offers no download sources when Prowlarr came back with its own.
