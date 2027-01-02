@@ -563,15 +563,26 @@ class DashboardPageTests(unittest.TestCase):
         """The weekly USB copy carries the newest app settings; its card on the Backups page
         says what the USB drive brings back after losing both drives."""
         usb, nightly = page(('backupHolds', {'id': 'external'}), ('backupHolds', {'id': 'applications'}))
-        newer, comes_back = usb
+        (comes_back,) = usb
         self.assertIn('the newest app settings', comes_back)
         self.assertIn('the list of app passwords', comes_back)
         self.assertIn('open with your backup password', comes_back)
-        # The copy is as old as its last good run: the card says so, before anyone unplugs the drive.
-        self.assertEqual(
-            newer, 'Photos and files added since the last good backup are not on the USB backup drive yet.'
-        )
         self.assertEqual(nightly, [])
+
+    def test_the_usb_copy_says_new_files_are_missing_only_when_they_are(self):
+        """After a copy that failed, is overdue or left files out, the card says so, before anyone
+        unplugs the drive. Not after a good copy, nor when only a database copy is missing."""
+        missing = 'Photos and files added since the last good backup are not on the USB backup drive yet.'
+        for state, said in (
+            ({'status': 'fail'}, True),
+            ({'status': 'stale'}, True),
+            ({'status': 'partial'}, True),
+            ({'status': 'partial', 'files_copied': True}, False),
+            ({'status': 'pass'}, False),
+        ):
+            with self.subTest(state):
+                [lines] = page(('backupHolds', {'id': 'external', **state}))
+                self.assertEqual(missing in lines, said)
 
     def test_once_backups_have_run_the_one_still_to_run_is_no_first_run(self):
         """Once backups have passed, a check still to come (such as the monthly one) does not

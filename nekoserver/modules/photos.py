@@ -268,9 +268,10 @@ def localize_manifest(content):
 GPU_DEVICE = Path('/dev/dri')
 # Immich's own Compose file is used as downloaded; this addition, read with it everywhere
 # (neko_common.compose_image_override, the runtime's update), gives each of its services
-# the setting every other app has: no program in it can gain rights after it starts.
+# the setting every other app has: no program in it can gain rights after it starts. Its
+# database also gets an init process, as Nextcloud's has (nextcloud.model says why).
 HARDENING = 'security.yaml'
-IMMICH_SERVICES = ('immich-server', 'immich-machine-learning', 'redis', 'database')
+IMMICH_SERVICES = ('immich-server', 'immich-machine-learning', 'redis', immich_copies.IMMICH_DATABASE)
 
 
 def hardening():
@@ -278,6 +279,8 @@ def hardening():
     lines = ['services:']
     for service in IMMICH_SERVICES:
         lines += [f'  {service}:', '    security_opt:', '      - no-new-privileges=true']
+        if service == immich_copies.IMMICH_DATABASE:
+            lines.append('    init: true')
     return '\n'.join(lines) + '\n'
 
 
@@ -598,9 +601,10 @@ def installed(ctx, ver, folders):
     immich_folders_back(upload, db, ctx.log)
     compose_up(base, 'Immich', ctx.log, 1200)
     ctx.log(
-        f'Immich is running. It keeps your photos in {upload}. A weekly copy of them goes to {archive}, a separate folder: a '
+        f'Immich is running. It keeps your photos in {upload}. A nightly copy of them goes to {archive}, a separate folder: a '
         'photo deleted in Immich stays in that copy.'
     )
+    immich_copies.earlier_left(cfg, base, upload, ctx.log)
 
 
 def run(context):

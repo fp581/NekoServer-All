@@ -32,6 +32,7 @@ import tarfile
 import time
 
 import backup_origin
+import bring_back_journal
 import guided_setup
 from neko_common import (
     checked_run,
@@ -108,11 +109,10 @@ RESTORE_FAILED = (
     'went wrong: {why}.'
 )
 EARLIER_LEFT = (
-    'Nextcloud: the media drive also holds a backup of your earlier Nextcloud, from {date}. Setup did not bring it back, '
-    'because a new Nextcloud is already set up on this server. The accounts, calendars, contacts and shares from before are '
-    'missing in the new one. Files that a restore brought back are in {files}. To bring the rest back, follow "Nextcloud\'s '
-    'database" in RECOVERY.md, with this copy: {copy} . If you do not need it, press "Delete old backups" on the '
-    "dashboard's Backups page."
+    'Nextcloud: the media drive also holds a backup of your earlier Nextcloud, from {date}. The Nextcloud here is a new '
+    'one: the accounts, calendars, contacts and shares from before are missing in it. Files that a restore brought back are '
+    'in {files}. {next} To put it back by hand, follow "Nextcloud\'s database" in RECOVERY.md, with this copy: {copy} . If '
+    'you do not need it, press "Delete old backups" on the dashboard\'s Backups page.'
 )
 DOWNLOADING = '{app}: downloading the app. This can take a while on a slow connection.'
 DAMAGED = (
@@ -862,6 +862,9 @@ def earlier_left(config, base, log, run=subprocess.run):
     one, as when a Family Nest answered only after setup had installed a new one: `offered`
     brings a backup back only where no Nextcloud is. Not for backups the owner let go, nor
     once that database was loaded by hand (the running Nextcloud then has its install time)."""
+    about = bring_back_journal.about_earlier(config, bring_back_journal.NEXTCLOUD)
+    if not about:
+        return
     _, let_go = backup_origin.released(config, 'nextcloud')
     nights = [
         (path, manifest)
@@ -880,6 +883,7 @@ def earlier_left(config, base, log, run=subprocess.run):
                     EARLIER_LEFT,
                     date=shown(manifest['created_at']),
                     files=technical(str(cloud_files(config))),
+                    next=about,
                     copy=technical(str(copy)),
                 )
             )

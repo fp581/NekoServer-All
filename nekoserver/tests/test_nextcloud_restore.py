@@ -770,11 +770,16 @@ class EarlierNextcloudLeftTests(unittest.TestCase):
             self.assertIn(f'with this copy: {newest / "nextcloud.sql"} .', said)
             self.assertIn('accounts, calendars, contacts and shares from before are missing', said)
             self.assertIn(str(server.files), said)
+            self.assertIn(nextcloud_restore.bring_back_journal.ASKS_ABOUT_IT, said)
             # The section it names is there.
             self.assertIn("### Nextcloud's database", (ROOT / 'RECOVERY.md').read_text())
             # Loaded by hand: the running Nextcloud is the earlier one now, and the backup of
             # the empty one beside it is nothing to bring back.
             self.assertEqual(self.said(server, self.OLD), [])
+            # While setup brings it back, that is said instead.
+            journal = nextcloud_restore.bring_back_journal.Journal(server.config)
+            journal.extend({'nextcloud': nextcloud_restore.bring_back_journal.ASIDE})
+            self.assertEqual(self.said(server, self.NEW), [])
 
     def test_nothing_is_said_without_an_earlier_nextcloud_or_when_it_cannot_be_told(self):
         with tempfile.TemporaryDirectory() as tmp:

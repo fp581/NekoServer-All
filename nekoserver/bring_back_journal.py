@@ -28,6 +28,14 @@ PHOTOS, IMMICH, NEXTCLOUD = 'photos', 'immich', 'nextcloud'
 VPN_NEEDED = 'vpn_needed'
 
 
+REPLACE_ASKED = 'replace_asked'  # the question of app_replace.py was answered, and is not asked again
+# What setup does about an older Immich or Nextcloud beside a new one (left_aside).
+ASKS_ABOUT_IT = (
+    'Setup asks whether to put the earlier one in the place of the new one, once this server has made its first nightly '
+    'backup. Run  sudo bash install.sh  in a terminal on the server then.'
+)
+ASKED_ALREADY = 'Setup asked about your old apps once, and does not ask again.'
+
 # The records a part was brought back, or tried, in by this run: its last screen sums that up.
 WORKED_ON = set()
 
@@ -93,3 +101,12 @@ class Journal:
 
     def save(self):
         atomic_json(self.path, self.saved)
+
+
+def about_earlier(config, part):
+    """What setup does about the earlier Immich or Nextcloud a backup holds, beside the one that
+    runs here. None while setup is bringing it back: that is said then."""
+    journal = Journal(config)
+    if journal.state(part) in UNFINISHED | {ASIDE}:
+        return None
+    return ASKED_ALREADY if journal.fact(REPLACE_ASKED) else ASKS_ABOUT_IT

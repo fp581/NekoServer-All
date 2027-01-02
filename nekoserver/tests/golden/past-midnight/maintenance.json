@@ -1,5 +1,5 @@
 {
-  "project_name": "NekoServer v2.0.0",
+  "project_name": "NekoServer v2.0.1-rc.1",
   "timezone": "Asia/Jerusalem",
   "data_mount": "/srv/nekoserver",
   "media_mount": "/mnt/nekoserver-media",
@@ -149,7 +149,7 @@
     "archive_interval_minutes": 10080,
     "archive_min_age_seconds": 600,
     "backup_schedule": "weekly",
-    "database_keep": 4
+    "database_keep": 7
   },
   "profiles": {
     "foundation": [

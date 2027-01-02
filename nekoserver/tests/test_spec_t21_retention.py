@@ -147,7 +147,7 @@ class RetentionTests(unittest.TestCase):
         self.assertIn('if is_dump(app, &name)', pruning)
         self.assertRegex(self.functions[('backup', 'is_dump')], r'strip_prefix\(app\)')
         self.assertNotIn('keep_snapshots', pruning)
-        self.assertIn('a.number("db-keep", 4)', self.functions[('backup', 'preservation')])
+        self.assertIn('a.number("db-keep", 7)', self.functions[('backup', 'preservation')])
 
     def test_every_place_the_backup_code_deletes_is_a_known_one(self):
         deleting = re.compile(r'\b(remove_file|remove_dir_all|remove_dir|remove_snapshot)\(')

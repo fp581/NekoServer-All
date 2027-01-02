@@ -2184,6 +2184,24 @@ class DockerDownTests(unittest.TestCase):
         self.assertEqual((plan.compose_projects(), plan.docker_networks()), ([], []))
         self.assertIn('Docker cannot start now', plan.describe({'apps'}))
 
+    def test_a_docker_never_started_for_a_missing_drive_is_not_asked_either(self):
+        """Without its drive docker.service is not started at all: "inactive", never "failed"."""
+        real_run = self.system.run
+
+        def run(argv, timeout=0):
+            if argv[:3] == ['systemctl', 'show', 'docker.service']:
+                return 'ActiveState=inactive\n'
+            return real_run(argv, timeout)
+
+        self.system.run = run
+        plan = self.system.plan()
+        self.assertFalse(plan.docker_down())  # every drive is there: it starts when it is asked
+        with mock.patch.object(plan, 'mounted', side_effect=lambda folder: folder != plan.media):
+            self.assertTrue(plan.docker_down())
+            self.system.calls.clear()
+            self.assertEqual((plan.compose_projects(), plan.docker_networks()), ([], []))
+        self.assertFalse(any(c[0] == 'docker' for c in self.system.calls))
+
     def test_a_docker_its_socket_starts_again_does_not_stop_the_removal(self):
         self.docker_failed = True
         real_call = self.system.call

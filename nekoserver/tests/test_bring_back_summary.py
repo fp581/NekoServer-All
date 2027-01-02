@@ -50,6 +50,17 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(bring_back_summary.lines(self.config), [])
         self.assertEqual(bring_back_summary.for_page(self.config), [])
 
+    def test_the_dashboard_reads_the_record_by_the_names_setup_writes(self):
+        rust = (ROOT / 'runtime/src/waiting_apps.rs').read_text()
+        facts = (
+            steps.VPN_NEEDED,
+            bring_back_summary.immich_restore.WAITED,
+            bring_back_summary.nextcloud_anew.WAITED,
+            bring_back_summary.nextcloud_anew.WITHOUT_FILES,
+        )
+        for name in (steps.FILE, steps.FORMAT, steps.BACK, *steps.UNFINISHED, *facts):
+            self.assertIn(f'"{name}"', rust)
+
     def test_what_came_back_is_said_with_its_date(self):
         self.journal({steps.LOGINS: [steps.BACK], steps.VPN: [steps.BACK], 'sonarr': [steps.BACK]})
         self.assertEqual(

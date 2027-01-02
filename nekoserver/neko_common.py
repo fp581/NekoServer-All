@@ -46,7 +46,7 @@ def command_failed(argv, said):
     )
 
 
-VERSION = '2.0.0'
+VERSION = '2.0.1-rc.1'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -3052,8 +3052,9 @@ WEEKDAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 DAILY_DEFAULT = '04:15'  # the media apps' snapshot; the other nightly jobs keep their distance from it
 WEEKLY_DAY_DEFAULT, WEEKLY_DEFAULT = 'Sun', '03:00'  # the USB copy of the photos and Nextcloud files
 # How the photo originals and Immich's database are copied (photos.backup_schedule):
-# "weekly", one weekly job before the USB copy, or "legacy", an archive every few minutes
-# and a nightly database copy. A settings file without the switch gets the template's.
+# "weekly", one job each night for both (its name is from when it ran once a week), or
+# "legacy", an archive every few minutes and a nightly database copy. A settings file
+# without the switch gets the template's.
 PHOTO_SCHEDULE_DEFAULT = 'weekly'
 
 
@@ -3066,13 +3067,16 @@ def photo_schedule(config):
 MONTHLY_DEFAULT = '02:30'  # the monthly check on the 1st, and the weekly app updates
 # How far from the daily time each nightly job starts (minutes), so they never start in
 # the same minute: the music copy first, then the app snapshot, then this PC's own
-# settings. The Immich database copy of the old daily photo schedule goes two hours before.
-NIGHTLY_OFFSETS = {'music': -30, 'app': 0, 'host': 60, 'photo_database': -120, 'cards': 120}
+# settings. The Immich database copy goes first (01:30 by default), before the Family Nest's
+# backup (02:00 unless changed), which takes it along with the photos.
+NIGHTLY_OFFSETS = {'music': -30, 'app': 0, 'host': 60, 'photo_database': -165, 'cards': 120}
 # The backup cards go an hour after the last of them (this PC's settings), so the
 # copy onto a card never waits for the jobs' lock behind a nightly backup.
-# In the weekly photo schedule the Immich database copy goes just before the USB copy,
-# which takes it along (Sunday 02:15 before 03:00).
-DATABASE_BEFORE_USB = 45
+# On the USB copy's day the Immich database copy goes before it instead: the USB copy takes
+# it along (Sunday 01:30 before 03:00).
+DATABASE_BEFORE_USB = 90
+# How many of these copies are kept (photos.database_keep): one a night, so about a week.
+DATABASE_KEEP_DEFAULT = 7
 # ASCII: in Python \d is any Unicode digit, and a time written in other digits
 # (Arabic-Indic, say) would reach the timers' OnCalendar, which systemd cannot read.
 TIME_OF_DAY = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d', re.ASCII)
@@ -3162,16 +3166,16 @@ def earlier_past_clock_change(day, time, offset, zone, today=None):
 
 
 def database_offset(day, time, zone, today=None):
-    """Minutes from the USB copy (weekday `day` at `time`) to its Immich database copy: 45
+    """Minutes from the USB copy (weekday `day` at `time`) to its Immich database copy: 90
     before it, or earlier still when that time is skipped by a clock change in `zone`. The
-    copy would be skipped that week and the USB drive would get the week-old one (Sunday
-    02:15, before the default 03:00, becomes 01:45 in New York or Berlin)."""
+    copy would be skipped that day and the USB drive would get an older one (Sunday 01:30,
+    before the default 03:00, becomes 00:45 in London)."""
     return earlier_past_clock_change(day, time, -DATABASE_BEFORE_USB, zone, today)
 
 
 # The Immich database copy's time in the older settings template, which nobody was
 # asked about: on those servers it is still written in the settings, as
-# photos.database_backup_time, and is skipped by the clock change like the one above.
+# photos.database_backup_time, and stands for no choice.
 DATABASE_TIME_BEFORE_0_48 = '02:15'
 
 
@@ -3227,10 +3231,9 @@ def _own_time(config, section, key, default):
 def job_times(config):
     """When each scheduled job runs, as its timer is written: app (the media apps'
     snapshot), music, host (this PC's own settings), cards (the backup cards),
-    photo_database (the daily Immich database copy of the old photo schedule),
-    photo_database_weekly and
-    photo_database_weekly_day (the same copy just before the USB copy: the day before it
-    when the 45 minutes cross midnight), usb_day and usb (the USB copy), monthly (the
+    photo_database (the nightly Immich database copy), photo_database_weekly and
+    photo_database_weekly_day (the same copy before the USB copy, on its day: the day before it
+    when the 90 minutes cross midnight), usb_day and usb (the USB copy), monthly (the
     monthly check and the weekly app updates). From "backup_times" when setup asked for
     them, else from each job's own older setting, so an older server keeps its times."""
     chosen = backup_times(config)
@@ -3245,15 +3248,18 @@ def job_times(config):
                     days=listed(WEEKDAYS, 'or'),
                 )
             )
+        app = _own_time(config, 'app_backup', 'time', DAILY_DEFAULT)
+        usb = _own_time(config, 'photos', 'backup_time', WEEKLY_DEFAULT)
         database = _own_time(config, 'photos', 'database_backup_time', DATABASE_TIME_BEFORE_0_48)
         weekly, weekly_day = database, day
         if database == DATABASE_TIME_BEFORE_0_48:
-            # The old default, not a time a person chose: moved like the one derived
-            # from "backup_times" below, so the USB copy never takes a week-old one.
-            offset = earlier_past_clock_change(day, database, 0, host_timezone(config))
-            weekly, weekly_day = minutes_later(database, offset), day_before_if_wrapped(day, database, offset)
+            # The old default, not a time a person chose: worked out like the one from
+            # "backup_times" below, so the USB copy and the Family Nest take a new one.
+            database = minutes_later(app, NIGHTLY_OFFSETS['photo_database'])
+            offset = database_offset(day, usb, host_timezone(config))
+            weekly, weekly_day = minutes_later(usb, offset), day_before_if_wrapped(day, usb, offset)
         return {
-            'app': _own_time(config, 'app_backup', 'time', DAILY_DEFAULT),
+            'app': app,
             'music': _own_time(config, 'music', 'backup_time', '03:45'),
             'host': _own_time(config, 'host_backup', 'time', '05:15'),
             'cards': minutes_later(
@@ -3263,7 +3269,7 @@ def job_times(config):
             'photo_database_weekly': weekly,
             'photo_database_weekly_day': weekly_day,
             'usb_day': day,
-            'usb': _own_time(config, 'photos', 'backup_time', WEEKLY_DEFAULT),
+            'usb': usb,
             'monthly': _own_time(config, 'maintenance', 'time', MONTHLY_DEFAULT),
         }
     before_usb = database_offset(chosen['weekly_day'], chosen['weekly'], host_timezone(config))

@@ -1508,6 +1508,30 @@ mod tests {
             .iter()
             .any(|a| a["id"] == "app:sonarr" && a["level"] == "critical"));
     }
+    /// The readings of one night, a minute apart: is a message due, and after which one?
+    #[test]
+    fn a_job_that_stops_an_app_sends_nothing_unless_the_app_stays_down() {
+        // `job`: how many readings see the job at work; the app is down in all of them.
+        let first_message = |job: usize| {
+            let (mut state, mut down) = (json!({}), Value::Null);
+            (0..30).find(|minute| {
+                let now = 2000. + 60. * *minute as f64;
+                let by_jobs: &[&str] = if *minute < job { &["sonarr"] } else { &[] };
+                let mut s = snapshot(now, json!([]));
+                s["applications"] = json!([{"id":"sonarr","name":"Sonarr","state":"exited"}]);
+                down = crate::job_pause::mark(&mut s["applications"], &down, by_jobs, now);
+                s["alerts"] = crate::collect::alerts(&s);
+                let (next, events) = plan(&s, &state, now, 180, 43200);
+                state = next;
+                !events.is_empty()
+            })
+        };
+        assert_eq!(first_message(30), None, "the job is at work all the time");
+        // The last reading with the job is the tenth (9); two minutes to settle, then the
+        // alert (12) and its three minutes.
+        assert_eq!(first_message(10), Some(15));
+        assert_eq!(first_message(0), Some(3), "no job: as before");
+    }
     #[test]
     fn an_app_whose_answer_is_not_known_yet_has_not_recovered() {
         // A missing or null "responding" (no current check, or the app restarted since

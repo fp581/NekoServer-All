@@ -3,7 +3,9 @@ pub(crate) use crate::common::APPS;
 use crate::{
     backup_here::{self, Earlier},
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
+    job_pause,
     origin::RESTORED_BY_HAND,
+    waiting_apps,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
     Args, VERSION,
 };
@@ -1124,7 +1126,7 @@ fn chosen_app(cfg: &Value, selected: &[&str], app: &str) -> bool {
         || (app == "nextcloud" && cfg["nextcloud"]["enabled"] == true)
 }
 /// The Compose service that is `app` itself (Immich's server, beside its database).
-fn compose_service(app: &str) -> &str {
+pub(crate) fn compose_service(app: &str) -> &str {
     if app == "immich" {
         "immich-server"
     } else {
@@ -1920,8 +1922,8 @@ fn job_row(
         return json!({"id":key,"name":name,"status":"disabled","last_success":job.success,"last_attempt":job.start,"timer":job.timer,"reason":why,"restore":[]});
     }
     let (state, reason) = job.verdict(now);
-    // The service that does the work, for the page's log commands (the weekly photo
-    // schedule's, an upgrade's own instance).
+    // The service that does the work, for the page's log commands (the one job of the
+    // photos and the database, an upgrade's own instance).
     let mut row = json!({"id":key,"name":name,"status":state,"last_success":job.success,"last_attempt":job.start,"timer":job.timer,"reason":reason,"restore":restore_tests(cfg,key),"unit":format!("{}.service", job.unit)});
     job.mark(&mut row, state, away);
     let journal = Path::new(common::journal("maintenance"));
@@ -2014,15 +2016,15 @@ impl JobSeen {
         (now, ok, look): (f64, bool, bool),
         (key, unit, base_max): (&'static str, &'static str, f64),
     ) -> JobSeen {
-        let weekly =
+        // One job a night for both (its name in the settings is from when it was weekly).
+        let one_photo_job =
             cfg["photos"]["backup_schedule"] == "weekly" && ["archive", "database"].contains(&key);
-        let report_key = if weekly { "database" } else { key };
-        let unit = if weekly {
+        let report_key = if one_photo_job { "database" } else { key };
+        let unit = if one_photo_job {
             "nekoserver-immich-db-backup"
         } else {
             unit
         };
-        let max = job_max(cfg, key, weekly, base_max);
         let mut saved = if ok {
             common::json(
                 &Path::new(text(&cfg["data_mount"]))
@@ -2057,6 +2059,11 @@ impl JobSeen {
         let start = num(&saved["started_at"], 0.0, now + 60.0);
         // Never succeeded: due one interval (plus a day) after its schedule was set up.
         let installed = timer_installed_at(&unit);
+        let max = if one_photo_job {
+            photo_job_max(installed, now)
+        } else {
+            job_max(cfg, key, base_max)
+        };
         let mut timer = timer_of(&unit);
         // A failed monthly check's next night comes before next month's run.
         if key == "maintenance" {
@@ -2067,7 +2074,7 @@ impl JobSeen {
             // A run with no start time can't be judged as fresh.
             start.as_f64().is_none_or(|t| now - t > max)
         } else {
-            let weekly = weekly || ["updates", "external"].contains(&key);
+            let weekly = ["updates", "external"].contains(&key);
             // A run done in part ran too (the settings backup with Steam open, say): the
             // job is not overdue, and its own reason stays on the card.
             let partial = common::shown_time(&saved["last_partial"], now).as_f64();
@@ -2169,6 +2176,9 @@ impl JobSeen {
         if key == "external" && state == "fail" && usb_was_away(&self.saved) {
             row["usb_away"] = json!(true);
         }
+        if key == "external" && state == "partial" && every_file_copied(&self.saved["missing"]) {
+            row["files_copied"] = json!(true);
+        }
         // Said to the page too, so the page needs no rule of its own (it would list the
         // upgrade's schedule as off after every upgrade that worked).
         if !scheduled(key) {
@@ -2239,11 +2249,23 @@ fn restart_done(saved: &mut Value, booted: f64) {
     }
     saved["missing"] = json!(left);
 }
+/// How long (seconds) a job that runs every night may go without a success.
+const NIGHTLY_MAX: f64 = 172800.0;
+/// The same for one that ran once a week.
+const WEEKLY_MAX: f64 = 864000.0;
+/// How long (seconds) the photos' and the database's one job may go without a success. Up to
+/// 2.0.0 it ran once a week, so for the first nights of a schedule just written (`installed`)
+/// a copy made the week before is not overdue.
+fn photo_job_max(installed: Option<f64>, now: f64) -> f64 {
+    if installed.is_some_and(|at| now - at <= NIGHTLY_MAX) {
+        WEEKLY_MAX
+    } else {
+        NIGHTLY_MAX
+    }
+}
 /// How long (seconds) job `key` may go without a success before it is overdue.
-fn job_max(cfg: &Value, key: &str, weekly: bool, base_max: f64) -> f64 {
-    if weekly {
-        864000.0
-    } else if key == "archive" {
+fn job_max(cfg: &Value, key: &str, base_max: f64) -> f64 {
+    if key == "archive" {
         cfg["photos"]["archive_interval_minutes"]
             .as_u64()
             .filter(|v| (15..=10080).contains(v))
@@ -2640,6 +2662,16 @@ fn with_full_usb_advice(key: &str, said: String) -> String {
     } else {
         said
     }
+}
+/// Whether an incomplete weekly USB copy (`missing`, its report) copied every photo and
+/// file, so that only something else is missing: a database copy, say.
+fn every_file_copied(missing: &Value) -> bool {
+    let none = |key: &str| missing[key].as_u64() == Some(0);
+    none("in_use")
+        && none("unsupported_names")
+        && missing["no_room"].as_u64().unwrap_or(0) == 0
+        && missing["files"].as_array().is_some_and(Vec::is_empty)
+        && missing["source"].is_null()
 }
 /// "3 files were not copied (2 in use, 1 with a name the USB drive cannot store; …)".
 pub(crate) fn partial_reason(missing: &Value) -> String {
@@ -3520,14 +3552,17 @@ fn docker_down_advice(apps: &[&str], command: &str) -> String {
         ],
     )
 }
-/// Marks the apps stopped on purpose (`held`), so the page says the drive's one alert
-/// instead of one "stopped" per app: decided here, once.
+/// Marks the apps stopped on purpose (`held`), for a drive, by a job at work or until the
+/// person did something (waiting_apps.rs), so the page says the one alert about that, or
+/// nothing, instead of one "stopped" per app: decided here, once.
 fn mark_held(s: &mut Value) {
     apps_without_docker(s);
     let held: Vec<Value> = held_apps(s).iter().map(|a| a["id"].clone()).collect();
     if let Some(apps) = s["applications"].as_array_mut() {
         for a in apps {
-            let on_hold = held.contains(&a["id"]);
+            let on_hold = held.contains(&a["id"])
+                || a[job_pause::PAUSED] == true
+                || a[waiting_apps::WAITS_FOR].is_string();
             a["held"] = json!(on_hold);
         }
     }
@@ -3694,7 +3729,8 @@ fn this_pc_zone(localtime: &Path, etc_timezone: &Path) -> Option<String> {
 /// else (setup says it once, before the choice is made).
 const SAME_DRIVE: &str = "One drive holds the apps, your files and their backups. The backups protect you from a mistake, like a deleted or changed file, but not from losing that drive. Add a second drive for the backups, or a USB drive for the weekly copy, and run setup again.";
 /// What a drive's "unavailable" alert says, by its status. `stopped`: the apps it
-/// stopped, named first so the page shows them before "Show more" ("" for none).
+/// stopped, named first so the page shows them before "Show more". With none, nothing is
+/// said of stopped apps: one that uses an Extra drive can still run (drive_state_alert).
 /// A drive whose status is "wrong_drive" is connected and mounted, but is not the one
 /// setup chose: a reformat gives a drive a new identity, a replaced drive has another,
 /// or another part of the drive is mounted there. "Reconnect it" could not help there;
@@ -3704,9 +3740,9 @@ fn unavailable_detail(status: &str, stopped: &[&str]) -> String {
     let apps = listed(stopped, How::And);
     let named: &crate::words::Named = &[("apps", &apps), ("steps", &WRONG_DRIVE_STEPS)];
     let sentence = match (status == "wrong_drive", stopped.is_empty()) {
-        (true, true) => "A different drive is connected in its place, or this drive was reformatted or replaced. The apps that use it are stopped so nothing is saved on the wrong drive. {steps}",
+        (true, true) => "A different drive is connected in its place, or this drive was reformatted or replaced. {steps}",
         (true, false) => "A different drive is connected in its place, or this drive was reformatted or replaced. Stopped so nothing is saved on the wrong drive: {apps}. {steps}",
-        (false, true) => "The drive is not plugged in, or your server can't open it. The apps that use it are stopped so nothing is saved in its place. Connect it again. The apps then start automatically within a minute. If they don't, restart your server.",
+        (false, true) => "The drive is not plugged in, or your server can't open it. Connect it again. If your apps still can't use it after a minute, restart your server.",
         (false, false) => "The drive is not plugged in, or your server can't open it. Stopped until it is connected again, so nothing is saved in its place: {apps}. Connect it again. The apps then start automatically within a minute. If they don't, restart your server.",
     };
     filled(sentence, named)
@@ -3764,7 +3800,8 @@ pub(crate) fn alerts(s: &Value) -> Value {
     load_alerts(&mut out, s);
     nas_hold_alert(&mut out, s, &held, named);
     for a in s["applications"].as_array().into_iter().flatten() {
-        if !held_rows.iter().any(|h| h["id"] == a["id"]) {
+        let held = held_rows.iter().any(|h| h["id"] == a["id"]);
+        if !held && a[job_pause::PAUSED] != true {
             app_alert(&mut out, a);
         }
     }
@@ -4826,6 +4863,10 @@ fn nas_hold_alert(out: &mut Alerts, s: &Value, held: &[&str], named: bool) {
 }
 /// An app that stopped, is unhealthy or does not answer.
 fn app_alert(out: &mut Alerts, a: &Value) {
+    if let Some((title, detail)) = waiting_apps::said(a) {
+        out.add(format!("app:{}", text(&a["id"])), "warning", title, &detail);
+        return;
+    }
     if [
         "exited",
         "restarting",
@@ -5199,6 +5240,9 @@ fn held_elsewhere(s: &Value) -> Vec<String> {
     found
 }
 fn vpn_alerts(out: &mut Alerts, s: &Value) {
+    if waiting_apps::for_the_vpn(&s["applications"]) {
+        return;
+    }
     let stopped = s["applications"].as_array().into_iter().flatten().any(|a| {
         a["id"] == "qbittorrent"
             && !["running", "restarting", "created"].contains(&text(&a["state"]))
@@ -5250,18 +5294,25 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
-/// What to do about a change that stopped half way.
+/// What to do about a change that stopped half way, by the drives it needs. The Drives page
+/// lets a person press Retry only while every one of them can be used (app.js stuckBox).
 const STOPPED_CHANGE: &str = "Open the Drives page and choose Retry. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.";
-/// STOPPED_CHANGE, after a sentence for each drive the change needs that is away (`stuck`,
-/// as storage.rs gives it).
+const STOPPED_CHANGE_DRIVE_AWAY: &str = "Connect the drive that this change needs, then open the Drives page and choose Retry. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.";
+const STOPPED_CHANGE_RESTART: &str = "Restart your server. As it starts, NekoServer finishes the change or undoes it. Until then, app updates, the NekoServer upgrade and adding apps wait for it.";
+/// A sentence for each drive the change needs that is away (`stuck`, as storage.rs gives
+/// it), then what to do.
 fn stopped_change_detail(stuck: &Value) -> String {
-    let mut detail: Vec<String> = stuck["needs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(needed_drive_away)
-        .collect();
-    detail.push(STOPPED_CHANGE.to_string());
+    let needs = stuck["needs"].as_array().map_or(&[][..], Vec::as_slice);
+    let away: Vec<&str> = needs.iter().filter_map(|n| n["away"].as_str()).collect();
+    let to_do = if away.is_empty() {
+        STOPPED_CHANGE
+    } else if away.iter().all(|a| *a == crate::storage::AWAY_RESTART) {
+        STOPPED_CHANGE_RESTART
+    } else {
+        STOPPED_CHANGE_DRIVE_AWAY
+    };
+    let mut detail: Vec<String> = needs.iter().filter_map(needed_drive_away).collect();
+    detail.push(to_do.to_string());
     detail.join(" ")
 }
 /// Why a drive a stopped change needs can't be used now, None when it is there.
@@ -5645,7 +5696,16 @@ pub fn run(a: &Args) -> Result<()> {
     history.push(json!({"at":now,"cpu":host["cpu_percent"],"memory":host["memory_percent"],"temperature":host["temperature"]}));
     let report = media_report(&cfg, now, ok);
     let away = away_drive(ok, media_ok);
-    let (apps, containers, services) = applications(&cfg, report.as_ref(), ok.then_some(data));
+    let (mut apps, containers, services) = applications(&cfg, report.as_ref(), ok.then_some(data));
+    let by_jobs = if ok {
+        job_pause::stopped_by_jobs(data)
+    } else {
+        vec![]
+    };
+    let apps_down = job_pause::mark(&mut apps, &previous["apps_down"], &by_jobs, now);
+    if ok {
+        waiting_apps::mark(&mut apps, data);
+    }
     let silent = apps
         .as_array()
         .into_iter()
@@ -5830,7 +5890,7 @@ pub fn run(a: &Args) -> Result<()> {
     if ok && ssd()["status"] == "mounted" {
         kept = save_state(
             &internal,
-            &json!({"cpu":cpu,"history":result["history"],"smart":cache,"docker_silent_since":silent_since}),
+            &json!({"cpu":cpu,"history":result["history"],"smart":cache,"docker_silent_since":silent_since,"apps_down":apps_down}),
         );
         if let Err(e) = &kept {
             unwritable(&mut result, &e.to_string());
@@ -6803,12 +6863,14 @@ mod change_alert_tests {
         };
         assert_eq!(needing(Value::Null), STOPPED_CHANGE);
         for (away, said) in [
-            ("missing", "Extra drive d3 is not connected. Open"),
-            ("other", "A different drive is connected in place of Extra drive d3. Open"),
-            ("restart", "Extra drive d3 is connected again, but your server can't use it until you restart it. Open"),
+            ("missing", "Extra drive d3 is not connected. Connect"),
+            ("other", "A different drive is connected in place of Extra drive d3. Connect"),
+            ("restart", "Extra drive d3 is connected again, but your server can't use it until you restart it. Restart your server."),
         ] {
             assert!(needing(json!(away)).starts_with(said), "{away}");
         }
+        // Retry is grey until the restart, so it is not what the alert asks for.
+        assert!(!needing(json!("restart")).contains("Retry"));
         let media = json!({"generated_at": 1e6, "media_change": {"state": "partial", "message": "x", "at": 1e6}});
         assert_eq!(
             raised(media),
@@ -8633,6 +8695,29 @@ mod os_tests {
         );
     }
     #[test]
+    fn an_incomplete_usb_copy_tells_whether_every_file_was_copied() {
+        let report = |change: Value| {
+            let mut missing = json!({"in_use": 0, "unsupported_names": 0, "files": []});
+            for (key, value) in change.as_object().unwrap() {
+                missing[key] = value.clone();
+            }
+            missing
+        };
+        assert!(every_file_copied(&report(
+            json!({"database": "No Nextcloud database copy was made this week"})
+        )));
+        for left_out in [
+            json!({"in_use": 1}),
+            json!({"unsupported_names": 2}),
+            json!({"no_room": 1}),
+            json!({"files": ["alice/open.docx"]}),
+            json!({"source": "The Nextcloud files folder is missing"}),
+        ] {
+            assert!(!every_file_copied(&report(left_out.clone())), "{left_out}");
+        }
+        assert!(!every_file_copied(&Value::Null));
+    }
+    #[test]
     fn partial_backup_is_a_warning_without_its_file_names() {
         let reason = partial_reason(
             &json!({"in_use":1,"unsupported_names":1,"files":["alice/open.docx","bob/a:b.txt"]}),
@@ -9513,6 +9598,11 @@ mod user_panel_tests {
         mark_held(&mut s);
         assert_eq!(s["applications"][0]["held"], false);
         assert!(alerts(&s).to_string().contains("app:jellyfin"));
+        // Stopped by a job at work: held, so the page lists no stopped app of its own.
+        s["applications"][0][job_pause::PAUSED] = json!(true);
+        mark_held(&mut s);
+        assert_eq!(s["applications"][0]["held"], true);
+        assert!(!alerts(&s).to_string().contains("app:jellyfin"));
     }
     #[test]
     fn a_failing_drive_says_so_and_to_move_it_while_it_works() {
@@ -10602,14 +10692,19 @@ mod split_helpers {
         assert_eq!(job_status(&json!({"status": "pass"}), true), "partial");
 
         let every = |minutes: u64| json!({"photos": {"archive_interval_minutes": minutes}});
-        assert_eq!(job_max(&every(60), "archive", true, 100.0), 864000.0);
-        assert_eq!(job_max(&every(60), "archive", false, 100.0), 7200.0);
-        assert_eq!(job_max(&every(60), "archive", false, 1e6), 1e6);
+        assert_eq!(job_max(&every(60), "archive", 100.0), 7200.0);
+        assert_eq!(job_max(&every(60), "archive", 1e6), 1e6);
         // Out of the setting's range (15 minutes to a week): the job's own limit.
-        assert_eq!(job_max(&every(10), "archive", false, 100.0), 100.0);
-        assert_eq!(job_max(&every(10081), "archive", false, 100.0), 100.0);
-        assert_eq!(job_max(&every(15), "archive", false, 100.0), 1800.0);
-        assert_eq!(job_max(&every(60), "music", false, 100.0), 100.0);
+        assert_eq!(job_max(&every(10), "archive", 100.0), 100.0);
+        assert_eq!(job_max(&every(10081), "archive", 100.0), 100.0);
+        assert_eq!(job_max(&every(15), "archive", 100.0), 1800.0);
+        assert_eq!(job_max(&every(60), "music", 100.0), 100.0);
+        // The nightly copy of the photos and the database: overdue after two nights, but not
+        // on the day its schedule took the place of the weekly one.
+        let now = 100.0 * 86400.0;
+        assert_eq!(photo_job_max(Some(now - 3600.0), now), WEEKLY_MAX);
+        assert_eq!(photo_job_max(Some(now - 3.0 * 86400.0), now), NIGHTLY_MAX);
+        assert_eq!(photo_job_max(None, now), NIGHTLY_MAX);
 
         let none = json!({});
         assert_eq!(
@@ -10666,7 +10761,7 @@ mod job_pins {
         let report = |key: &str, saved: Value| {
             fs::write(jobs.join(format!("{key}.json")), saved.to_string()).unwrap()
         };
-        // The weekly photo schedule: the archive's row reads the database job's report,
+        // One job for the photos and the database: the archive's row reads the database job's report,
         // and names its unit.
         report(
             "database",
@@ -11735,6 +11830,22 @@ mod missing_drive_tests {
                 {"unit": "nekoserver-gateway-lan.service", "name": "Home network gateway (HTTPS)",
                  "enabled": true, "active": "failed"}],
             "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": DOCKER_DOWN}]})
+    }
+    /// An Extra drive pulled out leaves the app that uses it running: the alert must not
+    /// say that it is stopped.
+    #[test]
+    fn a_missing_drive_calls_no_app_stopped_that_still_runs() {
+        for status in ["missing", "wrong_drive"] {
+            assert!(!unavailable_detail(status, &[]).contains("topped"));
+            assert!(unavailable_detail(status, &["Immich"]).contains("Immich"));
+        }
+        let shown = alerts(&json!({
+            "storage": [{"id": "d3", "name": "Extra drive d3", "status": "missing", "apps": ["immich"]}],
+            "applications": [{"id": "immich", "name": "Immich", "state": "running"}]}));
+        let detail = text(&shown[0]["detail"]);
+        assert!(detail.contains("can't reach their files"), "{detail}");
+        assert!(detail.contains("Immich"), "{detail}");
+        assert!(!detail.contains("stopped"), "{detail}");
     }
     /// The drill: with the media drive out, Home led with "Shared folders (Samba) is not
     /// running", and the drive, its cause, came after it and the gateway.

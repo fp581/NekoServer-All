@@ -25,10 +25,10 @@ import nextcloud_restore
 import questions
 import snapshot_restore
 from bring_back_journal import ASIDE, IMMICH, LOGINS, NEXTCLOUD, PHOTOS, PLACING, UNFINISHED, VPN, WAITING, WITHOUT
+from bring_back_journal import REPLACE_ASKED as ASKED
 from neko_common import app_named, cloud_files, immich_wanted, media_services, nextcloud_enabled
 from translatable import filled, listed, technical
 
-ASKED = 'replace_asked'  # in the journal: the question was answered, and is not asked again
 REPLACING = 'replacing'  # the parts that take the place of data here
 STAMP = 'aside'  # when: it ends the names of the folders the data is set aside in
 FILES_TOO = 'nextcloud_files_aside'  # Nextcloud's files folder is set aside as well

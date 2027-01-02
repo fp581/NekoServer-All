@@ -1228,7 +1228,7 @@ const QUIESCED: Option<u64> = None;
 /// The archive copy. `settle`: files changed this recently (seconds) wait for the next
 /// run, as they may still be being written; None while Immich is stopped (nothing can
 /// be writing them then), so every original is copied. `list`: write the inventory of
-/// live files (the weekly run's first pass, with Immich still running, leaves it to the
+/// live files (the nightly run's first pass, with Immich still running, leaves it to the
 /// second).
 fn archive_with(
     source: &Path,
@@ -2956,7 +2956,7 @@ static USB_DUMPS: std::sync::LazyLock<u64> =
     std::sync::LazyLock::new(|| usb_keeps("database_copies"));
 /// Weekly Nextcloud database copies kept on the HDD and on the USB drive.
 const CLOUD_DUMPS: u64 = 4;
-/// An app whose database the weekly jobs copy: Immich (its own weekly job) and
+/// An app whose database the jobs copy: Immich (its own nightly job) and
 /// Nextcloud (the weekly USB job, before it copies).
 struct DumpKind {
     /// The file name prefix, the Compose project (neko-<app>) and the note's version key.
@@ -3255,7 +3255,7 @@ fn believable_dumps(mut dumps: Vec<String>, now: f64) -> (Vec<String>, Vec<Strin
     fine.reverse();
     (fine, future)
 }
-/// `<app>-<UTC stamp>.sql`: a weekly database copy of that app (Immich, Nextcloud; the
+/// `<app>-<UTC stamp>.sql`: a database copy of that app (Immich, Nextcloud; the
 /// stamp sorts by time).
 pub(crate) fn is_dump(app: &str, name: &str) -> bool {
     name.strip_prefix(app)
@@ -4502,9 +4502,9 @@ fn recovery_lock_within(
         }
     })
 }
-/// `coordinate` for what needs only the SSD: starting Immich again after its weekly
+/// `coordinate` for what needs only the SSD: starting Immich again after its nightly
 /// pause. Immich and the lock live on the SSD, so a HDD that dropped out (the likeliest
-/// reason a weekly run failed part-way) must not keep Immich stopped until next week.
+/// reason a run failed part-way) must not keep Immich stopped until the next one.
 fn coordinate_data(cfgpath: &Path, data: &Path) -> Result<fs::File> {
     guard_data(cfgpath, data)?;
     ssd_takes_writes(data)?;
@@ -5247,8 +5247,8 @@ fn prune_dumps_of(
             counted(
                 removed.len(),
                 &Forms::new(
-                    "Deleted {count} old weekly database copy from {folder}.",
-                    "Deleted {count} old weekly database copies from {folder}."
+                    "Deleted {count} old database copy from {folder}.",
+                    "Deleted {count} old database copies from {folder}."
                 ),
                 &[("folder", &Technical(folder.display()))]
             )
@@ -5372,11 +5372,11 @@ impl Integrity {
         }
     }
 }
-/// An app a weekly backup pauses for a moment: its Compose project, the services that
+/// An app a backup pauses for a moment: its Compose project, the services that
 /// write its files (the database and Redis keep running: the dump needs the database),
 /// the journal that names what was stopped, and the service that starts it again.
 ///
-/// The weekly Immich backup stops Immich's writers, so its photo copy and its database
+/// The nightly Immich backup stops Immich's writers, so its photo copy and its database
 /// copy are of one point in time (a restore from them never lists a photo it has no file
 /// for, nor leaves out one it has); the weekly USB copy of Nextcloud's files does the
 /// same (see paused_cloud). The journal is written before anything is stopped, so a
@@ -5653,7 +5653,7 @@ pub(crate) fn say_paused(app: &Paused, stopped: &[(String, String)]) {
         )
     );
 }
-/// The weekly Immich backup: photos copied to the HDD, then Immich paused for the last
+/// The nightly Immich backup: photos copied to the HDD, then Immich paused for the last
 /// photos and the database copy, then started again: always, also when stopping it, the
 /// copy or the dump failed. The first pass, with Immich still running, copies nearly
 /// everything new (files still changing wait), so the pause only copies what came in
@@ -5737,7 +5737,7 @@ pub fn monthly_archive_check(
     println!("Photo backup: every copy on the media drive was compared with its checksum.");
     Ok(listed)
 }
-/// After the Immich pause, which also ran ExecStopPost: start what a cut-off weekly run
+/// After the Immich pause, which also ran ExecStopPost: start what a cut-off run
 /// left stopped. Nothing to do (no lock waited for) without a journal.
 /// Only the SSD is checked (Immich needs nothing else): this also runs when the HDD
 /// dropped out mid-run, and drive-return runs it again once the HDD is back.
@@ -5801,7 +5801,7 @@ fn live_files_drive_present(app: &Paused, cfg: &Value) -> Result<()> {
             Error::new(&filled(sentence, &[("app", &app.name), ("error", &e)]))
         })
 }
-/// The weekly database copy, made while Immich is paused: kept on the SSD and the HDD,
+/// The nightly database copy, made while Immich is paused: kept on the SSD and the HDD,
 /// the newest `keep` in each.
 fn keep_dump(data: &Path, media: &Path, created: &Path, keep: u64) -> Result<()> {
     let target = media.join("backups/immich-database").join(
@@ -5810,7 +5810,7 @@ fn keep_dump(data: &Path, media: &Path, created: &Path, keep: u64) -> Result<()>
             .ok_or_else(|| Error::new("NekoServer couldn't tell the name of the database copy"))?,
     );
     describe_dump(created, &data.join("compose/immich/.env"))?;
-    // Without the pruning, weekly dumps would pile up forever on both drives. The SSD is
+    // Without the pruning, the dumps would pile up forever on both drives. The SSD is
     // pruned first, so a full or missing HDD never leaves its copies to fill the SSD.
     let newest = created.file_name().and_then(std::ffi::OsStr::to_str);
     prune_dumps(&data.join("backups/immich-database"), keep, newest)?;
@@ -5856,7 +5856,7 @@ pub fn preservation(a: &Args) -> Result<()> {
     };
     let _recovery = recorded(a, name, coordinate_data(&cfg, &data))?;
     let _lock = common::lock(Path::new("/run/nekoserver-photo-preservation.lock"))?;
-    // Immich left stopped by a weekly run that was cut off is started again first; it
+    // Immich left stopped by a run that was cut off is started again first; it
     // needs only the SSD, so a HDD still missing fails the run after that, not before.
     // One that does not start is the report's reason.
     let resumed = resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()));
@@ -5868,7 +5868,7 @@ pub fn preservation(a: &Args) -> Result<()> {
         let archive_dir = common::relative(&a.value("archive-dir", "photos/archive"))?;
         let archive = media.join(archive_dir);
         let min_age = a.number("min-age", 600)?;
-        let keep = a.number("db-keep", 4)?;
+        let keep = a.number("db-keep", 7)?;
         // Where setup put Immich's photos (the SSD or the media drive, "locations").
         let library = common::photo_library(&common::json(&cfg, 64000))?;
         // Every copy is compared by checksum only in the monthly run (monthly_archive_check).
@@ -11503,7 +11503,7 @@ mod tests {
         assert_eq!(kept, ["400000000-0", "500000000-0", "600000000-0"]);
         let _ = fs::remove_dir_all(root);
     }
-    /// Docker as the weekly Immich backup sees it, recording what was done.
+    /// Docker as the nightly Immich backup sees it, recording what was done.
     #[derive(Default)]
     struct FakeImmich {
         running: std::cell::RefCell<Vec<(String, String)>>,
@@ -11835,7 +11835,7 @@ mod tests {
             )
         })
     }
-    /// Immich lives on the SSD only. Its resume after the weekly pause (the job's
+    /// Immich lives on the SSD only. Its resume after the nightly pause (the job's
     /// ExecStopPost, the boot service, drive-return) checks only the SSD, so a HDD that
     /// dropped out mid-run does not keep Immich stopped for days. That SSD check is as
     /// strict as the full one, Btrfs subvolume included.
@@ -11893,7 +11893,7 @@ mod tests {
             !body.contains("open_job(") && !body.contains("coordinate(&"),
             "{body}"
         );
-        // The next weekly run starts Immich again before it checks the HDD.
+        // The next run starts Immich again before it checks the HDD.
         let run = &source[source.find("pub fn preservation(").unwrap()..];
         let resumed = run.find("resume_immich(").unwrap();
         assert!(run.find("coordinate_data(").unwrap() < resumed);

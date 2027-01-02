@@ -427,7 +427,7 @@ your photos and files to the backup.
 **Always included.** Besides your photos, files and folders, every backup takes what the apps need to come
 back on a new server, from the media drive, as far as this server has them: the list of app
 passwords, with the download VPN's file and login (`backups/password-lists`, sealed with your backup password), the nightly backup
-of the apps' settings (`backups/media-applications`), Immich's weekly database copies
+of the apps' settings (`backups/media-applications`), Immich's nightly database copies
 (`backups/immich-database`: albums, people, faces) and Nextcloud's nightly backup
 (`backups/nextcloud-nightly`: its settings, program and database). They go along even when
 you choose nothing else, and count toward your space. The page lists them with their size.
@@ -453,7 +453,7 @@ Some failures are not tried again, because waiting changes nothing. They are sho
 
 | The page says | What to do |
 | --- | --- |
-| **Your space at the nest is full. This backup didn't fit in the … GB that *name* gives you. Your earlier backups are not affected …** | Ask the nest's owner for a bigger space (see [Making a space bigger, or deleting it](#making-a-space-bigger-or-deleting-it)), or back up less: untick **Photos (Immich)** or **Nextcloud files**, or take folders off the list. The message says when your photos or files were not saved. Nothing already on the nest is touched. When it says what the apps need was saved on its own, a new server can still bring the apps back. |
+| **Your space at the nest is full. This backup didn't fit in the … GB that *name* gives you. Your earlier backups are not affected …** | Ask the nest's owner for a bigger space (see [Making a space bigger, or deleting it](#making-a-space-bigger-or-deleting-it)), then press **Back up now**. Backing up less does not help by itself: the earlier backups at the nest still hold those files and keep their space. The message says when your photos or files were not saved. Nothing already on the nest is touched. When it says what the apps need was saved on its own, a new server can still bring the apps back. |
 | **The nest refused your server's login or key** | The space was deleted or the invite changed. Ask the nest's owner for a new invite. |
 | **The nest can't find your space right now** | The space was deleted, or its drive is not connected at the nest. Before anything else, ask the nest's owner whether their page says **Its drive is not connected** for your space: a space made again is empty. |
 

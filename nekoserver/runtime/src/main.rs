@@ -19,6 +19,7 @@ mod heartbeat;
 mod home_address;
 mod host_snapshot;
 mod inventory;
+mod job_pause;
 mod ledger;
 mod live;
 #[cfg(test)]
@@ -48,6 +49,7 @@ mod system_update;
 mod testkit;
 mod updates;
 mod usb_app_settings;
+mod waiting_apps;
 mod words;
 use common::{Error, Result};
 use nest::kit;

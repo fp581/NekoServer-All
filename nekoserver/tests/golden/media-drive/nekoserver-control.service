@@ -4,10 +4,10 @@ After=systemd-modules-load.service
 StartLimitIntervalSec=0
 [Service]
 Type=simple
-ExecStartPre=/usr/local/lib/nekoserver-dashboard/v2.0.0/nekoserver-runtime control --await-drives --config /etc/nekoserver-dashboard/config.json
+ExecStartPre=/usr/local/lib/nekoserver-dashboard/v2.0.1-rc.1/nekoserver-runtime control --await-drives --config /etc/nekoserver-dashboard/config.json
 TimeoutStartSec=120
-ExecStart=/usr/local/lib/nekoserver-dashboard/v2.0.0/nekoserver-runtime control --no-lights --no-fans --config /etc/nekoserver-dashboard/config.json
-ExecStopPost=/usr/local/lib/nekoserver-dashboard/v2.0.0/nekoserver-runtime control --restore
+ExecStart=/usr/local/lib/nekoserver-dashboard/v2.0.1-rc.1/nekoserver-runtime control --no-lights --no-fans --config /etc/nekoserver-dashboard/config.json
+ExecStopPost=/usr/local/lib/nekoserver-dashboard/v2.0.1-rc.1/nekoserver-runtime control --restore
 TimeoutStopSec=600
 Restart=always
 RestartSec=3
