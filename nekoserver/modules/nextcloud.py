@@ -1029,7 +1029,9 @@ def run(ctx):
         data = Path(config['data_mount'])
         folder = safe_path(data / DEFINITION)
         app_replace.make_room(ctx, 'nextcloud')
-        waiting = nextcloud_anew.nobody_there(ctx)
+        manifest, env = folder / COMPOSE_FILE, folder / '.env'
+        base = compose_base(manifest, env) if manifest.is_file() and env.is_file() else None
+        waiting = nextcloud_anew.nobody_there(ctx, base)
         if waiting:
             return waiting
         return app_replace.or_put_back(ctx, 'nextcloud', lambda: installed(ctx, opts, folder))

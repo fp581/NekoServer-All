@@ -168,18 +168,35 @@ class NextcloudAnewTests(unittest.TestCase):
 
     def test_with_nobody_there_the_new_nextcloud_is_stopped_and_not_left_running(self):
         """People would add to it what the old database then replaces."""
-        self.assertIsNone(nextcloud_anew.nobody_there(self.server.ctx))  # nothing waits
+        self.assertIsNone(nextcloud_anew.nobody_there(self.server.ctx, BASE, self.postgres))  # nothing waits
         self.installed()
         with (
             mock.patch.object(nextcloud_anew.app_replace, 'stopped') as stopped,
             mock.patch.object(nextcloud_anew.guided_setup, 'interactive', return_value=False) as interactive,
         ):
-            self.assertEqual(nextcloud_anew.nobody_there(self.server.ctx)['status'], 'needs_setup')
-            stopped.assert_called_once_with('nextcloud')
+            for base in (BASE, None):
+                self.assertEqual(
+                    nextcloud_anew.nobody_there(self.server.ctx, base, self.postgres)['status'], 'needs_setup'
+                )
+            self.assertEqual(stopped.call_args_list, [mock.call('nextcloud')] * 2)
             interactive.return_value = True
-            self.assertIsNone(nextcloud_anew.nobody_there(self.server.ctx))
+            self.assertIsNone(nextcloud_anew.nobody_there(self.server.ctx, BASE, self.postgres))
         step = inspect.getsource(nextcloud_step.run)
-        self.assertLess(step.index('nobody_there(ctx)'), step.index('or_put_back('))
+        self.assertLess(step.index('nobody_there(ctx, base)'), step.index('or_put_back('))
+
+    def test_with_nobody_there_a_nextcloud_people_use_goes_on(self):
+        self.installed()
+        self.postgres.people = 1
+        with (
+            mock.patch.object(nextcloud_anew.app_replace, 'stopped') as stopped,
+            mock.patch.object(nextcloud_anew.guided_setup, 'interactive', return_value=False),
+        ):
+            silent = mock.Mock(side_effect=OSError('docker does not answer'))
+            self.assertEqual(nextcloud_anew.nobody_there(self.server.ctx, BASE, silent)['status'], 'needs_setup')
+            self.assertIsNone(nextcloud_anew.nobody_there(self.server.ctx, BASE, self.postgres))
+        stopped.assert_not_called()
+        self.assertEqual(steps.Journal(self.config).state(steps.NEXTCLOUD), steps.HAS_DATA)
+        self.assertIn(nextcloud_anew.IN_USE, self.server.said)
 
     def test_a_new_nextcloud_people_use_is_never_replaced(self):
         self.installed()

@@ -193,13 +193,26 @@ def image(config, asked):
     return f'nextcloud:{major(copy)}-apache' if copy and free else asked
 
 
-def nobody_there(ctx):
+def nobody_there(ctx, base, run=subprocess.run):
     """The step's result in a run with nobody at the terminal, while the old database still waits
     to be loaded; else None. The new Nextcloud is stopped, not left running: what people add to it
-    would not be in the old one that takes its place."""
+    would not be in the old one that takes its place. One that people use already goes on, and so
+    does one whose database can't say. `base`: its docker compose command, or None when it is not
+    installed yet."""
     if not coming_back(ctx.config) or guided_setup.interactive(ctx):
         return None
-    app_replace.stopped(NEXTCLOUD)
+    journal = Journal(ctx.config)
+    in_use = False
+    if base and journal.state(NEXTCLOUD) == WAITING:
+        try:
+            in_use = used(Postgres(base, DATABASE, DATABASE, run))
+        except app_restore.FAILURES:
+            in_use = None
+    if in_use:
+        left_as_it_is(ctx, journal)
+        return None
+    if in_use is False:
+        app_replace.stopped(NEXTCLOUD)
     return {'status': 'needs_setup', 'reason': ONLY_WITH_YOU}
 
 
@@ -207,6 +220,12 @@ def used(postgres):
     """Someone uses the new Nextcloud: it has more accounts than the one setup made, or someone
     signed in to it."""
     return int(postgres.psql(DATABASE, ['-At', '-c', USED])) > 0
+
+
+def left_as_it_is(ctx, journal):
+    """People use the new Nextcloud: never replaced without the question about that (app_replace.py)."""
+    journal.set(NEXTCLOUD, HAS_DATA)
+    ctx.log(IN_USE)
 
 
 def bring_back_into(ctx, base, status, run=subprocess.run):
@@ -262,8 +281,7 @@ def restore(ctx, journal, copy, app):
     postgres.start(app_named(NEXTCLOUD))
     if journal.state(NEXTCLOUD) == WAITING:
         if used(postgres):
-            journal.set(NEXTCLOUD, HAS_DATA)  # never replaced without the question about that (app_replace.py)
-            ctx.log(IN_USE)
+            left_as_it_is(ctx, journal)
             return None
         waiting = wait_for_files(config, journal)
         if waiting:
