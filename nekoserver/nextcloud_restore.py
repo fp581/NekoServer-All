@@ -35,6 +35,7 @@ import backup_origin
 import bring_back_journal
 import guided_setup
 from neko_common import (
+    atomic_json,
     checked_run,
     cloud_files,
     compose_services,
@@ -66,6 +67,7 @@ ENV = 'compose/nextcloud/.env'
 MANAGED = 'compose/nextcloud/managed.json'
 PINS = 'compose/nextcloud/maintenance-images.json'  # the monthly update's image IDs (sha256:...)
 STAGING = '.nextcloud-restoring'  # under the data SSD: the restore is put together here
+LOADED = 'loaded.json'  # in it, once the database is loaded and Nextcloud can start
 WWW_DATA = 33
 # Nextcloud's own folder in its files folder, named by its instance id (backup.rs nextcloud_internal).
 OWN_FOLDER = re.compile(r'appdata_([a-z0-9]{2,40})')
@@ -660,6 +662,22 @@ def switched(data, stage):
         os.rename(stage / part, live)
 
 
+def cut_off(data):
+    """A restore was cut off after its folders were switched in, and before its database was loaded
+    and ready: Nextcloud must not start with what is there."""
+    stage = data / STAGING
+    return (stage / 'before').is_dir() and not (stage / LOADED).exists()
+
+
+def undone(data, base, run=subprocess.run):
+    """What a restore that was cut off switched in, taken out again, so that it can be offered anew.
+    `base`: its docker compose command, or None without its Compose files."""
+    stage = safe_path(data / STAGING)
+    shutil.rmtree(stage / 'failed', ignore_errors=True)  # restored copies, when this was cut off too
+    put_back(data, stage, base, run, ())
+    shutil.rmtree(stage)
+
+
 def put_back(data, stage, base, run, made):
     """A step after the switch failed: Nextcloud's containers removed and the SSD put back
     as it was (the restored copies go; the backup on the HDD stays). `made`: the folders
@@ -949,6 +967,7 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
             database_loaded(base, user, dump, run)
         downloaded(base, ctx.log)
         computers_keep_their_files(base, run, started=False)
+        atomic_json(stage / LOADED, {})  # from here people may use it: never undone by a later run
         compose_up(base, 'Nextcloud', ctx.log, 1800)
         ready(base, app.status)
         ctx.log('Nextcloud: finding its files again. This can take a while.')
@@ -957,6 +976,7 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
         put_back(data, stage, base, run, made)
         shutil.rmtree(stage, ignore_errors=True)
         raise
+    shutil.rmtree(stage / 'before', ignore_errors=True)  # first: without LOADED it would mean cut_off
     shutil.rmtree(stage, ignore_errors=True)
     app.adopt(admin)
     # Brought back from it: the Nextcloud backups of its drive (if another) may go now.

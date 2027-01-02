@@ -15,6 +15,7 @@ import subprocess
 import time
 from types import SimpleNamespace
 
+import guided_setup
 import nextcloud_anew
 import nextcloud_restore
 
@@ -1031,6 +1032,11 @@ def run(ctx):
         app_replace.make_room(ctx, 'nextcloud')
         manifest, env = folder / COMPOSE_FILE, folder / '.env'
         base = compose_base(manifest, env) if manifest.is_file() and env.is_file() else None
+        if bring_back.nextcloud_given(config) and nextcloud_restore.cut_off(data):
+            if not guided_setup.interactive(ctx):
+                return {'status': 'needs_setup', 'reason': nextcloud_anew.ONLY_WITH_YOU}
+            nextcloud_restore.undone(data, base)
+            base = None
         waiting = nextcloud_anew.nobody_there(ctx, base)
         if waiting:
             return waiting

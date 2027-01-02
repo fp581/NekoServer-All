@@ -739,6 +739,97 @@ class FailedStepTests(unittest.TestCase):
 DAY = 86400
 
 
+class PowerCutTests(unittest.TestCase):
+    """The power goes in the middle of a restore: nothing in the code may catch it and go on."""
+
+    class PowerCut(BaseException):
+        pass
+
+    def cut_at(self, server, count):
+        """The restore, with the power gone at its `count`th command or folder switched in. False when
+        it came to its end before that."""
+        left = [count]
+
+        def counted(real):
+            def call(*args, **kwargs):
+                left[0] -= 1
+                if left[0] <= 0:
+                    raise self.PowerCut
+                return real(*args, **kwargs)
+
+            return call
+
+        rename, run = os.rename, server.run()
+        with (
+            mock.patch.object(nextcloud_restore.os, 'rename', counted(rename)),
+            mock.patch.object(nextcloud_restore, 'put_back'),  # no time for it
+            mock.patch.object(server, 'run', lambda fail=None: counted(run)),
+        ):
+            real = shutil.rmtree
+            with mock.patch.object(nextcloud_restore.shutil, 'rmtree', lambda path, **how: left[0] > 0 and real(path)):
+                try:
+                    server.offer()
+                except self.PowerCut:
+                    return True
+        return False
+
+    def test_a_restore_cut_off_before_its_database_was_loaded_is_undone_and_offered_again(self):
+        undone = 0
+        for count in range(1, 60):
+            with tempfile.TemporaryDirectory() as tmp:
+                server = Server(tmp)
+                if not self.cut_at(server, count):
+                    break
+                files = server.tree(server.files)
+                if nextcloud_restore.cut_off(server.data):
+                    undone += 1
+                    calls = []
+                    nextcloud_restore.undone(server.data, ['compose'], lambda argv, **kw: calls.append(argv))
+                    self.assertEqual(calls, [['compose', 'down']])
+                    self.assertFalse((server.data / 'compose/nextcloud/compose.yaml').exists())
+                if not (server.data / 'compose/nextcloud/compose.yaml').exists():
+                    self.assertEqual(server.offer(), (True, None), count)
+                    self.assertEqual(server.tree(server.files), files)
+                self.assertTrue((server.data / 'compose/nextcloud/compose.yaml').is_file())
+                self.assertFalse(nextcloud_restore.cut_off(server.data))
+        self.assertGreater(undone, 5)
+
+    def test_one_that_was_ready_to_use_is_never_undone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+
+            def cut(*_):
+                raise self.PowerCut
+
+            with (
+                mock.patch.object(nextcloud_restore, 'put_back'),
+                mock.patch.object(nextcloud_restore.shutil, 'rmtree'),
+                self.assertRaises(self.PowerCut),
+            ):
+                server.offer(up=cut)
+            self.assertTrue((server.data / nextcloud_restore.STAGING / 'before').is_dir())
+            self.assertFalse(nextcloud_restore.cut_off(server.data))
+
+    def test_the_step_undoes_it_only_with_you_there_and_only_while_it_is_still_to_come(self):
+        step = nextcloud
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            (server.data / nextcloud_restore.STAGING / 'before').mkdir(parents=True)
+            for given, there, undone in ((True, False, 0), (False, True, 0), (True, True, 1)):
+                with (
+                    mock.patch.object(step, 'verify_storage'),
+                    mock.patch.object(step, 'lock', lambda config: contextlib.nullcontext()),
+                    mock.patch.object(step.app_replace, 'make_room'),
+                    mock.patch.object(step.app_replace, 'or_put_back', return_value='installed'),
+                    mock.patch.object(step.bring_back, 'nextcloud_given', return_value=given),
+                    mock.patch.object(step.guided_setup, 'interactive', return_value=there),
+                    mock.patch.object(nextcloud_restore, 'undone') as undo,
+                ):
+                    end = step.run(server.ctx)
+                self.assertEqual(undo.call_count, undone)
+                self.assertEqual(end, 'installed' if there else {'status': 'needs_setup', 'reason': mock.ANY})
+
+
 class EarlierNextcloudLeftTests(unittest.TestCase):
     """The Family Nest answered only after setup had made a new, empty Nextcloud: the earlier
     one's nightly backup came back beside it, and setup says that it was not brought back."""
