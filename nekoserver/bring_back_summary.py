@@ -23,6 +23,7 @@ from bring_back_journal import (
     UNFINISHED,
     VPN,
     WITHOUT,
+    WORKED_ON,
     Journal,
 )
 from neko_common import app_named, media_services
@@ -87,20 +88,22 @@ DELETE_ASIDE = 'When everything works and you miss nothing, you can delete them.
 
 
 def said(config):
-    """(the line of what came back, or '', [(what did not come back and why, what to do)])."""
+    """(the line of what came back, or '', [(what did not come back and why, what to do)]). All of
+    it once, in the run that brought something back. A later run says only what still waits."""
     journal = Journal(config)
     if journal.answer is None:
         return '', older_kept(config)
-    if not journal.answer or not bring_back.still_told(journal):
+    if not journal.answer:
         return '', []
+    if journal.path not in WORKED_ON:
+        return '', still_waiting(config, journal)
     parts = journal.parts()
     back = [SAID_BACK.get(part) or app_named(part) for part, state in parts.items() if state == BACK]
     date = bring_back.shown(journal.fact('made'))
     missing = [row for part, state in parts.items() for row in [not_back(config, journal, part, state)] if row]
     if LOGINS not in parts:
         missing.append(row_of(LOGINS, LOGINS_NOT_HELD, LOGINS_BY_HAND))
-    if download_vpn.held(config):
-        missing.append((QBITTORRENT_HELD, QBITTORRENT_NEXT))
+    missing += qbittorrent_held(config)
     missing += names_lost(config, parts)
     if parts.get(NEXTCLOUD) == BACK and journal.fact(nextcloud_anew.KEYS_BACK) is False:
         missing.append((NEXTCLOUD_KEYS, NEXTCLOUD_KEYS_NEXT))
@@ -109,6 +112,17 @@ def said(config):
         missing.append((counted(len(aside), SET_ASIDE, folders=listed(aside)), DELETE_ASIDE))
     missing += [row_of(app, APP_NOT_CHOSEN, ADD_IT_FIRST) for app in journal.fact('not_chosen') or ()]
     return filled(BACK_FROM, date=date, parts=listed(back)) if back else '', missing
+
+
+def still_waiting(config, journal):
+    """The rows of what an earlier run could not finish, and the person still has to do something
+    for."""
+    rows = [not_back(config, journal, part, journal.state(part)) for part in journal.unfinished()]
+    return [row for row in rows if row] + qbittorrent_held(config)
+
+
+def qbittorrent_held(config):
+    return [(QBITTORRENT_HELD, QBITTORRENT_NEXT)] if download_vpn.held(config) else []
 
 
 def names_lost(config, parts):

@@ -28,6 +28,10 @@ PHOTOS, IMMICH, NEXTCLOUD = 'photos', 'immich', 'nextcloud'
 VPN_NEEDED = 'vpn_needed'
 
 
+# The records a part was brought back, or tried, in by this run: its last screen sums that up.
+WORKED_ON = set()
+
+
 class Journal:
     """The record. `answer`: the person's answer (True, False, or None when not asked yet)."""
 
@@ -48,12 +52,17 @@ class Journal:
             'parts': {part: {'state': WAITING} for part in parts},
             **facts,
         }
+        self.worked_on()
         self.save()
 
     def extend(self, states, **facts):
         """More parts to bring back, with what they come from, in one line of the record."""
         self.saved.setdefault('parts', {}).update({part: {'state': state} for part, state in states.items()})
+        self.worked_on()
         self.note(**facts)
+
+    def worked_on(self):
+        WORKED_ON.add(self.path)
 
     def fact(self, name):
         return self.saved.get(name)
@@ -76,6 +85,7 @@ class Journal:
 
     def set(self, part, state, why=''):
         self.saved.setdefault('parts', {})[part] = {'state': state, **({'why': why} if why else {})}
+        self.worked_on()
         self.save()
 
     def unfinished(self):

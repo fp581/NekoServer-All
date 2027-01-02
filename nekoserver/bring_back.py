@@ -75,7 +75,6 @@ NOT_APPS = (LOGINS, VPN, *OWN_STEP)
 DONE = 'done'  # in the journal: this step has nothing left to do
 TAKEN = 'logins_taken'  # in the journal: the apps that were given their old logins
 SETTLED = 'settled'  # in the journal: every login works, and the old backups may go
-SETTLED_NOW = set()  # the journals settled in this run: its last screen still says what came back
 PASSWORD_TRIES = 3
 # The old server's backup password, once it opened something in this run: kept in memory only,
 # for the other backups it opens. Never written anywhere.
@@ -645,7 +644,6 @@ def settle(config):
         if source:
             backup_origin.release_origin(config, kind, source.origin, source.made)
     journal.note(**{SETTLED: True})
-    SETTLED_NOW.add(journal.path)
 
 
 def still_in_older_nights(config, journal):
@@ -678,13 +676,7 @@ def sources_are_back(config):
     """Prowlarr came back with the download sources it had, and this is still the rebuild: setup
     then offers no others, as one the person had removed would come back with them."""
     journal = Journal(config)
-    return journal.state('prowlarr') == BACK and still_told(journal)
-
-
-def still_told(journal):
-    """The end of setup says what came back until all of it is settled, and in the run that
-    settled it."""
-    return not journal.fact(SETTLED) or journal.path in SETTLED_NOW
+    return journal.state('prowlarr') == BACK and not journal.fact(SETTLED)
 
 
 def older_night(config, unmarked=False):

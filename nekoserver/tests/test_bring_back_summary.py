@@ -37,7 +37,7 @@ class SummaryTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.server = RebuiltServer(folder.name)
         self.config = self.server.config
-        self.addCleanup(bring_back.SETTLED_NOW.clear)
+        self.addCleanup(steps.WORKED_ON.clear)
 
     def journal(self, parts, **facts):
         journal = steps.Journal(self.config)
@@ -57,6 +57,20 @@ class SummaryTests(unittest.TestCase):
             [
                 f'Brought back from {bring_back.shown(LAST_NIGHT)}: your app logins, the download VPN and Sonarr.',
             ],
+        )
+
+    def test_it_is_said_once_and_a_later_run_says_only_what_still_waits(self):
+        """Also while an app that was not chosen keeps the old backups."""
+        parts = {steps.LOGINS: [steps.BACK], 'sonarr': [steps.BACK], 'radarr': [steps.WITHOUT, 'it is damaged']}
+        self.journal(parts, not_chosen=['lidarr'], done=True)
+        self.assertEqual(len(bring_back_summary.lines(self.config)), 4)
+        steps.WORKED_ON.clear()  # another run
+        self.settled()
+        self.assertEqual(bring_back_summary.lines(self.config), [])
+        self.journal({**parts, steps.NEXTCLOUD: [steps.WAITING]})
+        steps.WORKED_ON.clear()
+        self.assertEqual(
+            [row for row, _ in bring_back_summary.said(self.config)[1]], ['Nextcloud: Its own step says why.']
         )
 
     def test_what_did_not_come_back_is_said_with_its_reason_and_one_next_step(self):
@@ -139,10 +153,6 @@ class SummaryTests(unittest.TestCase):
         journal.set('sonarr', steps.BACK)
         self.assertEqual(self.settled('needs_setup'), {})  # its login does not work
         self.assertEqual(self.settled(), {'apps': [OLD], 'passwords': [OLD]})
-        # Said a last time in this run, and not in the next.
-        self.assertTrue(bring_back_summary.lines(self.config))
-        bring_back.SETTLED_NOW.clear()
-        self.assertEqual(bring_back_summary.lines(self.config), [])
 
     def everything_back(self):
         """The step done and its one app back, with the nights there are on the drives."""
