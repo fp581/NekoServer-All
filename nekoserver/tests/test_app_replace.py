@@ -103,6 +103,12 @@ class ReplaceTests(unittest.TestCase):
         self.assertIsNone(self.run_step())
         self.assertEqual(self.asked, [])
 
+    def test_an_app_of_that_night_that_was_not_chosen_is_named(self):
+        self.server.night({**HELD, 'lidarr/lidarr.db': b'music'}, made=LAST_NIGHT + 60)
+        self.answers['bring_back_replace'] = True
+        self.run_step()
+        self.assertEqual(steps.Journal(self.config).fact('not_chosen'), ['lidarr'])
+
     def test_no_is_the_main_answer_and_is_remembered(self):
         self.assertEqual(questions.window('bring_back_replace', date='d', apps='a')['main'], 'no')
         self.answers['bring_back_replace'] = False

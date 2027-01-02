@@ -254,6 +254,14 @@ class StepTests(unittest.TestCase):
         self.assertEqual(self.asked, ['bring_back', 'old_backup_password'])  # one password for both
         self.assert_everything_is_back()
 
+    def test_an_app_in_the_usb_drives_night_that_was_not_chosen_is_named(self):
+        """What that night holds shows only once it is opened."""
+        self.seal_on_usb(self.server.night({**HELD, 'lidarr/lidarr.db': b'music'}, folder=self.server.root / 'made'))
+        self.server.password_list(OLD_LIST, folder=self.server.usb / 'passwords')
+        self.server.plugged_in = True
+        self.run_step()
+        self.assertEqual(steps.Journal(self.config).fact('not_chosen'), ['lidarr'])
+
     def seal_on_usb(self, night):
         """The weekly copy's app settings: the night, encrypted as usb_app_settings.rs does it."""
         copy = self.server.usb / 'app-settings' / night.name

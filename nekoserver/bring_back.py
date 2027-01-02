@@ -438,7 +438,13 @@ def sources(held):
     import nextcloud_anew
 
     def source(run):
-        return run and {'folder': str(run.path), 'made': run.made, 'on_usb': run.on_usb, 'origin': run.origin}
+        return run and {
+            'folder': str(run.path),
+            'name': run.path.name,
+            'made': run.made,
+            'on_usb': run.on_usb,
+            'origin': run.origin,
+        }
 
     return {
         'night': source(held.night),
@@ -486,10 +492,20 @@ def bring_apps(ctx, journal):
     night = opened_night(ctx, journal) if left else None
     if left and night is None:
         return dict.fromkeys(left, NO_PASSWORD)
+    if left:
+        note_not_chosen(ctx.config, journal, night)
     if 'qbittorrent' in left:
         need_the_vpn(ctx.config, journal, night)
     with lock(ctx.config):
         return app_restore.restore_apps(ctx.config, journal, apps, night, ctx.log)
+
+
+def note_not_chosen(config, journal, night):
+    """The apps this night holds that are not among the ones chosen now, added to the journal:
+    which apps a night on the USB backup drive holds shows only once it is opened."""
+    held = apps_in(Run(Path(night), 0.0)) & set(account_store.APPS)
+    unchosen = held - set(media_services(config))
+    journal.note(not_chosen=sorted(unchosen | set(journal.fact('not_chosen') or ())))
 
 
 def need_the_vpn(config, journal, night):
@@ -612,7 +628,11 @@ def settle(config):
     logins_work = not account_store.enabled(config) or old_logins.settled(
         config, account_store.selected(config, ('media', 'photos', 'nextcloud'))
     )
-    whole = set(journal.parts().values()) <= {BACK, NOT_HELD} and not journal.fact('not_chosen')
+    whole = (
+        set(journal.parts().values()) <= {BACK, NOT_HELD}
+        and not journal.fact('not_chosen')
+        and not still_in_older_nights(config, journal)
+    )
     # This drive's id is written by the first backup job: without it nothing is let go yet.
     if not logins_work or not whole or backup_origin.apps_now(config) is None:
         return
@@ -622,6 +642,27 @@ def settle(config):
             backup_origin.release_origin(config, kind, source.origin, source.made)
     journal.note(**{SETTLED: True})
     SETTLED_NOW.add(journal.path)
+
+
+def still_in_older_nights(config, journal):
+    """Whether a kept night of an earlier apps drive holds an app that is not back. Releasing the
+    old backups lets every one of them go, not only the night that was brought back. A night on
+    the USB backup drive that was not opened can't be told, so it counts."""
+    nights = from_the_old_drive(
+        config, APPS_KIND, runs_in(Path(config['media_mount']) / NIGHTS, NIGHT, backup_origin.MANIFEST)
+    )
+    if any((apps_in(night) & set(account_store.APPS)) - apps_back(config) for night in nights):
+        return True
+    known = {night.path.name for night in nights} | {(journal.fact('night') or {}).get('name')}
+
+    def unopened(root):
+        sealed = runs_in(root / backup_secrets.USB_APP_SETTINGS, NIGHT, backup_secrets.APP_ARCHIVE)
+        return any(night.path.name not in known for night in from_the_old_drive(config, APPS_KIND, sealed))
+
+    try:
+        return bool(on_usb(config, unopened))
+    except OSError:
+        return True
 
 
 def apps_back(config):

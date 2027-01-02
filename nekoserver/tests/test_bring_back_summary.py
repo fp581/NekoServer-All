@@ -3,6 +3,7 @@ what did not and what to do about it; and when the old server's backups may go (
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import shutil
 import sys
 import tempfile
 import time
@@ -118,6 +119,7 @@ class SummaryTests(unittest.TestCase):
     def settled(self, state='verified'):
         login = {'username': 'm', 'password': 'p', 'state': state, 'allow_create': False}
         with (
+            self.server.in_place(),
             mock.patch.object(account_store, 'enabled', return_value=True),
             mock.patch.object(account_store, 'selected', return_value=['sonarr']),
             mock.patch.object(account_store, 'load', return_value={'apps': {'sonarr': login}}),
@@ -141,6 +143,31 @@ class SummaryTests(unittest.TestCase):
         self.assertTrue(bring_back_summary.lines(self.config))
         bring_back.SETTLED_NOW.clear()
         self.assertEqual(bring_back_summary.lines(self.config), [])
+
+    def everything_back(self):
+        """The step done and its one app back, with the nights there are on the drives."""
+        night = self.server.night(SHOWS)
+        source = {'folder': str(night), 'name': night.name, 'made': LAST_NIGHT, 'on_usb': False, 'origin': OLD}
+        self.journal({'sonarr': [steps.BACK], 'bazarr': [steps.NOT_HELD]}, night=source, password_list=None, done=True)
+        self.server.drive_id(NEW, since=float(LAST_NIGHT + DAY))
+
+    def test_an_older_night_with_an_app_that_is_not_back_keeps_them_all(self):
+        """The newest night did not hold Bazarr, and one before it does."""
+        self.everything_back()
+        older = self.server.night({**SHOWS, 'bazarr/bazarr.db': b'subtitles'}, made=LAST_NIGHT - DAY)
+        self.assertEqual(self.settled(), {})
+        shutil.rmtree(older)
+        self.assertEqual(self.settled(), {'apps': [OLD]})
+
+    def test_a_night_on_the_usb_drive_nobody_opened_keeps_them_too(self):
+        self.everything_back()
+        copy = self.server.usb / 'app-settings' / f'snapshot-{(LAST_NIGHT - DAY) * 1_000_000}-7'
+        copy.mkdir(parents=True)
+        (copy / 'settings.tar.enc').write_bytes(b'sealed')
+        (copy / 'manifest.json').write_text(json.dumps({'origin': OLD}))
+        self.server.plugged_in = True
+        self.assertEqual(self.settled(), {})
+        self.assertFalse(steps.Journal(self.config).fact(bring_back.SETTLED))
 
     def test_nothing_is_let_go_before_this_drive_has_its_own_id(self):
         source = {'folder': str(self.server.night(SHOWS)), 'made': LAST_NIGHT, 'on_usb': False, 'origin': OLD}
