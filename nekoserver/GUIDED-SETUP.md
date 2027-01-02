@@ -59,7 +59,7 @@ When the server is ready, the terminal shows a short welcome and setup's first p
 
 On a server with a desktop, a small **setup window** opens in your web browser at the same time. It shows the same questions as the terminal, with buttons. You can answer in either place.
 
-![The setup window](../docs/media/setup-window.webp)
+![The setup window](https://raw.githubusercontent.com/fp581/NekoServer-All/main/docs/media/setup-window.webp)
 
 The window opens in the **Professional** look, dark, like the dashboard. Two buttons at its top right change that: ☾ / ☀ switches between dark and light, and ◐ changes to the cat's colours (Moonlit Neko) and back. The browser remembers your choice.
 

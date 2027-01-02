@@ -293,8 +293,13 @@ jobs:
       - name: A musl C compiler for the static build (SQLite, in the runtime, is C)
         if: matrix.targets != ''
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      # As a server has it: the release download, without the files only the tests use.
+      - name: Unpack what a release download holds
+        run: |
+          mkdir "$RUNNER_TEMP/download"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/download"
       - name: Build (writes bin/ and build.json)
-        working-directory: ${{ env.RELEASE_DIR }}/runtime
+        working-directory: ${{ runner.temp }}/download/${{ env.RELEASE_DIR }}/runtime
         env:
           TARGETS: ${{ matrix.targets }}
         run: |
@@ -304,10 +309,25 @@ jobs:
           # when something it needs (the musl C compiler, say) is missing.
           if [ -n "$TARGETS" ]; then python3 -c "import json, sys; sys.exit(0 if json.load(open('build.json'))['static'] else 'not a static build')"; fi
           ./bin/nekoserver-runtime --version
+      # A release's runtime is built from the whole repository (release-runtime.yml), and a server
+      # takes it only when its record names the very files of the download.
+      - name: The record fits the download and the repository alike
+        if: matrix.targets != ''
+        working-directory: ${{ env.RELEASE_DIR }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          from pathlib import Path
+          import native_runtime
+          download = Path(os.environ['RUNNER_TEMP']) / 'download' / os.environ['RELEASE_DIR'] / 'runtime'
+          record = json.loads((download / 'build.json').read_text())
+          problems = [native_runtime.record_problem(root, record) for root in (download, Path('runtime'))]
+          sys.exit(', '.join(filter(None, problems)) or 0)
+          EOF
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6
         if: matrix.targets != ''
         with:
           name: nekoserver-runtime-static
           path: |
-            ${{ env.RELEASE_DIR }}/runtime/bin/nekoserver-runtime
-            ${{ env.RELEASE_DIR }}/runtime/build.json
+            ${{ runner.temp }}/download/${{ env.RELEASE_DIR }}/runtime/bin/nekoserver-runtime
+            ${{ runner.temp }}/download/${{ env.RELEASE_DIR }}/runtime/build.json

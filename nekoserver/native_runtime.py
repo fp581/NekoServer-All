@@ -31,9 +31,15 @@ SOURCES = ('Cargo.toml', 'Cargo.lock', 'build.py', 'src/shared.json')
 BUILD_RECORD = 'build.json'
 
 
+# The Rust files that only the tests are built from: a release download leaves them out
+# (.gitattributes), so the record of a build names none of them (runtime/build.py has the same).
+TEST_ONLY = re.compile(r'(tests_\w+|testkit)\.rs')
+
+
 def expected_sources(root):
-    # Every Rust source, those in folders of their own too (src/cardset/).
-    return {*SOURCES, *[str(p.relative_to(root)) for p in (root / 'src').rglob('*.rs')]}
+    # Every Rust source of the program, those in folders of their own too (src/cardset/).
+    rust = [p for p in (root / 'src').rglob('*.rs') if not TEST_ONLY.fullmatch(p.name)]
+    return {*SOURCES, *[str(p.relative_to(root)) for p in rust]}
 
 
 def runs_here(binary, run=subprocess.run):
