@@ -1276,7 +1276,9 @@ def strict_files(root, skip=None, skip_dirs=()):
         here = Path(folder)
         if here == root:
             dirs[:] = [d for d in dirs if d not in skip_dirs]
-        problems.extend((here / d, 'a link') for d in dirs if (here / d).is_symlink())
+        problems.extend(
+            (here / d, 'a link') for d in dirs if os.path.islink(here / d)
+        )  # one unreadable: `unreadable` gets it
         wanted = (name for name in files if not (skip and skip(here, name)))
         out.extend(entry for entry in (file_entry(here / name, problems) for name in wanted) if entry)
     if problems:

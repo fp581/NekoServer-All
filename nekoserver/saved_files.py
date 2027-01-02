@@ -302,34 +302,49 @@ class Located:
     """Where the content a list names is now. With its checksum (v2 lists): the
     saved copy beside the file when it still holds that content, else any saved copy the
     checksum list records with that checksum (a copy moved into neko-replaced, say). Never
-    a copy whose content differs, even under the same name."""
+    a copy whose content differs, even under the same name. `unreadable_too`: with none that is
+    sure to hold it, one that can't be read is given, for a caller whose copying finds that out
+    and says so; else it counts as none."""
 
-    def __init__(self, root, sums):
-        self.root, self.sums = Path(root), sums
+    def __init__(self, root, sums, unreadable_too=False):
+        self.root, self.sums, self.unreadable_too = Path(root), sums, unreadable_too
         self.by_sum = {}
         for key, sha in sums.items():
             self.by_sum.setdefault(sha, []).append(key)
 
     def holds(self, saved, sha):
+        try:
+            return self.seen_to_hold(saved, sha)
+        except OSError:
+            return False
+
+    def seen_to_hold(self, saved, sha):
+        """holds, with an OSError when the copy can't be read."""
         if not plain_file(self.root, saved):
             return False
         recorded = self.sums.get(saved)
         return (sha256_file(self.root / saved) if recorded is None else recorded) == sha
 
     def find(self, key, copy, sha):
-        """The saved copy (a path in the backup) holding `sha`, or None. With none that is sure to,
-        one that can't be read: the restore's copying then finds that out, and says so."""
+        """The saved copy (a path in the backup) holding `sha`, or None."""
         saved = key.rsplit('/', 1)[0] + '/' + copy
         # The same name first (the copy moved aside keeps it), then any other.
         others = sorted(self.by_sum.get(sha, []), key=lambda k: (k.rsplit('/', 1)[-1] != copy, k))
-        unreadable = None
+        in_doubt = None
         for place in [saved, *(k for k in others if k != saved)]:
             try:
-                if self.holds(place, sha):
+                if self.seen_to_hold(place, sha):
                     return place
             except OSError:
-                unreadable = unreadable or place
-        return unreadable
+                in_doubt = in_doubt or place
+        return in_doubt if self.unreadable_too else None
+
+    def there(self, saved):
+        """`saved` when a file is there, whatever it holds; else None."""
+        try:
+            return saved if plain_file(self.root, saved) else None
+        except OSError:
+            return saved if self.unreadable_too else None
 
 
 def listed_place(located, key, copy, sha):
@@ -340,21 +355,17 @@ def listed_place(located, key, copy, sha):
         return located.find(key, copy, sha)
     if replaced_since(key, located.sums):
         return UNCERTAIN
-    saved = key.rsplit('/', 1)[0] + '/' + copy
-    try:
-        return saved if plain_file(located.root, saved) else None
-    except OSError:
-        return saved  # as in Located.find
+    return located.there(key.rsplit('/', 1)[0] + '/' + copy)
 
 
 UNCERTAIN = object()
 
 
-def listed_versions(sources, root, files, sums=None):
+def listed_versions(sources, root, files, sums=None, unreadable_too=False):
     """([(saved copy, path in the restore, checksum or None)], [paths missing from the
     backup], [paths a list without checksums can't place]) for the files an inventory
-    lists under the restored folders."""
-    located = Located(root, sums or {})
+    lists under the restored folders. `unreadable_too`: as for Located."""
+    located = Located(root, sums or {}, unreadable_too)
     chosen, missing, uncertain = [], [], []
     for name, folder in sources:
         try:

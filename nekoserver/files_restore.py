@@ -253,7 +253,7 @@ def files_at_last_backup(root, sources, until):
             older = saved_files.newest_with_files(fitting)
             files = older and saved_files.read_inventory(older[0])
         if files:
-            found, missing, _ = saved_files.listed_versions(sources, root, files, sums)
+            found, missing, _ = saved_files.listed_versions(sources, root, files, sums, unreadable_too=True)
             return found, missing, []
     unread = []
     newest = saved_files.latest_versions(sources, unread)

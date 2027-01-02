@@ -123,6 +123,11 @@ class LocatedTests(TempCase):
         located = saved_files.Located(self.tmp, {})
         with mock.patch.object(saved_files, 'sha256_file', side_effect=OSError('read error')):
             self.assertIs(located.holds('p/a.jpg', sha(b'photo')), False)
+            self.assertIsNone(located.find('p/a.jpg', 'a.jpg', sha(b'photo')))
+            # Setup's own restore gets it all the same: its copying tells unreadable from missing.
+            located = saved_files.Located(self.tmp, {}, unreadable_too=True)
+            self.assertEqual(located.find('p/a.jpg', 'a.jpg', sha(b'photo')), 'p/a.jpg')
+            self.assertIsNone(located.find('p/b.jpg', 'b.jpg', sha(b'photo')))
 
     def test_the_copy_beside_the_file_is_found_by_its_content(self):
         self.put('u/files/p/a.jpg.v2', b'photo')

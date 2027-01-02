@@ -121,7 +121,7 @@ Setup brought your apps back without some photos or files, because no backup tha
    sudo cp -a -n /mnt/nekoserver-media/restored/photos-DATE-TIME/upload /mnt/nekoserver-media/restored/photos-DATE-TIME/library /srv/nekoserver/photos/immich-library/
    ```
 
-   `-n` leaves every photo that is there as it is. If setup put the photos on the media drive, copy them to `/mnt/nekoserver-media/photos/immich-library/` instead. Immich shows them again in their albums. If one still has no preview, open **Administration** → **Jobs** in Immich and start **Generate Thumbnails** for the missing ones.
+   `-n` leaves every photo that is there as it is. If setup put the photos on the media drive, copy them to `/mnt/nekoserver-media/photos/immich-library/` instead. Immich shows them again in their albums. If one still has no preview, open Immich's administration page, go to its jobs, and start the one for missing thumbnails.
 
    **Nextcloud:** each person uploads their files from the list again, signed in with their own login. Links they had shared to those files have to be made again.
 4. When everything is there, delete the restore folder.
