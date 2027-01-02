@@ -293,28 +293,36 @@ def bring_from(root, sources, folder, words, log, until, stops):
         source = Source(root)
     except OSError:
         return Copying(unlisted=DriveFailing(DRIVE_UNLISTED))
-    found, missing, unread = files_at_last_backup(root, sources, until)
+    rows, work = prepared(source, sources, folder, until, stops)
+    if not rows:
+        return work
+    ensure_room(folder, work.whole, words.what)
+    log(words.started)
+    target = Destination(folder)
+    try:
+        with said_while(log, lambda: work.said(words.still)):
+            copied(source, rows, target, work, stops)
+    finally:
+        target.close()
+    os.sync()  # every new name is on the drive before the journal says the files are back
+    return work
+
+
+def prepared(source, sources, folder, until, stops):
+    """([((saved copy, path, checksum), size) of the files to copy], the Copying with what the backup
+    is known not to give). As for bring_from."""
+    found, missing, unread = files_at_last_backup(source.root, sources, until)
     clear_parts(folder, {path.parent for _, path, _ in found})
     left, left_alone = stops.in_order(row for row in found if not os.path.lexists(folder / row[1]))
     sizes = [size_of(copy) for copy, _, _ in left]
-    work = Copying(total=len(left), whole=sum(sizes))
+    work = Copying(total=len(left), whole=sum(sizes), unreadable=left_alone)
     work.lost += [path for path in missing if not os.path.lexists(folder / path)] + unread + left_alone
-    work.unreadable += left_alone
     if unread:
         work.unlisted = DriveFailing(DRIVE_UNLISTED)
     if not source.there():
         work.unlisted = RuntimeError(DRIVE_GONE)  # what it seemed to lack may be there
-    elif left:
-        ensure_room(folder, work.whole, words.what)
-        log(words.started)
-        target = Destination(folder)
-        try:
-            with said_while(log, lambda: work.said(words.still)):
-                copied(source, list(zip(left, sizes)), target, work, stops)
-        finally:
-            target.close()
-        os.sync()  # every new name is on the drive before the journal says the files are back
-    return work
+        return [], work
+    return list(zip(left, sizes)), work
 
 
 def copied(source, rows, target, work, stops):
@@ -334,12 +342,17 @@ def copied(source, rows, target, work, stops):
             rest = [row for row, _ in rows[place:]]
             if not source.answers([row[0] for row in rest]):
                 # A drive can stop a moment after the file it stopped for.
-                work.stopped = stops.at(failing, bool(rest) or failing != str(path))
-                if work.stopped and not source.gave:
-                    work.stopped = DriveFailing(DRIVE_FAILED)  # another try may get nothing either
-                work.lost += [str(row[1]) for row in rest]
+                why = stops.at(failing, bool(rest) or failing != str(path))
+                left_unread(work, rest, why, source.gave)
                 return
         work.done, work.size = work.done + 1, work.size + size
+
+
+def left_unread(work, rest, why, gave):
+    """The drive stopped, with `rest` still to be read. `why`: as Stops.at has it. When the drive
+    `gave` nothing at all, another try may get nothing either, so the person can choose."""
+    work.stopped = why if gave or not why else DriveFailing(DRIVE_FAILED)
+    work.lost += [str(row[1]) for row in rest]
 
 
 def copied_one(file, work):

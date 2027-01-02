@@ -719,9 +719,9 @@ def without_vpn_pin(folder):
         atomic_write(pins, json.dumps(value) + '\n', 0o600)
 
 
-def deployed(context, name, manifest, migration, new_definitions):
-    """One app started from its Compose file (written when it is new, or replaces an
-    unedited copy of ours, `migration`); why it did not start, or None."""
+def compose_file_written(context, name, manifest, migration):
+    """The app's Compose file in its place: written when it is new, or when it replaces an unedited
+    copy of ours (`migration`). Why it could not be, or None."""
     dest, content = manifest
     ensure_directory(dest.parent, 0o750)
     # Rerun is permitted only for identical manifests. Never overwrite local edits.
@@ -740,23 +740,20 @@ def deployed(context, name, manifest, migration, new_definitions):
     if BEHIND_VPN not in content:
         without_vpn_pin(dest.parent)
     remember(dest, content)
+    return None
+
+
+def deployed(context, name, manifest, migration, new_definitions):
+    """One app started from its Compose file (`migration`: as for compose_file_written); why it did
+    not start, or None."""
+    problem = compose_file_written(context, name, manifest, migration)
+    if problem:
+        return problem
+    dest, content = manifest
     try:
-        run_cmd(
-            [
-                'docker',
-                'compose',
-                '-f',
-                str(dest),
-                '-p',
-                f'neko-{name}',
-                *compose_image_override(dest),
-                'config',
-                '-q',
-            ],
-            timeout=30,
-        )
-        verify_storage(context.config)
         base = ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest)]
+        run_cmd([*base, 'config', '-q'], timeout=30)
+        verify_storage(context.config)
         if NO_WAY_OUT in content:
             made_not_started(base, name, context.log)
             return None

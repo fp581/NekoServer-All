@@ -1043,6 +1043,24 @@ def run(ctx):
         return app_replace.or_put_back(ctx, 'nextcloud', lambda: installed(ctx, opts, folder))
 
 
+def new_one_installed(ctx, opts, chosen, image, paths):
+    """Only the SSD replaced: setup offers to bring this server's own Nextcloud back from its
+    backup on the HDD (nextcloud_restore), else it installs a new one. Whether it did that
+    (`chosen`, `paths`: as for first_install)."""
+    restored, found = nextcloud_restore.offered(
+        ctx,
+        restore_pieces(ctx, opts),
+        given=bring_back.nextcloud_given(ctx.config),
+        ask_password=lambda run_, into: bring_back.open_for_nextcloud(ctx, run_, into),
+        replaced=bring_back.replaced_nextcloud(ctx.config),
+    )
+    # Not brought back in the place of a Nextcloud set aside for it: that one goes on.
+    if restored or (found and app_replace.put_back(ctx, 'nextcloud', found)):
+        return False
+    first_install(ctx, opts, chosen, image, paths, found)
+    return True
+
+
 def installed(ctx, opts, folder):
     """Nextcloud's files written when they are missing, an old one brought back when there is one,
     and Nextcloud started. `folder`: of its Compose files."""
@@ -1060,21 +1078,7 @@ def installed(ctx, opts, folder):
             'The login for Nextcloud is not chosen yet, so setup cannot install it. Run  sudo bash install.sh  in a '
             'terminal on the server to choose it.'
         )
-    fresh = not manifest.exists()
-    if fresh:
-        # Only the SSD replaced: setup offers to bring this server's own Nextcloud back
-        # from its backup on the HDD (nextcloud_restore), else it installs a new one.
-        restored, found = nextcloud_restore.offered(
-            ctx,
-            restore_pieces(ctx, opts),
-            given=bring_back.nextcloud_given(config),
-            ask_password=lambda run_, into: bring_back.open_for_nextcloud(ctx, run_, into),
-            replaced=bring_back.replaced_nextcloud(config),
-        )
-        # Not brought back in the place of a Nextcloud set aside for it: that one goes on.
-        fresh = not restored and not (found and app_replace.put_back(ctx, 'nextcloud', found))
-        if fresh:
-            first_install(ctx, opts, chosen, image, (folder, manifest, env, managed), found)
+    fresh = not manifest.exists() and new_one_installed(ctx, opts, chosen, image, (folder, manifest, env, managed))
     # An install already made whose files folder is gone (a new HDD): given back, and
     # its accounts' folders made again once Nextcloud answers; also when an earlier
     # setup gave it back and stopped before that (its note on the SSD).

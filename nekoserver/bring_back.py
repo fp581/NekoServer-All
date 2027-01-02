@@ -433,13 +433,18 @@ def run(ctx):
             return waiting
     if journal.answer and not journal.fact(DONE):
         if not guided_setup.interactive(ctx):
-            return {'status': 'needs_setup', 'reason': WITH_YOU}
+            return waits_for_you()
         bring_all(ctx, journal)
     # Then the apps that have data here, when an older backup holds them too.
     app_replace.offer(ctx, journal)
     if journal.answer and not journal.fact(DONE):
         bring_all(ctx, journal)
     return None
+
+
+def waits_for_you():
+    """The step's result when nobody is at the terminal to answer."""
+    return {'status': 'needs_setup', 'reason': WITH_YOU}
 
 
 def begin(ctx, journal):
@@ -454,7 +459,7 @@ def begin(ctx, journal):
     if not guided_setup.interactive(ctx):
         # Every app new: a server being rebuilt, whose apps must not start before the question.
         if held.all_new:
-            return {'status': 'needs_setup', 'reason': WITH_YOU}
+            return waits_for_you()
         if held.apps:
             names = [app_named(app) for app in held.apps]
             ctx.log(counted(len(names), LEFT_OUT_UNATTENDED, apps=listed(names)))
@@ -463,7 +468,7 @@ def begin(ctx, journal):
         'bring_back', date=shown(held.made), place=place(held), held=listed(contents(held)), variant=variant
     )
     if answer is None:
-        return {'status': 'needs_setup', 'reason': WITH_YOU}
+        return waits_for_you()
     if not answer:
         journal.begin(False)
         ctx.log(STARTS_EMPTY)
